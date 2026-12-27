@@ -11,7 +11,7 @@ This is ideal for deploying multiple servers with identical or similar configura
 1. Create a `batch_config.json` file (generate a template or export from a live server)
 2. Edit the file with your target server's settings
 3. Place it in the same folder as `RackStack.exe` or the `.ps1` script
-4. Run RackStack as Administrator -- it auto-detects the file and runs in batch mode
+4. Run RackStack as Administrator. It auto-detects the file and runs in batch mode
 5. After completion, delete or rename the file to return to interactive mode
 
 RackStack validates the config before executing. If there are errors (invalid IPs, out-of-range values, missing required fields), batch mode aborts with a clear error list. Warnings (e.g., missing hostname) are displayed but don't block execution.
@@ -27,7 +27,7 @@ From the main menu, navigate to **Settings > Batch Config Generator**. You have 
 | **Generate Blank Template** | Creates a template with example values and help text for every field |
 | **Generate from Current Server State** | Scans the running server and pre-fills all values from its live configuration |
 
-The "Generate from Current State" option is particularly useful for cloning -- configure one server interactively, export its state, then edit only the hostname and IP for each additional server.
+The "Generate from Current State" option is particularly useful for cloning: configure one server interactively, export its state, then edit only the hostname and IP for each additional server.
 
 Both options save to `%USERPROFILE%\Desktop\batch_config.json` by default, with an option to specify a custom path.
 
@@ -198,7 +198,7 @@ These fields are only processed when `ConfigType` is `HOST`:
 | `CustomVNICs` | array | `[]` | Virtual NICs to create on External/SET. Each needs `Name` (required) and optional `VLAN` (1-4094) |
 | `StorageBackendType` | string | `"iSCSI"` | Storage backend: `"iSCSI"`, `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, or `"Local"` |
 | `ConfigureSharedStorage` | bool | false | Configure the storage backend (iSCSI NICs, FC scan, S2D enable, SMB test, NVMe scan) |
-| `ConfigureiSCSI` | bool | false | Configure iSCSI NICs (deprecated -- use `ConfigureSharedStorage` with `StorageBackendType: "iSCSI"`) |
+| `ConfigureiSCSI` | bool | false | Configure iSCSI NICs (deprecated: use `ConfigureSharedStorage` with `StorageBackendType: "iSCSI"`) |
 | `iSCSIHostNumber` | int/null | null | Host number (1-24) for IP calculation. `null` = auto-detect from hostname |
 | `SMB3SharePath` | string/null | null | UNC path to SMB3 share (e.g., `"\\\\server\\share"`). Only used with `StorageBackendType: "SMB3"` |
 | `ConfigureMPIO` | bool | false | Configure MPIO multipath for iSCSI or FC backends |

@@ -67,9 +67,9 @@ Host Storage Setup (`Initialize-HostStorage`) prepares a Hyper-V host's data dri
 
 ### What It Does
 
-1. **Scans for data drives** -- Finds all non-C, fixed, NTFS drives larger than 20 GB
-2. **Handles optical drive conflicts** -- If D: is occupied by a CD/DVD drive, offers to relocate it automatically
-3. **Lets you select a drive** -- Lists valid data drives with size and free space (D: is marked as recommended)
+1. **Scans for data drives**: Finds all non-C, fixed, NTFS drives larger than 20 GB
+2. **Handles optical drive conflicts**: If D: is occupied by a CD/DVD drive, offers to relocate it automatically
+3. **Lets you select a drive**: Lists valid data drives with size and free space (D: is marked as recommended)
 4. **Creates directory structure** on the selected drive:
 
 ```
@@ -78,8 +78,8 @@ D:\Virtual Machines\_BaseImages\  # Sysprepped VHD template cache
 D:\ISOs\                       # ISO image storage
 ```
 
-5. **Sets Hyper-V default paths** -- Configures `VirtualMachinePath` and `VirtualHardDiskPath` via `Set-VMHost`
-6. **Updates Defender exclusion paths** -- Auto-generates paths for the selected drive (see below)
+5. **Sets Hyper-V default paths**: Configures `VirtualMachinePath` and `VirtualHardDiskPath` via `Set-VMHost`
+6. **Updates Defender exclusion paths**: Auto-generates paths for the selected drive (see below)
 
 ### Dynamic Path Generation
 

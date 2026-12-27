@@ -180,7 +180,7 @@ curl http://localhost:8080/server-tools/ISOs/
 
 ## Updating files
 
-Just drop files into `data/server-tools/`. No container restart needed -- nginx serves directly from the mounted volume.
+Just drop files into `data/server-tools/`. No container restart needed: nginx serves directly from the mounted volume.
 
 ```bash
 # Example: copy an ISO into the data directory

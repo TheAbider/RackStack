@@ -37,7 +37,7 @@ The export captures the following sections:
 
 ## Configuration Profiles
 
-Profiles are JSON files that capture a server's configuration in a format that can be applied to other servers. Unlike the text export (read-only report), profiles are actionable -- they can be loaded to configure a new server.
+Profiles are JSON files that capture a server's configuration in a format that can be applied to other servers. Unlike the text export (read-only report), profiles are actionable: they can be loaded to configure a new server.
 
 ### Save Configuration Profile
 
@@ -82,7 +82,7 @@ Captures the current server's live settings into a JSON profile:
 ```
 
 **Key design decisions:**
-- `Hostname`, `IPAddress`, and `Gateway` are intentionally set to `null` -- you must edit these for each target server
+- `Hostname`, `IPAddress`, and `Gateway` are intentionally set to `null`: you must edit these for each target server
 - DNS servers, timezone, domain, and feature selections are captured from the live state
 - Role installations (Hyper-V, MPIO, Clustering) reflect what is currently installed
 - The `_ProfileInfo` section records where and when the profile was created

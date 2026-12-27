@@ -95,7 +95,7 @@ The default backend. When iSCSI is selected, the **Storage & SAN** menu shows th
 
 iSCSI supports dual-path connectivity with A-side/B-side SAN controllers and MPIO Round Robin load balancing.
 
-**New in v1.5.0:** Custom SAN target pairings allow you to define your own A/B pair assignments and host-to-pair retry order. Convention: A side = even suffixes, B side = odd. See [Configuration > SANTargetPairings](Configuration#santargetpairings-v150).
+**New in v1.5.0:** Custom SAN target pairings allow you to define your own A/B pair assignments and host-to-pair retry order. Convention: A side = even suffixes, B side = odd. See [Configuration > SANTargetPairings](Configuration.md#santargetpairings-v150).
 
 > For a complete step-by-step guide, see [HA iSCSI with MPIO](Runbook-HA-iSCSI.md).
 
@@ -144,7 +144,7 @@ When S2D is selected, the **Storage & SAN** menu shows the Storage Spaces Direct
 
 - An active Failover Cluster is required
 - At least 2 eligible physical disks across cluster nodes
-- S2D is a hyperconverged solution -- local disks on each node are pooled into shared storage
+- S2D is a hyperconverged solution: local disks on each node are pooled into shared storage
 
 ### Enable S2D
 
@@ -259,7 +259,7 @@ When using batch mode with `ConfigType: "HOST"`, the following keys control stor
 |-----|------|---------|-------------|
 | `StorageBackendType` | string | `"iSCSI"` | Storage backend: `"iSCSI"`, `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, or `"Local"` |
 | `ConfigureSharedStorage` | bool | `false` | Configure the shared storage backend (iSCSI NICs, FC scan, S2D enable, SMB test, NVMe scan) |
-| `ConfigureiSCSI` | bool | `false` | **Deprecated** -- use `ConfigureSharedStorage` with `StorageBackendType: "iSCSI"` instead |
+| `ConfigureiSCSI` | bool | `false` | **Deprecated**: use `ConfigureSharedStorage` with `StorageBackendType: "iSCSI"` instead |
 | `ConfigureMPIO` | bool | `false` | Configure MPIO multipath (iSCSI and FC only; S2D/SMB3/NVMe handle paths natively) |
 | `SMB3SharePath` | string | `null` | UNC path to SMB3 share. Only used when `StorageBackendType` is `"SMB3"` |
 

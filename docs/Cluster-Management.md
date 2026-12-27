@@ -102,8 +102,8 @@ VM Checkpoint Management provides full lifecycle control over Hyper-V checkpoint
 
 When creating a checkpoint, you choose:
 
-1. **Target VM** -- Select from running or powered-off VMs
-2. **Checkpoint name** -- Custom name or auto-generated timestamp (e.g., `Checkpoint_20260223_143052`)
+1. **Target VM**: Select from running or powered-off VMs
+2. **Checkpoint name**: Custom name or auto-generated timestamp (e.g., `Checkpoint_20260223_143052`)
 3. **Checkpoint type:**
 
 | Type | Description | Best For |

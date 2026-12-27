@@ -32,7 +32,7 @@ RackStack includes 10 built-in server role templates for common Windows Server r
 | **HV** | Hyper-V Host | Hyper-V, Hyper-V-PowerShell, RSAT-Hyper-V-Tools, Multipath-IO | Yes | -- |
 | **RDS** | Remote Desktop Services | RDS-RD-Server, RDS-Licensing, RSAT-RDS-Tools | Yes | -- |
 
-All built-in templates have `ServerOnly: true` -- they require Windows Server and cannot be installed on client operating systems (Windows 10/11).
+All built-in templates have `ServerOnly: true`: they require Windows Server and cannot be installed on client operating systems (Windows 10/11).
 
 ---
 
@@ -67,9 +67,9 @@ The template selector shows all available templates with their current installat
 ```
 
 **Status indicators:**
-- **Installed** -- All features in the template are present
-- **Partial (x/y)** -- Some features installed, some missing
-- **Not Installed** -- No features from the template are present
+- **Installed**: All features in the template are present
+- **Partial (x/y)**: Some features installed, some missing
+- **Not Installed**: No features from the template are present
 
 ### Installation Wizard
 
@@ -123,9 +123,9 @@ Custom templates are merged with built-in templates at runtime. Keys starting wi
 
 Select `[R]` from the template selector to view all currently installed Windows roles and features on the server. The display groups results into three categories:
 
-- **Roles** -- Top-level server roles (e.g., Hyper-V, DNS Server, DHCP Server)
-- **Role Services** -- Sub-components of roles (e.g., RDS-RD-Server under Remote Desktop Services)
-- **Features** -- Standalone features (e.g., Multipath-IO, Failover-Clustering, GPMC)
+- **Roles**: Top-level server roles (e.g., Hyper-V, DNS Server, DHCP Server)
+- **Role Services**: Sub-components of roles (e.g., RDS-RD-Server under Remote Desktop Services)
+- **Features**: Standalone features (e.g., Multipath-IO, Failover-Clustering, GPMC)
 
 Each entry shows the display name and technical feature name.
 

@@ -226,7 +226,7 @@ Use the following keys in your batch config to automate DC promotion. This runs 
 | `ForestMode` | string | `"WinThreshold"` | Forest functional level (New Forest only) |
 | `DomainMode` | string | `"WinThreshold"` | Domain functional level (New Forest only) |
 
-> **Note:** The DSRM password is always prompted interactively, even in batch mode. This is a security requirement -- DSRM passwords are never stored in configuration files.
+> **Note:** The DSRM password is always prompted interactively, even in batch mode. This is a security requirement: DSRM passwords are never stored in configuration files.
 
 ### Example: New Forest
 
@@ -273,7 +273,7 @@ Use the following keys in your batch config to automate DC promotion. This runs 
 
 All variants:
 - Install DNS automatically (`-InstallDns:$true`)
-- Suppress the automatic reboot (`-NoRebootOnCompletion:$true`) -- RackStack manages reboots via `AutoReboot`
+- Suppress the automatic reboot (`-NoRebootOnCompletion:$true`), since RackStack manages reboots via `AutoReboot`
 - Set the `RebootNeeded` flag for the post-configuration reboot
 - Prompt for DSRM password interactively
 - Prompt for domain credentials interactively (AdditionalDC and RODC)
