@@ -111,7 +111,7 @@ By making a contribution to this project, I certify that:
     this project or the open source license(s) involved.
 ```
 
-We do not currently require `Signed-off-by:` in commit messages — by opening a PR you are implicitly making the above certification. If the project grows to multiple external contributors this requirement may tighten; the change will be announced in a release note.
+We do not currently require `Signed-off-by:` in commit messages; by opening a PR you are implicitly making the above certification. If the project grows to multiple external contributors this requirement may tighten; the change will be announced in a release note.
 
 ## Project governance
 

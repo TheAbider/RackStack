@@ -8,15 +8,15 @@ Where to file what, depending on what you have:
 
 ## Feature request
 - **Issue tracker:** https://github.com/TheAbider/RackStack/issues/new?template=feature_request.yml
-- Before filing, check [ROADMAP.md](ROADMAP.md) — your idea may already be planned, or explicitly out-of-scope.
+- Before filing, check [ROADMAP.md](ROADMAP.md); your idea may already be planned, or explicitly out-of-scope.
 
 ## Question / how-do-I
 - **Issue tracker:** https://github.com/TheAbider/RackStack/issues/new?template=question.yml
-- Before filing, scan the [README](README.md), the [cmdlet reference](https://theabider.github.io/RackStack/cmdlets/), and existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue) — many "how-do-I" questions are already answered.
+- Before filing, scan the [README](README.md), the [cmdlet reference](https://theabider.github.io/RackStack/cmdlets/), and existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue); many "how-do-I" questions are already answered.
 
 ## Security vulnerability
 - **DO NOT file in the public issue tracker.**
-- Use [GitHub Security Advisories (private)](https://github.com/TheAbider/RackStack/security/advisories/new) — the maintainer's notification path.
+- Use [GitHub Security Advisories (private)](https://github.com/TheAbider/RackStack/security/advisories/new), the maintainer's notification path.
 - Full disclosure policy and response timeline: [SECURITY.md](SECURITY.md).
 
 ## Paid support / commercial licensing
@@ -36,10 +36,10 @@ The project is single-maintainer (see [GOVERNANCE.md](GOVERNANCE.md)). Response 
 
 ## Related docs
 
-- [README.md](README.md) — installation, features, quick start
-- [CONTRIBUTING.md](CONTRIBUTING.md) — coding standards, PR workflow, DCO
-- [GOVERNANCE.md](GOVERNANCE.md) — decision model, roles, continuity plan
-- [ROADMAP.md](ROADMAP.md) — what's planned for the next 12 months
-- [SECURITY.md](SECURITY.md) — vulnerability disclosure
-- [Changelog.md](Changelog.md) — release history
-- [docs/ASSURANCE_CASE.md](docs/ASSURANCE_CASE.md) — security threat model and evidence
+- [README.md](README.md): installation, features, quick start
+- [CONTRIBUTING.md](CONTRIBUTING.md): coding standards, PR workflow, DCO
+- [GOVERNANCE.md](GOVERNANCE.md): decision model, roles, continuity plan
+- [ROADMAP.md](ROADMAP.md): what's planned for the next 12 months
+- [SECURITY.md](SECURITY.md): vulnerability disclosure
+- [Changelog.md](Changelog.md): release history
+- [docs/ASSURANCE_CASE.md](docs/ASSURANCE_CASE.md): security threat model and evidence

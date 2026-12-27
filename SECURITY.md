@@ -16,7 +16,7 @@ Report privately via one of these channels, in order of preference:
 Please include:
 - Description of the vulnerability and its real-world impact (what an
   attacker can do with it)
-- Affected version(s) — `Get-RackStackVersion` output is fine
+- Affected version(s): `Get-RackStackVersion` output is fine
 - Steps to reproduce or a minimal proof-of-concept
 - Your preferred credit name (or a request to remain anonymous)
 
@@ -31,7 +31,7 @@ Please include:
 
 Severity is classified Tier 1 / Tier 2 / Tier 3 by blast radius. Tier 1 =
 silent privilege escalation, credential leak, or data-destruction without
-operator consent — these are patched as quickly as feasible. Tier 2/3
+operator consent. These are patched as quickly as feasible. Tier 2/3
 follow the regular release cadence.
 
 This is a personal open-source project. We can't offer a bug bounty;
@@ -41,7 +41,7 @@ acknowledgement we can provide.
 ## Supported Versions
 
 Only the latest released version receives security updates. RackStack
-ships a single-track release model — fixes land on master and publish as
+ships a single-track release model: fixes land on master and publish as
 the next patch (`x.y.Z`) release.
 
 | Version            | Supported           |
@@ -72,7 +72,7 @@ Issues of particular concern:
 
 Out of scope:
 - Vulnerabilities in Windows itself or third-party modules (`Pester`,
-  `PSScriptAnalyzer`) — please report those upstream
+  `PSScriptAnalyzer`); please report those upstream
 - Operator misconfiguration where the documented default is safe
 - Findings that require an attacker who is already Administrator on the
   same machine (RackStack runs as Administrator by design)
@@ -119,8 +119,8 @@ heuristic antivirus engines. Detections are reported periodically and are
 false positives; they are disputed with vendors as they come in.
 
 Please do **not** report an antivirus detection through the vulnerability
-channel above. Verify the binary first — the hash, cosign signature, and
-build provenance settle the question independently of any AV verdict — and
+channel above. Verify the binary first (the hash, cosign signature, and
+build provenance settle the question independently of any AV verdict), and
 then open a normal issue. [Antivirus Detections](docs/Antivirus-Detections.md)
 walks through the verification steps, how to distinguish a false positive
 from a genuinely tampered file, and how to avoid the problem entirely by

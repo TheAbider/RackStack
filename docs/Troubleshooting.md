@@ -667,12 +667,12 @@ The sweep tool uses parallel background jobs for speed:
 ### Cause
 
 `RackStack.exe` is unsigned and manages Windows Defender
-exclusions as a documented feature. That combination scores as evasion behaviour to ML
+exclusions as a documented feature. That combination scores as evasion behavior to ML
 classifiers. These are false positives.
 
 ### Resolution
 
-Verify the binary first — the SHA-256 hash, cosign signature, and SLSA build provenance settle
+Verify the binary first. The SHA-256 hash, cosign signature, and SLSA build provenance settle
 the question regardless of what any engine says:
 
 ```powershell
@@ -684,7 +684,7 @@ If the tool was quarantined **mid-run**, check `%ProgramData%\RackStack\state\` 
 partially-applied configuration before continuing.
 
 To avoid the problem entirely, run the monolithic `.ps1` from the same release instead of the
-EXE — identical code, unpacked, and not scored by the PE classifiers that produce these
+EXE: identical code, unpacked, and not scored by the PE classifiers that produce these
 detections.
 
 **Full detail, including how to tell a false positive from a genuinely tampered file and how to

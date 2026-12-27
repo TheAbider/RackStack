@@ -92,7 +92,7 @@ limit the impact if the maintainer becomes unavailable:
   (`CODECOV_TOKEN`) are GitHub Actions repository secrets. A fork
   operator generates their own tokens; no key handoff required.
 - DNS for any custom domain (none currently) is not part of the
-  critical path — releases are served from `github.com/TheAbider`
+  critical path; releases are served from `github.com/TheAbider`
   directly.
 
 ### Practical resumption plan

@@ -1,4 +1,4 @@
-# RackStack PowerShell module — Cmdlet reference
+# RackStack PowerShell module: Cmdlet reference
 
 The RackStack PowerShell module is a thin wrapper around `RackStack.exe`.
 After `Install-Module RackStack` and installing the EXE (via the bootstrap

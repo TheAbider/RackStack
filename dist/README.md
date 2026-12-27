@@ -8,17 +8,17 @@ and submission scaffolding.
 |---|---|---|
 | [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest) | ✅ Live (every release) | Download `RackStack.exe`, run as Administrator |
 | [PowerShell Gallery](https://www.powershellgallery.com/packages/RackStack) | ✅ Live (every release) | `Install-Module RackStack` |
-| [Scoop](https://scoop.sh/) | ✅ Live — bucket published | `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack` |
-| [Chocolatey](https://community.chocolatey.org/packages/rackstack) | ⏳ Submitted — in community moderation review | `choco install rackstack` |
+| [Scoop](https://scoop.sh/) | ✅ Live, bucket published | `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack` |
+| [Chocolatey](https://community.chocolatey.org/packages/rackstack) | ⏳ Submitted, in community moderation review | `choco install rackstack` |
 | [winget](https://github.com/microsoft/winget-pkgs) | ⏳ First-submission manifests ready (`dist/winget/1.99.1/`); awaiting the one-time PR to winget-pkgs | `winget install TheAbider.RackStack` |
 
 ## winget
 
-Automated as a step in `.github/workflows/ci.yml` — it runs inside the
+Automated as a step in `.github/workflows/ci.yml`; it runs inside the
 release job right after the GitHub Release is created. (It is inlined
 rather than a separate `release:`-triggered workflow because a release
 created with `GITHUB_TOKEN` does not trigger `release` event workflows.)
-The step uses Microsoft's `wingetcreate` CLI directly — not a winget
+The step uses Microsoft's `wingetcreate` CLI directly, not a winget
 submission Action, because the popular one pulls in an unpinned
 transitive action that the repo's SHA-pinning policy rejects.
 
@@ -29,7 +29,7 @@ that is automated.
 
 **Setup:**
 1. `WINGET_TOKEN` (a Personal Access Token, classic, `public_repo` scope)
-   is already set as a repo secret — the ci.yml step uses it for the
+   is already set as a repo secret; the ci.yml step uses it for the
    automated update PRs.
 2. **First submission (one-time, manual):** the three ready-to-submit
    manifest files are pre-authored in `dist/winget/1.99.1/`. Fork
@@ -37,7 +37,7 @@ that is automated.
    `manifests/t/TheAbider/RackStack/1.99.1/`, and open a PR. Full steps
    in `dist/winget/README.md`.
 3. After that first PR merges, every release auto-submits via the ci.yml
-   `wingetcreate update` step — no further action needed.
+   `wingetcreate update` step. No further action needed.
 
 ## Scoop
 
@@ -49,7 +49,7 @@ See `scoop/README.md`. Two paths:
 ## Chocolatey
 
 See `chocolatey/README.md`. First submission requires manual community
-moderation review — slower than winget/scoop. Once approved, subsequent
+moderation review, slower than winget/scoop. Once approved, subsequent
 releases can be automated via the `CHOCO_API_KEY` secret.
 
 ## Verification (every channel)
