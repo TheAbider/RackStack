@@ -47,7 +47,7 @@ The result is `rackstack.$ver.nupkg`.
 ## Automation (already wired)
 
 Per-release Chocolatey publishing is automated as a step in
-`.github/workflows/ci.yml` — it runs inside the release job, right after
+`.github/workflows/ci.yml`; it runs inside the release job, right after
 the GitHub Release is created, gated on the `CHOCO_API_KEY` repo secret.
 It stamps this directory's templated `rackstack.nuspec` +
 `tools/chocolateyinstall.ps1` with the release version and the EXE's
@@ -59,7 +59,7 @@ workflow because a release created with `GITHUB_TOKEN` does not trigger
 `release` event workflows (GitHub's recursion-prevention).
 
 The first submission of the `rackstack` package ID still goes through
-Chocolatey community moderation review regardless — the workflow pushes
+Chocolatey community moderation review regardless; the workflow pushes
 it, then the maintainer watches the package page and responds to any
 moderator comments. Subsequent versions from an established publisher
 are usually auto-approved.

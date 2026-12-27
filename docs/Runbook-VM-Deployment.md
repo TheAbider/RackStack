@@ -215,10 +215,10 @@ Add custom templates (SQL, APP, etc.) or override built-in specs via `CustomVMTe
 VM names follow a configurable token-based pattern (default: `{Site}-{Prefix}{Seq}`). The pattern, site identifier, and detection regex are all configurable via `VMNaming` in `rackstack.config.json`. See the [Configuration Guide](Configuration#vm-naming) for details.
 
 Examples:
-- `123456-FS1` — numeric site ID, default pattern
-- `CRV-DC-01` — alpha site ID, pattern `{Site}-{Prefix}-{Seq:00}`
-- `ACME-WEB1` — static site ID `ACME`
-- `FS1` — no site prefix, pattern `{Prefix}{Seq}`
+- `123456-FS1`: numeric site ID, default pattern
+- `CRV-DC-01`: alpha site ID, pattern `{Site}-{Prefix}-{Seq:00}`
+- `ACME-WEB1`: static site ID `ACME`
+- `FS1`: no site prefix, pattern `{Prefix}{Seq}`
 
 RackStack auto-increments the sequence number by checking for existing VMs and DNS records, trying up to 99.
 

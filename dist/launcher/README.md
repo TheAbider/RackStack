@@ -27,7 +27,7 @@ PowerShell host implementation. That wrapper is widely reused by malware
 droppers, so antivirus heuristics scored every RackStack build as a packed
 script host regardless of what the script did. Running the script under the
 genuine console host removes the wrapper entirely and gives users the same
-console behaviour as `powershell.exe`.
+console behavior as `powershell.exe`.
 
 ## Local build
 
@@ -52,7 +52,7 @@ Copy-Item "builds\RackStack v$ver.ps1" "$env:TEMP\RackStack.ps1" -Force
     /out:builds\RackStack.exe "$env:TEMP\RackStack.Launcher.cs"
 ```
 
-## Runtime behaviour
+## Runtime behavior
 
 - Arguments pass straight through: `RackStack.exe -Action HealthCheck -Silent`
   behaves exactly like running the script with those parameters.

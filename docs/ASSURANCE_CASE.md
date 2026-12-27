@@ -17,8 +17,8 @@ Last updated: **2026-05-20** (commit at `master` head).
 for a single-maintainer open-source Windows Server administration
 toolkit, given the documented threat model and trust boundaries.**
 
-The qualifying clauses are deliberate. RackStack is not — and does
-not claim to be — a hardened kernel, a sandboxed runtime, or a
+The qualifying clauses are deliberate. RackStack is not, and does
+not claim to be, a hardened kernel, a sandboxed runtime, or a
 zero-trust agent. It is a privileged operator tool that helps an
 already-trusted administrator configure Windows servers efficiently.
 What it does claim is that an attacker who is *not* already an
@@ -131,12 +131,12 @@ applied at each:
 
 | Evidence | Where |
 |---|---|
-| Allowlist regex for every operator-typed field | `Modules/03-InputValidation.ps1` — `Test-ValidHostname`, `Test-ValidIPAddress`, `Test-ValidVLANId`; `Modules/21-Licensing.ps1` `Test-ValidLicenseKey`; `Modules/22-Password.ps1` `Test-PasswordComplexity`. |
+| Allowlist regex for every operator-typed field | `Modules/03-InputValidation.ps1`: `Test-ValidHostname`, `Test-ValidIPAddress`, `Test-ValidVLANId`; `Modules/21-Licensing.ps1` `Test-ValidLicenseKey`; `Modules/22-Password.ps1` `Test-PasswordComplexity`. |
 | Null-byte injection rejected | Both `Test-ValidHostname` and `Test-ValidIPAddress` test `$Input.Contains([char]0)` before regex; covered by Pester tests in `Tests/Pester/InputValidation.Tests.ps1`. |
 | Unicode lookalikes rejected | ASCII-only regex naturally rejects Cyrillic-`а`-instead-of-Latin-`a`; covered by Pester. |
-| `ValidateSet` enforcement on CLI parameters | `Modules/50-EntryPoint.ps1` `Invoke-CLIAction` param block — `[ValidateSet('Light','Standard','Aggressive')]` etc. |
+| `ValidateSet` enforcement on CLI parameters | `Modules/50-EntryPoint.ps1` `Invoke-CLIAction` param block: `[ValidateSet('Light','Standard','Aggressive')]` etc. |
 | `ValidatePattern` for structured codes | Error codes (`^RS-\d{4}$` in `Write-RackStackError`), license keys, MAC addresses. |
-| Property-based fuzz on validators | `Tests/Pester/Fuzz.Tests.ps1` — runs 500+ random inputs through each validator on every CI run; asserts no crashes and consistent typed output. |
+| Property-based fuzz on validators | `Tests/Pester/Fuzz.Tests.ps1` runs 500+ random inputs through each validator on every CI run; asserts no crashes and consistent typed output. |
 
 **Counter-argument considered.** Operator MIGHT bypass validation by
 hand-editing `batch_config.json`. **Response:** validation is applied
@@ -149,15 +149,15 @@ threat.
 
 | Evidence | Where |
 |---|---|
-| Registry `InstallLocation` is sanitized before embedding in cmd.exe | `Modules/50-EntryPoint.ps1` `ScheduleUpdateCheck` — rejects `["`&|<>^%()]`, `..`, `[\x00-\x1F]`. |
+| Registry `InstallLocation` is sanitized before embedding in cmd.exe | `Modules/50-EntryPoint.ps1` `ScheduleUpdateCheck` rejects `["`&|<>^%()]`, `..`, `[\x00-\x1F]`. |
 | Scheduled-task XML is built with `[scriptblock]::Create` only over admin-controlled, single-quote-escaped values | Same module; pattern is `"... '$($val -replace ''',''''')' ..."` everywhere. |
 | Action-history file moved out of `C:\Temp` to ACL-locked `%ProgramData%\<Tool>\state\` | v1.98.55 fix; see `Get-RackStackSecureStateDir` helper. |
-| Batch-undo state file ACL-verified on load | `Modules/50-EntryPoint.ps1` `Invoke-BatchMode` — `Test-RackStackStateFileAcl` refuses to deserialize if any non-admin SID has write access. |
-| File-server downloads use HTTPS only; no http:// scheme allowed | `Modules/39-FileServer.ps1` — `BaseURL` is operator-set and documented as HTTPS-only. |
+| Batch-undo state file ACL-verified on load | `Modules/50-EntryPoint.ps1` `Invoke-BatchMode`: `Test-RackStackStateFileAcl` refuses to deserialize if any non-admin SID has write access. |
+| File-server downloads use HTTPS only; no http:// scheme allowed | `Modules/39-FileServer.ps1`: `BaseURL` is operator-set and documented as HTTPS-only. |
 | All `Start-Process -ArgumentList` use array form when arguments could come from any input that's not maintainer-controlled | Audited across all 77 modules (rounds 33+ include the NPS, Always-On VPN, Compliance, and SIEM-Forwarder modules). |
 
 **Counter-argument considered.** An attacker who's already an admin
-could write to HKLM. **Response:** correct — but they already won.
+could write to HKLM. **Response:** correct, but they already won.
 The defense in `ScheduleUpdateCheck` is not against them; it's
 against a future non-admin path that might write to a less-privileged
 key but flow into the same code.
@@ -168,8 +168,8 @@ key but flow into the same code.
 |---|---|
 | SecureString → plaintext conversion always paired with `ZeroFreeBSTR` | `Modules/22-Password.ps1` `ConvertFrom-SecureStringToPlainText`; audited across all callers (`27-FailoverClustering.ps1`, `61-ActiveDirectory.ps1`). |
 | `Set-Transcript` paused around password display so the plaintext does not enter the session log | `Modules/22-Password.ps1` `New-StrongPassword` lines 393–410; `Modules/31-BitLocker.ps1` BitLocker key display block. |
-| Structured-log secret-key redaction | `Modules/02-Logging.ps1` `Write-StructuredLog` `$secretKeyPattern` — covers `password`, `token`, `secret`, `cookie`, `session`, `sid`, `signature`, `sig`, `private_key`, `pem`, `dsrm`, `recovery`, `webhook_url`, plus their snake_case and CamelCase variants. |
-| gitleaks scans every push for accidentally-committed secrets | `.github/workflows/gitleaks.yml` — weekly full-history sweep too. |
+| Structured-log secret-key redaction | `Modules/02-Logging.ps1` `Write-StructuredLog` `$secretKeyPattern` covers `password`, `token`, `secret`, `cookie`, `session`, `sid`, `signature`, `sig`, `private_key`, `pem`, `dsrm`, `recovery`, `webhook_url`, plus their snake_case and CamelCase variants. |
+| gitleaks scans every push for accidentally-committed secrets | `.github/workflows/gitleaks.yml`, weekly full-history sweep too. |
 | `rackstack.config.json` and the legacy `defaults.json` are gitignored; only `rackstack.config.example.json` ships with placeholder values | `.gitignore`. |
 
 **Counter-argument considered.** A future caller could route a credential
@@ -191,7 +191,7 @@ added as part of the patch that introduces them, by policy.
 
 **Counter-argument considered.** The maintainer's GitHub account could
 be compromised, then signatures over malicious artifacts would still
-verify. **Response:** correct — that's the unsolvable supply-chain
+verify. **Response:** correct. That's the unsolvable supply-chain
 problem. Mitigations: branch protection blocks direct admin push
 without PR; Sigstore Rekor records every signature publicly so a
 divergence between published release and what consumers downloaded
@@ -203,7 +203,7 @@ is detectable; the maintainer's GitHub account requires MFA.
 |---|---|
 | All meaningful operator actions logged via `Add-SessionChange` | Audited per module; each `Show-*` function with a state mutation calls `Add-SessionChange`. |
 | Audit log path under operator-writable `$script:TempPath` (operator-trusted) | `Modules/02-Logging.ps1` `Write-LogMessage`. |
-| Transcript stops if the operator opts to display a password — no plaintext gets recorded | See SC-3. |
+| Transcript stops if the operator opts to display a password; no plaintext gets recorded | See SC-3. |
 | Session-summary is shown on exit, including any rebooted services, edited registry keys, started services, and persisted changes | `Modules/46-SessionSummary.ps1`. |
 | Atomic write-then-rename for every operator-visible export file | `Modules/45-ConfigExport.ps1`, `Modules/54-HTMLReports.ps1`. |
 
@@ -283,8 +283,8 @@ following are acknowledged and tracked:
 
 ## References
 
-- [SECURITY.md](../SECURITY.md) — vulnerability disclosure process and supported versions
-- [GOVERNANCE.md](../GOVERNANCE.md) — decision rights and bus-factor mitigation
-- [ROADMAP.md](../ROADMAP.md) — what's planned for the next 12 months
-- [Changelog.md](../Changelog.md) — full per-release history including all audit-driven fixes
-- [PSScriptAnalyzerSettings.psd1](../PSScriptAnalyzerSettings.psd1) — static-analysis ruleset + per-rule justification for suppressions
+- [SECURITY.md](../SECURITY.md): vulnerability disclosure process and supported versions
+- [GOVERNANCE.md](../GOVERNANCE.md): decision rights and bus-factor mitigation
+- [ROADMAP.md](../ROADMAP.md): what's planned for the next 12 months
+- [Changelog.md](../Changelog.md): full per-release history including all audit-driven fixes
+- [PSScriptAnalyzerSettings.psd1](../PSScriptAnalyzerSettings.psd1): static-analysis ruleset + per-rule justification for suppressions
