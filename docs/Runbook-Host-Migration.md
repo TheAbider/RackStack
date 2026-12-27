@@ -123,7 +123,7 @@ Get-ClusterNode -Name "NodeName" | Select-Object Name, State, DrainStatus
 1. The node state changes to `Paused`.
 2. Each VM on the node is live-migrated to the best available node.
 3. Cluster automatically selects target nodes based on resource availability.
-4. VMs continue running during migration -- no downtime for end users.
+4. VMs continue running during migration, with no downtime for end users.
 5. The drain completes when all VMs have been moved.
 6. Non-VM cluster resources (e.g., cluster name, file share witness) may also move.
 

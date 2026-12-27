@@ -16,6 +16,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 <p align="center">
+  <a href="https://github.com/TheAbider/RackStack/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/TheAbider/RackStack?label=release&color=6f42c1"></a>
   <img alt="PowerShell 5.1+" src="https://img.shields.io/badge/PowerShell-5.1%2B-blue?logo=powershell&logoColor=white">
   <img alt="Windows Server 2008R2-2025" src="https://img.shields.io/badge/Windows%20Server-2008R2--2025-0078D4?logo=windows&logoColor=white">
   <a href="https://www.powershellgallery.com/packages/RackStack"><img alt="PSGallery" src="https://img.shields.io/powershellgallery/v/RackStack?label=PSGallery&logo=powershell&logoColor=white"></a>
@@ -37,66 +38,88 @@
 
 ---
 
-RackStack is a menu-driven PowerShell tool that automates everything between "Windows is installed" and "server is in production." Where sconfig gives you 15 options, RackStack gives you 201 CLI actions and 60+ interactive menus covering networking, Hyper-V, SAN/iSCSI, clustering, VM deployment, cloud onboarding, and batch automation, all with undo, transaction rollback, and audit logging.
+RackStack is a menu-driven PowerShell tool that automates everything between "Windows is installed" and "server is in production." Where sconfig gives you 15 options, RackStack gives you 201 CLI actions and 60+ interactive menus covering networking, Hyper-V, SAN/iSCSI, clustering, VM deployment, cloud onboarding, and batch automation, with undo, transaction rollback, and audit logging.
 
 Built for MSPs, sysadmins, and infrastructure teams who build servers repeatedly and want it done right every time.
 
-<!--
 <p align="center">
-  <img src=".github/assets/screenshots/batch-mode.png" alt="RackStack batch mode running with idempotent step counter, completed step markers, and transaction rollback summary" width="800">
+  <img src=".github/assets/main-menu.png" alt="RackStack's main menu: the server's health at the top, then server operations, configuration profiles, and settings" width="640">
 </p>
--->
+
+Use it by hand, hand it a file, or call it from whatever runs your fleet. It's the same toolbox each time:
+
+```mermaid
+---
+config:
+  look: classic
+  theme: base
+  htmlLabels: false
+  flowchart: {wrappingWidth: 900, padding: 16, diagramPadding: 10, nodeSpacing: 30, rankSpacing: 42}
+  themeVariables: {primaryColor: "#1b2733", primaryTextColor: "#e6edf3", primaryBorderColor: "#3fb68b", lineColor: "#7d8794", clusterBkg: "#8b949e1f", clusterBorder: "#8b949e80", titleColor: "#737d88", edgeLabelBackground: "#303a46"}
+  themeCSS: ".node rect, .cluster rect {rx: 8px; ry: 8px} .edgeLabel rect, .edgeLabel .background {opacity: 1; fill: #303a46; rx: 5px} .edgeLabel text, .edgeLabel tspan {fill: #e6edf3; font-size: 14px} .cluster-label text, .cluster-label tspan {font-weight: 600}"
+---
+flowchart TB
+    YOU["You, at the console"] --> MENU["Menus<br/>60+ screens"]
+    FILE["A JSON file"] --> BATCH["Batch mode<br/>24 steps"]
+    FLEET["Ansible, RMM, PDQ"] --> CLI["Command line<br/>201 actions"]
+    MENU -->|"undo"| CORE["The same 81 modules<br/>network, storage,<br/>Hyper-V, clusters, roles,<br/>security, monitoring"]
+    BATCH -->|"rolls back<br/>on failure"| CORE
+    CLI -->|"JSON and<br/>exit codes"| CORE
+    CORE --> SERVER["A server ready for production"]
+    CORE --> LOG["Audit log and reports"]
+```
 
 ## Features
 
-**Networking** -- Static IP with rollback, VLAN tagging, Switch Embedded Teaming (auto-detect), custom SET vNICs (Backup, Cluster, Live Migration, Storage, or custom names with VLAN), DNS presets, iSCSI/SAN with A/B side MPIO and cabling auto-detect
+**Networking.** Static IP with rollback, VLAN tagging, Switch Embedded Teaming with auto-detection, custom vNICs (Backup, Cluster, Live Migration, Storage, or your own names, each with a VLAN), DNS presets, and iSCSI/SAN with A/B side MPIO and cabling checks.
 
-**Storage Backends** -- Pluggable storage backend (iSCSI, Fibre Channel, Storage Spaces Direct, SMB3, NVMe-oF, Local); auto-detection from system state; per-backend management menus; generalized MPIO dispatching; all batch mode steps adapt to the selected backend
+**Storage backends.** iSCSI, Fibre Channel, Storage Spaces Direct, SMB3, NVMe-oF, or local disks. RackStack detects which one a server uses, and its menus, MPIO setup, and batch steps adapt to it.
 
-**Hyper-V** -- Role install, configurable VM templates (override specs or add new via `rackstack.config.json`), batch queue deployment, VHD management, offline registry injection, Secure Boot Gen 2, cluster CSV support
+**Hyper-V.** Role install, VM templates you can override or extend in `rackstack.config.json`, queued batch deployment, VHD management, offline registry injection, Secure Boot Gen 2, and cluster shared volumes.
 
-**Server Roles** -- Failover Clustering, MPIO, BitLocker, Deduplication, Storage Replica, 14 disk operations
+**Safe VM deployment.** Checks disk, RAM, vCPU ratio, switches, and VHDs first (OK/WARN/FAIL), then tests the new VM (heartbeat, NIC, IP, ping, RDP) and sums up the whole queue.
 
-**Security** -- RDP/NLA, firewall templates, Windows Defender exclusions, local admin with complexity enforcement, Windows licensing (GVLK 2008-2025, AVMA 2012R2-2025)
+**Server roles.** Failover Clustering, MPIO, BitLocker, Deduplication, Storage Replica, WSUS, AD CS, DFS, Remote Desktop Services, and 14 disk operations.
 
-**Automation** -- JSON-driven batch mode (24 idempotent steps with transaction rollback), Quick Setup Wizard, configuration export/import, HTML reports, JSON audit logging with rotation
+**Security.** RDP/NLA, firewall templates, Windows Defender exclusions, local admin accounts with enforced password complexity, and Windows licensing (GVLK 2008-2025, AVMA 2012R2-2025).
 
-**Monitoring** -- 201 CLI actions with JSON output for fleet automation, `ServerScore` (unified 0-100 health grade), `HealthDashboard` (all-in-one monitoring endpoint), `ClusterHealthScore`, `StorageHealthScore`, System Center (SCCM/SCOM/WAC) + Azure AD/Intune integration
+**Security operations.** Network Policy Server (RADIUS) for 802.1X and VPN logins, Always On VPN (RRAS gateway plus device and user tunnel profiles), CIS Windows Server L1 compliance scans (read-only, with a weighted score and an HTML or JSON report), log forwarding to a SIEM (Windows Event Forwarding, Splunk Universal Forwarder, Elastic Winlogbeat), Group Policy backup, restore, and drift checks, and Just Enough Administration endpoints.
 
-**Cloud & Security** -- Azure Arc server onboarding (install the Connected Machine Agent, connect the host to Azure's hybrid management plane via service-principal auth); Microsoft Defender for Endpoint onboarding (activate the built-in EDR sensor against your tenant, with a built-in detection test)
+**Automation.** Batch mode from a JSON file (24 idempotent steps with transaction rollback), a Quick Setup Wizard, configuration export and import, HTML reports, and a JSON audit log with rotation.
 
-**Security Operations** -- Network Policy Server (RADIUS) for 802.1X / VPN authentication, Always-On VPN (RRAS gateway + device/user-tunnel ProfileXML generation), CIS Windows Server L1 compliance scanning (read-only, severity-weighted score + HTML/JSON report), and SIEM log forwarding (Windows Event Forwarding plus Splunk Universal Forwarder / Elastic Winlogbeat config); plus Group Policy backup/restore/drift and Just Enough Administration (JEA) constrained endpoints
+**Monitoring.** 201 CLI actions with JSON output for fleet automation, `ServerScore` (one health grade from 0 to 100), `HealthDashboard` (everything a monitoring system wants in one call), `ClusterHealthScore`, `StorageHealthScore`, and System Center (SCCM/SCOM/WAC) plus Azure AD/Intune integration.
 
-**Windows Admin Center** -- Install and configure the WAC gateway (Authenticode-verified MSI, gateway port + TLS certificate selection, firewall), with status and reversible uninstall
+**Diagnostics.** A health dashboard (disk latency, NIC errors, memory pressure, Hyper-V guests, top processes), performance snapshots with trends and a "days until full" estimate, an event log viewer, a service manager, and network tools (ping, traceroute, port test, subnet sweep, DNS, ARP).
 
-**Monitoring & Diagnostics** -- Health dashboard (disk I/O latency, NIC errors, memory pressure, Hyper-V guest health, top CPU processes), performance snapshots with trend reports and "days until full" estimates, event log viewer, service manager, network diagnostics (ping, traceroute, port test, subnet sweep, DNS, ARP)
+**Drift detection.** Saves configuration baselines, compares snapshots over time, and tracks what changed. Batch mode takes a baseline on its own when it's done.
 
-**Drift Detection** -- Save configuration baselines, compare snapshots over time, track setting changes across baselines, auto-baseline after batch mode
+**Cloud onboarding.** Azure Arc (installs the Connected Machine agent and connects the host through a service principal) and Microsoft Defender for Endpoint (turns on the built-in EDR sensor for your tenant, with a detection test).
 
-**VM Deployment Safety** -- Pre-flight validation (disk, RAM, vCPU ratio, switches, VHDs) with OK/WARN/FAIL table, post-deploy smoke tests (heartbeat, NIC, IP, ping, RDP), batch queue with summary
+**Windows Admin Center.** Installs and configures the gateway (verified MSI, port, TLS certificate, firewall), shows its status, and uninstalls it again.
 
-**Multi-Agent Support** -- Configure and manage multiple RMM/MSP agent installers from a single interface, batch install via `InstallAgents` config array
+**Several RMM agents.** Configure and install more than one agent from the same screen, or with `InstallAgents` in batch mode.
 
-**Remote Ops** -- Remote PowerShell sessions, remote health checks, remote service management
+**Remote work.** Remote PowerShell sessions, health checks, and service management.
 
-**System Debloat** -- Remove bloatware, disable telemetry, optimize services (Light/Standard/Aggressive profiles), Windows 11 / Server 2025 UI cleanup (classic right-click, left taskbar, no widgets/copilot), OS dark/light theme toggle
+**Debloat.** Removes bloatware, disables telemetry, and tunes services (Light, Standard, or Aggressive), cleans up the Windows 11 and Server 2025 interface (classic right-click, left taskbar, no widgets/copilot), and switches between dark and light.
 
-**UX** -- 5 color themes, session resume, favorites, command history, undo framework, 72-char box-drawing UI
+**The interface.** 5 color themes, session resume, favorites, command history, undo, and a 72-character layout that fits any console.
 
-<!--
+<details>
+<summary>The Configure Server menu</summary>
 <p align="center">
-  <img src=".github/assets/screenshots/health-dashboard.png" alt="RackStack HealthDashboard showing disk I/O latency, NIC errors, memory pressure, Hyper-V guest health, and top CPU processes" width="800">
+  <img src=".github/assets/configure-server.png" alt="RackStack's Configure Server menu: network, system, roles, security, tools, storage, operations, and quick actions, with the current state next to each" width="640">
 </p>
--->
+</details>
 
 ## Quick Start
 
-### Install via a package manager
+### With a Package Manager
 
-RackStack is published to every major Windows package manager. Pick whichever you already use:
+RackStack is in every major Windows package manager. Pick the one you already use:
 
 ```powershell
-# winget (Microsoft's official package manager, built into Windows 11 / Server 2025)
+# winget (built into Windows 11 and Server 2025)
 winget install TheAbider.RackStack
 
 # Scoop
@@ -112,9 +135,9 @@ Install-Module RackStack
 
 The package-manager installs all pull the same `RackStack.exe` from the GitHub release. Updates come through the package manager (`winget upgrade`, `scoop update`, `choco upgrade`).
 
-> **Channel status:** PowerShell Gallery and Scoop are live now. Chocolatey is submitted and in community moderation review. winget is awaiting its one-time first submission to `microsoft/winget-pkgs`. See [`dist/`](dist/) for per-channel details.
+The details for each channel are in [`dist/`](dist/).
 
-### Download & Run
+### As a Download
 
 Grab `RackStack.exe` from the [latest release](https://github.com/TheAbider/RackStack/releases/latest), drop it on your server, and run it as Administrator. That's it.
 
@@ -122,13 +145,7 @@ Every release artifact is signed with [Sigstore](https://www.sigstore.dev/) cosi
 
 > **Antivirus false positives:** because the EXE is unsigned and manages Defender exclusions, ML-based engines sometimes flag it. See [Antivirus Detections](docs/Antivirus-Detections.md) for why it happens and how to verify the binary you hold is the genuine published build. If AV alerts are a problem in your environment, run the `.ps1` from the same release instead; it is the same code, unpacked.
 
-On first launch, a setup wizard walks you through configuring your environment (domain, DNS, admin account, iSCSI subnet). Your settings are saved to `rackstack.config.json` next to the exe. To pre-configure, download `rackstack.config.example.json` from the release, rename it to `rackstack.config.json`, fill in your values, and place it alongside the exe. A legacy `defaults.json` from an earlier version is still read automatically when no `rackstack.config.json` exists -- no migration needed.
-
-<!--
-<p align="center">
-  <img src=".github/assets/screenshots/main-menu.png" alt="RackStack main interactive menu showing the 72-char box UI, category breadth, and theme rendering" width="800">
-</p>
--->
+On first launch, a setup wizard walks you through configuring your environment (domain, DNS, admin account, iSCSI subnet). Your settings are saved to `rackstack.config.json` next to the exe. To pre-configure, download `rackstack.config.example.json` from the release, rename it to `rackstack.config.json`, fill in your values, and place it alongside the exe. A legacy `defaults.json` from an earlier version is still read automatically when no `rackstack.config.json` exists, so nothing has to be migrated.
 
 The exe auto-checks for updates from GitHub releases. Your `rackstack.config.json` (or legacy `defaults.json`) is never overwritten by updates.
 
@@ -138,23 +155,23 @@ The exe auto-checks for updates from GitHub releases. Your `rackstack.config.jso
 git clone https://github.com/TheAbider/RackStack.git
 cd RackStack
 
-# Run it (requires Administrator) -- first-run wizard creates rackstack.config.json
+# Run it (requires Administrator); the first-run wizard creates rackstack.config.json
 Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
 .\RackStack.ps1
 ```
 
-> **`RackStack.ps1`** is the **modular loader** (~130 lines). It dot-sources all 81 modules from `Modules/` and starts the tool. Use this for development -- edit individual module files, then run.
+> **`RackStack.ps1`** is the **modular loader** (about 150 lines). It dot-sources all 81 modules from `Modules/` and starts the tool. Use this for development: edit individual module files, then run.
 
 ### Single-File Deployment (Production)
 
-For production use, generate a monolithic single-file script (~66K lines) that you can drop on any server:
+For production use, generate a monolithic single-file script (about 80,000 lines) that you can drop on any server:
 
 ```powershell
 # Build the monolithic from all modules
 .\sync-to-monolithic.ps1
 ```
 
-The output is **`RackStack v{version}.ps1`** -- a self-contained single file with all 81 modules baked in (version from `00-Initialization.ps1`). This is the file used to compile the `.exe`.
+The output is **`RackStack v{version}.ps1`**, a self-contained single file with all 81 modules baked in (version from `00-Initialization.ps1`). This is the file used to compile the `.exe`.
 
 > **Don't confuse the two:** `RackStack.ps1` = modular loader for development. `RackStack v{version}.ps1` = monolithic build for deployment/compilation.
 
@@ -190,7 +207,7 @@ In-depth guides live in [`docs/`](docs/):
 
 ## Configuration
 
-Copy `rackstack.config.example.json` to `rackstack.config.json` and customize. The example file has every configurable field with comments - here's a quick-start subset. A legacy `defaults.json` is still read when no `rackstack.config.json` exists, and the same per-file preference applies to company overrides: `contoso.rackstack.config.json` wins over a legacy `contoso.defaults.json`.
+Copy `rackstack.config.example.json` to `rackstack.config.json` and customize. The example file has every configurable field with comments; here's a subset to start with. A legacy `defaults.json` is still read when no `rackstack.config.json` exists, and the same per-file preference applies to company overrides: `contoso.rackstack.config.json` wins over a legacy `contoso.defaults.json`.
 
 ```json
 {
@@ -340,7 +357,7 @@ Copy `rackstack.config.example.json` to `rackstack.config.json` and customize. T
 | `Timeouts` | Override per-operation timeouts (CIM queries, DNS resolves, network probes); seconds |
 | `CLIDefaults` | Per-action defaults for headless invocations (e.g. default `Tier` for `Cleanup`, default `Config` path) |
 
-> `rackstack.config.json` (and the legacy `defaults.json`) are gitignored -- your secrets never leave your machine.
+> `rackstack.config.json` (and the legacy `defaults.json`) are gitignored, so your secrets never leave your machine.
 
 ## Batch Mode
 
@@ -364,7 +381,7 @@ Automate full server builds with a JSON config file:
 }
 ```
 
-Place `batch_config.json` next to the script and it runs automatically on launch. Set fields to `null` to skip steps. All steps are idempotent -- re-running the same config safely skips already-completed items. Use `ConfigType: "HOST"` for Hyper-V hosts -- adds extra steps (SET switch, custom vNICs, iSCSI, MPIO, host storage, Defender exclusions, agent install, cluster validation) for a total of 24 automated steps with transaction rollback on failure.
+Place `batch_config.json` next to the script and it runs automatically on launch. Set fields to `null` to skip steps. All steps are idempotent: re-running the same config safely skips already-completed items. Use `ConfigType: "HOST"` for Hyper-V hosts; it adds extra steps (SET switch, custom vNICs, iSCSI, MPIO, host storage, Defender exclusions, agent install, cluster validation) for a total of 24 automated steps with transaction rollback on failure.
 
 Use `InstallAgents` for multi-agent installs and `ValidateCluster` for pre-deployment cluster readiness checks.
 
@@ -432,12 +449,6 @@ $report.Issues
 #     health: "{{ health_result.stdout | from_json }}"
 ```
 
-<!--
-<p align="center">
-  <img src=".github/assets/screenshots/server-score.png" alt="RackStack ServerScore CLI output showing the unified 0-100 health grade alongside structured JSON output for fleet automation" width="800">
-</p>
--->
-
 **Exit codes:** `0` = success, `1` = error. All CLI actions return proper exit codes for CI/CD integration.
 
 **Tiers:** `Light` (minimal, safe for prod), `Standard` (recommended), `Aggressive` (maximum cleanup/debloat).
@@ -478,8 +489,8 @@ Run `RackStack.exe -ListActions` or `RackStack.exe -ListActions -OutputFormat JS
 
 ```
 RackStack/
-├── RackStack.ps1                  # Modular loader -- dot-sources 81 modules (dev use)
-├── RackStack v{version}.ps1       # Monolithic build -- all modules in one file (deploy/compile)
+├── RackStack.ps1                  # Modular loader, dot-sources 81 modules (dev use)
+├── RackStack v{version}.ps1       # Monolithic build, all modules in one file (deploy/compile)
 ├── RackStack.exe                  # Native launcher with the monolithic .ps1 embedded (built in CI)
 ├── rackstack.config.json          # Your environment config (gitignored; legacy defaults.json still read)
 ├── rackstack.config.example.json  # Config template with examples
@@ -487,8 +498,8 @@ RackStack/
 ├── Modules/
 │   ├── 00-Initialization.ps1      # Constants, variables, config loading
 │   ├── 01-Console.ps1             # Console window management
-│   ├── ...                        # 75 more modules
-│   └── 77-WindowsAdminCenter.ps1
+│   ├── ...                        # 78 more modules
+│   └── 80-RemoteDesktopServices.ps1
 ├── Tests/
 │   ├── Run-Tests.ps1              # Automated structural test suite (count in badge above)
 │   ├── Validate-Release.ps1       # Pre-release validation suite
@@ -524,6 +535,9 @@ RackStack/
 | 75    | **Compliance** | CIS Windows Server L1 benchmark scanner (read-only, scored) |
 | 76    | **SIEM Forwarder** | WEF / Splunk / Winlogbeat log forwarding + Sentinel readiness |
 | 77    | **Windows Admin Center** | WAC gateway install (verified MSI) + port / TLS cert config |
+| 78    | **Certificates** | Read-only audit of the certificates RDP and WinRM present |
+| 79    | **DFS** | Namespaces and Replication: role install and read-only audit |
+| 80    | **Remote Desktop Services** | Role lifecycle, licensing mode, read-only audit |
 
 ## Testing
 
@@ -538,17 +552,17 @@ powershell -ExecutionPolicy Bypass -File Tests\pssa-check.ps1
 powershell -ExecutionPolicy Bypass -File Tests\Validate-Release.ps1
 ```
 
-Tests cover parsing, module loading, function existence (615 functions), version consistency, sync verification, input validation, navigation, hostname parsing, color themes, box widths, audit logging, custom vNIC features, iSCSI cabling checks, storage backend functions, and more.
+Tests cover parsing, module loading, function existence, version consistency, sync verification, input validation, navigation, hostname parsing, color themes, box widths, audit logging, custom vNIC features, iSCSI cabling checks, storage backend functions, and more.
 
 ## Development
 
 1. Edit modules in `Modules/`
-2. Test with `.\RackStack.ps1` (modular loader -- fast iteration, no build step)
+2. Test with `.\RackStack.ps1` (modular loader: fast, no build step)
 3. Sync: `.\sync-to-monolithic.ps1` (builds `RackStack v{version}.ps1` monolithic)
 4. Test: `.\Tests\Run-Tests.ps1`
-5. Compile: see [`dist/launcher/README.md`](dist/launcher/README.md) -- CI does this on release; a local build is only needed to test the EXE itself
+5. Compile: see [`dist/launcher/README.md`](dist/launcher/README.md). CI does this on release; a local build is only needed to test the EXE itself
 
-The sync script matches `#region`/`#endregion` markers between modules and the monolithic file. All 77 region pairs are flat (non-nested). Use `-DryRun` to preview.
+The sync script matches `#region`/`#endregion` markers between modules and the monolithic file. All 81 region pairs are flat (non-nested). Use `-DryRun` to preview.
 
 > **File summary:** `RackStack.ps1` = modular loader (for dev). `RackStack v{version}.ps1` = monolithic build (for deployment). `RackStack.exe` = compiled from monolithic (for end users).
 
@@ -567,8 +581,8 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
 
 ## Acknowledgments
 
-Special thanks to Ravi -- whose existence provided the spite-fueled motivation to build this entire project from scratch. Every feature is a testament to what happens when someone says "you can't automate that."
+Special thanks to Ravi, whose existence provided the spite-fueled motivation to build this entire project from scratch. Every feature is a testament to what happens when someone says "you can't automate that."
 
 ## License
 
-[MIT](LICENSE) -- use it, fork it, ship it.
+MIT. See [LICENSE](LICENSE). Use it, fork it, ship it.

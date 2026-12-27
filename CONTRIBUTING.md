@@ -15,10 +15,10 @@ Thanks for your interest in contributing! Here's how to get started.
 # 1. Edit modules in Modules/
 notepad Modules\07-IPConfiguration.ps1
 
-# 2. Quick test with the modular loader (RackStack.ps1 -- dot-sources modules)
+# 2. Quick test with the modular loader (RackStack.ps1, dot-sources the modules)
 .\RackStack.ps1
 
-# 3. Build the monolithic (RackStack v{version}.ps1 -- single file, used for .exe)
+# 3. Build the monolithic (RackStack v{version}.ps1, a single file, used for .exe)
 .\sync-to-monolithic.ps1
 
 # 4. Run tests
@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File Tests\pssa-check.ps1
 ## Code Style
 
 - **Colors:** Use semantic names (`Success`, `Warning`, `Error`, `Info`) not raw color names
-- **Null checks:** `$null -eq $var` (not `$var -eq $null` -- PSSA requirement)
+- **Null checks:** `$null -eq $var` (not `$var -eq $null`, a PSSA requirement)
 - **Regex captures:** Use `$regexMatches` instead of `$matches` (reserved automatic variable)
 - **Variables:** Avoid `$input`, `$profile`, `$matches` (all reserved by PowerShell)
 - **Menu width:** All menu boxes use 72-char inner width with `PadRight(72)`

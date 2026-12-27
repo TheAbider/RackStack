@@ -4,7 +4,7 @@ RackStack is configured via `rackstack.config.json`, placed alongside the execut
 
 Copy `rackstack.config.example.json` to `rackstack.config.json` and customize for your environment.
 
-> `rackstack.config.json` (and the legacy `defaults.json`) are gitignored -- your secrets never leave your machine.
+> `rackstack.config.json` (and the legacy `defaults.json`) are gitignored, so your secrets never leave your machine.
 
 ## Company Config Files
 
@@ -78,7 +78,7 @@ In addition to the base config, RackStack loads per-company overrides. Name them
 
 > **New in v1.5.0:** Custom SAN target pairings (configurable A/B pair assignments per host), flexible virtual switch management (External, Internal, Private switches in addition to SET). See [SANTargetPairings](#santargetpairings-v150) and [Virtual Switch Management](#virtual-switch-management-v150).
 
-> **New in v1.5.5:** Cloud storage support -- FileServer module natively supports Azure Blob Storage (`StorageType: "azure"`) and static JSON index files (`StorageType: "static"`) for S3/CloudFront. See [FileServer](#fileserver-file-server) and [File Server Setup](FileServer-Setup.md).
+> **New in v1.5.5:** Cloud storage support. The FileServer module natively supports Azure Blob Storage (`StorageType: "azure"`) and static JSON index files (`StorageType: "static"`) for S3/CloudFront. See [FileServer](#fileserver-file-server) and [File Server Setup](FileServer-Setup.md).
 
 ---
 
@@ -204,15 +204,15 @@ Default storage paths for Hyper-V hosts. Drive letters are updated by Host Stora
 ```
 
 Configures the MSP agent installer. Customize for your RMM tool:
-- `ToolName` -- Display name in menus and messages
-- `FolderName` -- Subfolder name on the file server
-- `FilePattern` -- Regex to match installer filenames
-- `ServiceName` -- Windows service name pattern to check if already installed
-- `InstallArgs` -- Silent install command-line arguments
-- `InstallPaths` -- Directories to check for existing installation
-- `SuccessExitCodes` -- Exit codes that indicate successful installation
-- `TimeoutSeconds` -- Max wait time for installation to complete
-- `RequireHash` -- Require a SHA256 hash match before running an installer as SYSTEM. `true` (default) fails closed when the file server publishes no matching `.sha256` sidecar next to the installer. Set `false` if your RMM console mints a unique installer per site and you can't pre-publish hashes -- RackStack then falls back to size-only verification. When `true` and no sidecar is found, RackStack prompts once for explicit approval before continuing size-only; a hash **mismatch** always fails closed regardless of this setting.
+- `ToolName`: Display name in menus and messages
+- `FolderName`: Subfolder name on the file server
+- `FilePattern`: Regex to match installer filenames
+- `ServiceName`: Windows service name pattern to check if already installed
+- `InstallArgs`: Silent install command-line arguments
+- `InstallPaths`: Directories to check for existing installation
+- `SuccessExitCodes`: Exit codes that indicate successful installation
+- `TimeoutSeconds`: Max wait time for installation to complete
+- `RequireHash`: Require a SHA256 hash match before running an installer as SYSTEM. `true` (default) fails closed when the file server publishes no matching `.sha256` sidecar next to the installer. Set `false` if your RMM console mints a unique installer per site and you can't pre-publish hashes; RackStack then falls back to size-only verification. When `true` and no sidecar is found, RackStack prompts once for explicit approval before continuing size-only; a hash **mismatch** always fails closed regardless of this setting.
 
 ### VM Naming
 
@@ -226,10 +226,10 @@ Configures the MSP agent installer. Customize for your RMM tool:
 ```
 
 Controls how VM names are generated during deployment:
-- `SiteId` -- Static site identifier override. If set (non-empty) with `SiteIdSource: "static"`, skips auto-detection.
-- `Pattern` -- Token-based naming pattern. Available tokens: `{Site}`, `{Prefix}`, `{Seq}`. Use `{Seq:00}` for zero-padded sequence numbers.
-- `SiteIdSource` -- How to get the site ID: `"hostname"` (extract from `$env:COMPUTERNAME` using regex) or `"static"` (always use `SiteId` value).
-- `SiteIdRegex` -- Regex with capture group to extract site ID from hostname.
+- `SiteId`: Static site identifier override. If set (non-empty) with `SiteIdSource: "static"`, skips auto-detection.
+- `Pattern`: Token-based naming pattern. Available tokens: `{Site}`, `{Prefix}`, `{Seq}`. Use `{Seq:00}` for zero-padded sequence numbers.
+- `SiteIdSource`: How to get the site ID: `"hostname"` (extract from `$env:COMPUTERNAME` using regex) or `"static"` (always use `SiteId` value).
+- `SiteIdRegex`: Regex with capture group to extract site ID from hostname.
 
 **Examples:**
 
@@ -298,7 +298,7 @@ RackStack ships with three generic built-in templates: **DC** (Domain Controller
 }
 ```
 
-**Partial overrides** are supported -- specify only the fields you want to change, and all other fields keep their built-in values.
+**Partial overrides** are supported: specify only the fields you want to change, and all other fields keep their built-in values.
 
 ### Custom VM Defaults
 
@@ -331,8 +331,8 @@ Default specs for non-template (custom) VMs created via the "Custom VM" option i
 
 Paths excluded from Windows Defender scanning on Hyper-V hosts to improve VM performance.
 
-- `DefenderExclusionPaths` -- Static system-level paths that are always excluded.
-- `DefenderCommonVMPaths` -- VM storage paths. If not set in `rackstack.config.json`, these are **auto-generated dynamically** from the selected host storage drive (see [Dynamic Defender Paths](#dynamic-defender-paths)).
+- `DefenderExclusionPaths`: Static system-level paths that are always excluded.
+- `DefenderCommonVMPaths`: VM storage paths. If not set in `rackstack.config.json`, these are **auto-generated dynamically** from the selected host storage drive (see [Dynamic Defender Paths](#dynamic-defender-paths)).
 
 ### Dynamic Defender Paths
 
@@ -365,13 +365,13 @@ If `DefenderCommonVMPaths` **is** specified in `rackstack.config.json`, those pa
 
 File server configuration for downloading ISOs, VHDs, and agent installers. See the [File Server Setup](FileServer-Setup.md) guide for full setup instructions.
 
-- `StorageType` -- `"nginx"` (default, any web server with JSON directory listing), `"azure"` (Azure Blob Storage), `"static"` (JSON index files, works with S3+CloudFront)
-- `BaseURL` -- Full URL to the root directory (for nginx/static types). Empty = cloud features disabled.
-- `ClientId` / `ClientSecret` -- Cloudflare Access service token credentials. Omit for LAN/VPN/Azure setups.
+- `StorageType`: `"nginx"` (default, any web server with JSON directory listing), `"azure"` (Azure Blob Storage), `"static"` (JSON index files, works with S3+CloudFront)
+- `BaseURL`: Full URL to the root directory (for nginx/static types). Empty = cloud features disabled.
+- `ClientId` / `ClientSecret`: Cloudflare Access service token credentials. Omit for LAN/VPN/Azure setups.
 - For Azure Blob Storage, use these fields instead of BaseURL:
-  - `AzureAccount` -- Storage account name
-  - `AzureContainer` -- Container name
-  - `AzureSasToken` -- SAS token with read/list permissions
+  - `AzureAccount`: Storage account name
+  - `AzureContainer`: Container name
+  - `AzureSasToken`: SAS token with read/list permissions
 - Folder names must match the actual directories on the file server.
 
 ### StorageBackendType (v1.3.0)
@@ -429,10 +429,10 @@ RackStack supports creating and managing all Hyper-V virtual switch types:
 
 | Type | Description | Physical NIC? | Host Access? |
 |------|-------------|---------------|-------------|
-| **SET** | Switch Embedded Teaming -- bonds multiple NICs | Yes (2+) | Yes |
-| **External** | Standard external switch -- single NIC | Yes (1) | Yes |
-| **Internal** | Host-only networking -- no physical NIC | No | Yes |
-| **Private** | Isolated -- VMs only | No | No |
+| **SET** | Switch Embedded Teaming, bonds multiple NICs | Yes (2+) | Yes |
+| **External** | Standard external switch, single NIC | Yes (1) | Yes |
+| **Internal** | Host-only networking, no physical NIC | No | Yes |
+| **Private** | Isolated, VMs only | No | No |
 
 In interactive mode: **Configure Server > Network > Host Network > Virtual Switch Management**.
 
@@ -460,8 +460,8 @@ In batch mode, use these fields:
 
 Array of virtual NICs to create on the External or SET switch during batch mode (Step 19). Each entry needs:
 
-- `Name` (required) -- Display name for the vNIC (e.g., "Cluster", "Live Migration")
-- `VLAN` (optional) -- VLAN ID (1-4094), or `null` for no VLAN tagging
+- `Name` (required): Display name for the vNIC (e.g., "Cluster", "Live Migration")
+- `VLAN` (optional): VLAN ID (1-4094), or `null` for no VLAN tagging
 
 In interactive mode, use **Host Network > Add Virtual NIC to Switch** which offers preset names (Backup, Cluster, Live Migration, Storage) or custom names with optional VLAN and inline IP configuration.
 
@@ -491,7 +491,7 @@ When using batch mode with `ConfigType: "HOST"`, additional keys control Hyper-V
 | `ForestMode` / `DomainMode` | string | Functional level: `"Win2012R2"`, `"WinThreshold"` (default), `"Win2019"`, `"Win2022"`, `"Win2025"` |
 | `StorageBackendType` | string | Storage backend: `"iSCSI"` (default), `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, `"Local"` |
 | `ConfigureSharedStorage` | bool | Configure the shared storage backend based on `StorageBackendType` |
-| `ConfigureiSCSI` | bool | Configure iSCSI NICs with auto-calculated IPs (deprecated -- use `ConfigureSharedStorage`) |
+| `ConfigureiSCSI` | bool | Configure iSCSI NICs with auto-calculated IPs (deprecated: use `ConfigureSharedStorage`) |
 | `iSCSIHostNumber` | int/null | Host number (1-24) for IP calculation, or `null` for auto-detect |
 | `ConfigureMPIO` | bool | Configure MPIO multipath for iSCSI or FC backends |
 | `SMB3SharePath` | string/null | UNC path to SMB3 share (only when `StorageBackendType` is `"SMB3"`) |

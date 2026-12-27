@@ -176,7 +176,7 @@ ping fileserver.tail1234.ts.net
 
 ## Configure rackstack.config.json
 
-Use the Tailscale IP or MagicDNS hostname. No auth headers needed -- Tailscale handles identity and encryption:
+Use the Tailscale IP or MagicDNS hostname. No auth headers needed: Tailscale handles identity and encryption:
 
 ```json
 {

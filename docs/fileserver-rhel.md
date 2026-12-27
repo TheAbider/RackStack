@@ -44,9 +44,9 @@ sudo chown -R nginx:nginx /srv/files
 ```
 
 Upload your files into the appropriate folders:
-- `/srv/files/server-tools/ISOs/` -- Windows Server installation ISOs
-- `/srv/files/server-tools/VirtualHardDrives/` -- Sysprepped VHDX files
-- `/srv/files/server-tools/Agents/` -- agent installer files
+- `/srv/files/server-tools/ISOs/`: Windows Server installation ISOs
+- `/srv/files/server-tools/VirtualHardDrives/`: Sysprepped VHDX files
+- `/srv/files/server-tools/Agents/`: agent installer files
 
 ## Step 3: SELinux context
 
@@ -235,7 +235,7 @@ Verify: `curl https://files.yourdomain.com/health` should return "OK" (if not ye
 2. Click **Create Service Token**
 3. **Name**: Server Config Tool
 4. **Duration**: Non-expiring (or set a rotation schedule)
-5. Copy the **Client ID** and **Client Secret** -- you won't see the secret again!
+5. Copy the **Client ID** and **Client Secret**. You won't see the secret again!
 
 ## Configure rackstack.config.json
 

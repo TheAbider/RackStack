@@ -35,9 +35,9 @@ New-Item -Path "$root\Agents" -ItemType Directory -Force
 ```
 
 Copy your files into the appropriate folders:
-- `C:\FileServer\server-tools\ISOs\` -- Windows Server installation ISOs
-- `C:\FileServer\server-tools\VirtualHardDrives\` -- Sysprepped VHDX files
-- `C:\FileServer\server-tools\Agents\` -- agent installer files
+- `C:\FileServer\server-tools\ISOs\`: Windows Server installation ISOs
+- `C:\FileServer\server-tools\VirtualHardDrives\`: Sysprepped VHDX files
+- `C:\FileServer\server-tools\Agents\`: agent installer files
 
 ## Step 3: Configure IIS site
 
@@ -133,7 +133,7 @@ Start-Process -FilePath "C:\nginx\nginx-1.27.4\nginx.exe" -WorkingDirectory "C:\
 # nssm set nginx AppDirectory "C:\nginx\nginx-1.27.4"
 ```
 
-Test locally: Open `http://localhost/server-tools/ISOs/` -- you should see a JSON directory listing.
+Test locally: Open `http://localhost/server-tools/ISOs/`. You should see a JSON directory listing.
 
 ## Step 4: Firewall rules
 

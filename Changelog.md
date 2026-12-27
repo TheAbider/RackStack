@@ -74,7 +74,7 @@ No module or CLI action changes (81 modules, 201 actions).
 
 ## v1.121.15
 
-Final audit sweep — remaining fixes across the firewall/RDP, iSCSI, network-diagnostics, and session modules.
+Final audit sweep: remaining fixes across the firewall/RDP, iSCSI, network-diagnostics, and session modules.
 
 - **"Restrict RDP to a subnet" now actually restricts it.** If you had previously added RDP (or WinRM) firewall rules via the Firewall Templates, the subnet-restriction step left those wide-open rules enabled — so RDP/WinRM stayed reachable from any address while the tool reported it was locked down. It now disables those rules too, so the restriction holds.
 - **PowerShell Remoting reports its real firewall state.** It used to list every firewall group as "enabled" regardless; it now shows each group's actual status.
@@ -88,7 +88,7 @@ No module or CLI action changes (81 modules, 201 actions).
 
 ## v1.121.14
 
-VM and storage safety — fixes found by a deep audit of the VM export/import, offline-VHD, VHD conversion, and Hyper-V Replica modules.
+VM and storage safety: fixes found by a deep audit of the VM export/import, offline-VHD, VHD conversion, and Hyper-V Replica modules.
 
 - **A cancelled VM export is no longer reported as complete.** If you stopped watching an export (or the 4-hour cap elapsed) while it was still running, the tool printed "Export complete!" and logged a successful export — even though Hyper-V was still writing a partial, unbootable copy in the background. Trusting that, an operator could delete the source VM and lose it. It now clearly says the export wasn't confirmed and to verify it first.
 - **Offline VHD customization tells the truth.** If it couldn't load the VHD's registry (e.g. a leftover mount from a prior crash), it silently applied nothing yet reported success — so the VM booted with the wrong name. It now reports the customization as incomplete.

@@ -66,13 +66,13 @@ C:\FileServer\server-tools\
 | [Cloud Storage](fileserver-cloud.md) | Azure/AWS native orgs | High | Yes | SAS tokens / presigned URLs |
 
 **Quick recommendations:**
-- **Single office, no remote sites** -- [LAN-Only](fileserver-lan.md) is simplest.
-- **Multiple sites, already use Cloudflare** -- [Debian + Cloudflare Tunnel](fileserver-debian.md) is the reference setup.
-- **Multiple sites, no Cloudflare** -- [Tailscale](fileserver-tailscale.md) gets you encrypted mesh with zero firewall config.
-- **Want it running in 5 minutes** -- [Docker Compose](fileserver-docker.md) on any machine with Docker.
-- **Windows-only environment** -- [Windows Server + IIS](fileserver-windows.md).
-- **Enterprise Linux policy** -- [Rocky/Alma/RHEL](fileserver-rhel.md).
-- **Already in Azure/AWS** -- [Cloud Storage](fileserver-cloud.md) (Azure Blob native, S3 via CloudFront + index.json).
+- **Single office, no remote sites**: [LAN-Only](fileserver-lan.md) is simplest.
+- **Multiple sites, already use Cloudflare**: [Debian + Cloudflare Tunnel](fileserver-debian.md) is the reference setup.
+- **Multiple sites, no Cloudflare**: [Tailscale](fileserver-tailscale.md) gets you encrypted mesh with zero firewall config.
+- **Want it running in 5 minutes**: [Docker Compose](fileserver-docker.md) on any machine with Docker.
+- **Windows-only environment**: [Windows Server + IIS](fileserver-windows.md).
+- **Enterprise Linux policy**: [Rocky/Alma/RHEL](fileserver-rhel.md).
+- **Already in Azure/AWS**: [Cloud Storage](fileserver-cloud.md) (Azure Blob native, S3 via CloudFront + index.json).
 
 ## rackstack.config.json Reference
 
@@ -92,9 +92,9 @@ All setups end with the same `rackstack.config.json` configuration:
 }
 ```
 
-- `StorageType` -- `nginx` (default, any web server), `azure` (Azure Blob Storage), `static` (JSON index files, works with S3+CloudFront)
-- `BaseURL` -- Full URL to the `server-tools` directory (for nginx/static types; not used for azure)
-- `ClientId` / `ClientSecret` -- Cloudflare Access service token credentials (omit for LAN/Tailscale/azure setups)
+- `StorageType`: `nginx` (default, any web server), `azure` (Azure Blob Storage), `static` (JSON index files, works with S3+CloudFront)
+- `BaseURL`: Full URL to the `server-tools` directory (for nginx/static types; not used for azure)
+- `ClientId` / `ClientSecret`: Cloudflare Access service token credentials (omit for LAN/Tailscale/azure setups)
 - For Azure: set `AzureAccount`, `AzureContainer`, `AzureSasToken` instead of BaseURL
 - Folder names must match the actual directories on the file server
 
@@ -112,7 +112,7 @@ Drop files into the appropriate directory. The tool caches file listings for 10 
 
 ## Setup Guides
 
-- [Debian + nginx + Cloudflare Tunnel](fileserver-debian.md) -- Reference setup
+- [Debian + nginx + Cloudflare Tunnel](fileserver-debian.md): Reference setup
 - [Windows Server + IIS](fileserver-windows.md)
 - [Rocky Linux / AlmaLinux / RHEL](fileserver-rhel.md)
 - [Docker Compose](fileserver-docker.md)

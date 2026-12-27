@@ -1,6 +1,6 @@
 # Hyper-V Replica
 
-RackStack provides an interactive management interface for Hyper-V Replica, enabling asynchronous VM replication between Hyper-V hosts for disaster recovery. Configure replica servers, enable replication for individual VMs, monitor replication health, and perform failover operations -- all from within the RackStack console.
+RackStack provides an interactive management interface for Hyper-V Replica, enabling asynchronous VM replication between Hyper-V hosts for disaster recovery. Configure replica servers, enable replication for individual VMs, monitor replication health, and perform failover operations, all from within the RackStack console.
 
 > **New in v1.4.0:** Hyper-V Replica management with replication wizards, status dashboard, and failover operations.
 
@@ -71,8 +71,8 @@ Configures the current host to accept incoming replication from other Hyper-V ho
    - Certificate-based (for non-domain or cross-domain setups)
 
 2. **Configure allowed servers**
-   - **Any authenticated server** -- accepts replication from any host that can authenticate
-   - **Specific servers only** -- restrict to a list of primary server hostnames
+   - **Any authenticated server**: accepts replication from any host that can authenticate
+   - **Specific servers only**: restrict to a list of primary server hostnames
 
 3. **Set storage path**
    - Directory where replicated VM files are stored on this host
@@ -173,7 +173,7 @@ For each replicated VM, additional metrics are available via `Measure-VMReplicat
 
 ## Test Failover
 
-Performs a non-destructive failover test by starting a copy of the replicated VM on the replica server. The production VM continues running on the primary server -- there is no impact to production.
+Performs a non-destructive failover test by starting a copy of the replicated VM on the replica server. The production VM continues running on the primary server, so there is no impact to production.
 
 ### Workflow
 

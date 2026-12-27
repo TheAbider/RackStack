@@ -179,7 +179,7 @@ Before connecting to SAN targets, you can verify that each physical NIC is cable
 ```
 
 **Warnings:**
-- **Both adapters same side:** "Both adapters reach the same side. Check cabling -- they should be on different switches."
+- **Both adapters same side:** "Both adapters reach the same side. Check cabling - they should be on different switches."
 - **Adapter reaches both sides:** May indicate cross-connected switches or lack of iSCSI network isolation.
 - **No connectivity:** Verify adapter is connected and iSCSI subnet is correct.
 
@@ -505,7 +505,7 @@ The default assignment table above can be fully customized via `SANTargetPairing
 
 Convention: **A side = even suffixes, B side = odd suffixes**. Each pair represents one port on each controller (Pair0 = A0/B0, Pair1 = A1/B1, etc.).
 
-See [Configuration > SANTargetPairings](Configuration#santargetpairings-v150) for the full JSON schema.
+See [Configuration > SANTargetPairings](Configuration.md#santargetpairings-v150) for the full JSON schema.
 
 ---
 

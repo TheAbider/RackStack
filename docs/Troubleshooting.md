@@ -209,7 +209,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 
 ### Auto-Detect Mismatch
 
-**Symptom:** "Mismatch warning" -- the detected backend differs from the configured backend.
+**Symptom:** "Mismatch warning": the detected backend differs from the configured backend.
 
 **Causes:**
 - The configured backend (e.g., iSCSI) does not match the actual storage in use (e.g., FC).
@@ -367,7 +367,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 1. Reboot the server and retry the template installation.
 2. Check for pending Windows Updates and complete them first.
 3. Verify the feature is available: run `Get-WindowsFeature <FeatureName>` to check availability.
-4. RackStack installs features incrementally -- already-installed features are skipped, so you can safely retry after a partial failure.
+4. RackStack installs features incrementally: already-installed features are skipped, so you can safely retry after a partial failure.
 
 ### ServerOnly Template on Client OS
 
@@ -423,7 +423,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 **Resolution:**
 1. Enter a password with at least 8 characters.
 2. Carefully re-enter the same password when prompted for confirmation.
-3. DSRM passwords are entered as secure/masked input -- ensure Caps Lock is not accidentally enabled.
+3. DSRM passwords are entered as secure/masked input, so make sure Caps Lock is off.
 
 ### Domain Name Validation Fails
 
@@ -531,7 +531,7 @@ When setting up a Hyper-V host, you typically have 4+ physical NICs: some connec
 
 On a freshly installed server connected to a properly configured network:
 - The management/production switch ports have a DHCP scope, so those NICs get IP addresses automatically.
-- The iSCSI switch ports are on a separate VLAN (e.g., VLAN 16) that has no DHCP scope -- those NICs stay unconfigured with no IP.
+- The iSCSI switch ports are on a separate VLAN (e.g., VLAN 16) that has no DHCP scope, so those NICs stay unconfigured with no IP.
 - RackStack uses this difference to cleanly separate the two groups.
 
 ### When Auto-Detect Fails
@@ -543,7 +543,7 @@ On a freshly installed server connected to a properly configured network:
 
 **All NICs show "Has Internet":**
 - All NICs are on the same VLAN (iSCSI NICs are not yet connected to their dedicated switch ports).
-- Fix: Verify cabling -- iSCSI NICs should be connected to iSCSI-only switch ports.
+- Fix: Verify cabling: iSCSI NICs should be connected to iSCSI-only switch ports.
 - Use **Identify NICs** (blink/disable) to confirm which physical port corresponds to which NIC in Windows.
 
 **Wrong NICs selected:**
@@ -555,7 +555,7 @@ On a freshly installed server connected to a properly configured network:
 After SET is created, navigate to **iSCSI & SAN Management > [1] Configure iSCSI NICs**:
 1. RackStack automatically offers the previously identified iSCSI candidate NICs.
 2. Select which NIC connects to the SAN A-side controller and which connects to B-side.
-3. Use **[2] Identify NICs** to temporarily disable a NIC and watch which switch port light goes out -- this confirms physical cabling before you assign IPs.
+3. Use **[2] Identify NICs** to temporarily disable a NIC and watch which switch port light goes out. This confirms physical cabling before you assign IPs.
 4. Static IPs are calculated from the hostname (e.g., `123456-HV2` = Host #2 -> Port 1 gets `{subnet}.31`, Port 2 gets `{subnet}.32`, where subnet defaults to `172.16.1`).
 
 ---
