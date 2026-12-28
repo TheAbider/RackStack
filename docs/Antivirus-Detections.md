@@ -70,6 +70,8 @@ flowchart TB
     D --> F{"Do the cosign signature and<br/>SLSA provenance verify?"}
     F -->|"Yes"| G["Confirmed authentic: a false positive<br/>Restore from quarantine,<br/>or run the .ps1 instead"]
     F -->|"No"| E
+  E ~~~ room[" "]
+  style room fill:none,stroke:none
 ```
 
 ### 1. Hash

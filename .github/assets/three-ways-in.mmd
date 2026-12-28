@@ -1,0 +1,7 @@
+flowchart TB
+    YOU["You, at the console"] --> MENU["Menus<br/>with undo"]
+    FILE["A JSON file"] --> BATCH["Batch mode<br/>rolls back on failure"]
+    FLEET["Ansible, RMM, PDQ"] --> CLI["Command line<br/>JSON and exit codes"]
+    MENU & BATCH & CLI --> CORE["The same modules<br/>network, storage, Hyper-V, clusters,<br/>roles, security, monitoring"]
+    CORE --> SERVER["A server ready for production"]
+    CORE --> LOG["Audit log and reports"]

@@ -46,28 +46,11 @@ Built for MSPs, sysadmins, and infrastructure teams who build servers repeatedly
   <img src=".github/assets/main-menu.png" alt="RackStack's main menu: the server's health at the top, then server operations, configuration profiles, and settings" width="640">
 </p>
 
-Use it by hand, hand it a file, or call it from whatever runs your fleet. It's the same toolbox each time:
+Use it by hand, hand it a file, or call it from whatever runs your fleet:
 
-```mermaid
----
-config:
-  look: classic
-  theme: base
-  htmlLabels: false
-  flowchart: {wrappingWidth: 900, padding: 16, diagramPadding: 10, nodeSpacing: 30, rankSpacing: 42}
-  themeVariables: {primaryColor: "#1b2733", primaryTextColor: "#e6edf3", primaryBorderColor: "#3fb68b", lineColor: "#7d8794", clusterBkg: "#8b949e1f", clusterBorder: "#8b949e80", titleColor: "#737d88", edgeLabelBackground: "#303a46"}
-  themeCSS: ".node rect, .cluster rect {rx: 8px; ry: 8px} .edgeLabel rect, .edgeLabel .background {opacity: 1; fill: #303a46; rx: 5px} .edgeLabel text, .edgeLabel tspan {fill: #e6edf3; font-size: 14px} .cluster-label text, .cluster-label tspan {font-weight: 600}"
----
-flowchart TB
-    YOU["You, at the console"] --> MENU["Menus<br/>60+ screens"]
-    FILE["A JSON file"] --> BATCH["Batch mode<br/>24 steps"]
-    FLEET["Ansible, RMM, PDQ"] --> CLI["Command line<br/>201 actions"]
-    MENU -->|"undo"| CORE["The same 81 modules<br/>network, storage,<br/>Hyper-V, clusters, roles,<br/>security, monitoring"]
-    BATCH -->|"rolls back<br/>on failure"| CORE
-    CLI -->|"JSON and<br/>exit codes"| CORE
-    CORE --> SERVER["A server ready for production"]
-    CORE --> LOG["Audit log and reports"]
-```
+<p align="center">
+  <img src=".github/assets/three-ways-in.png" alt="You at the console use the menus, a JSON file runs batch mode, and Ansible, an RMM, or PDQ call the command line. All three run the same modules and end up in the audit log." width="100%">
+</p>
 
 ## Features
 
