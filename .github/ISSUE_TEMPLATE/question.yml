@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before opening a question issue, please check the [README](../README.md), the cmdlet reference at https://theabider.github.io/RackStack/cmdlets/, and the existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue) — there's a good chance your question was already answered.
+        Before opening a question issue, please check the [README](../README.md), the cmdlet reference at https://github.com/TheAbider/RackStack/tree/master/docs/cmdlets, and the existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue) — there's a good chance your question was already answered.
 
         **Security questions:** don't file them here. Use https://github.com/TheAbider/RackStack/security/advisories/new (private).
 

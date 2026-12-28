@@ -12,7 +12,7 @@ Where to file what, depending on what you have:
 
 ## Question / how-do-I
 - **Issue tracker:** https://github.com/TheAbider/RackStack/issues/new?template=question.yml
-- Before filing, scan the [README](README.md), the [cmdlet reference](https://theabider.github.io/RackStack/cmdlets/), and existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue); many "how-do-I" questions are already answered.
+- Before filing, scan the [README](README.md), the [cmdlet reference](docs/cmdlets/index.md), and existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue); many "how-do-I" questions are already answered.
 
 ## Security vulnerability
 - **DO NOT file in the public issue tracker.**
