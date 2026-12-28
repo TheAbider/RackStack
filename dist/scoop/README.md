@@ -4,7 +4,7 @@
 zeroed hash). The **live** manifest users actually install from lives in
 the dedicated bucket repo with real version + hash values; see below.
 
-## Live: custom bucket ✅ published
+## The bucket
 
 The bucket is live at **https://github.com/TheAbider/scoop-bucket**.
 Users install with:

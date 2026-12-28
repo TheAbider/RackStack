@@ -2,8 +2,6 @@
 
 RackStack provides an interactive management interface for Hyper-V Replica, enabling asynchronous VM replication between Hyper-V hosts for disaster recovery. Configure replica servers, enable replication for individual VMs, monitor replication health, and perform failover operations, all from within the RackStack console.
 
-> **New in v1.4.0:** Hyper-V Replica management with replication wizards, status dashboard, and failover operations.
-
 ---
 
 ## Table of Contents

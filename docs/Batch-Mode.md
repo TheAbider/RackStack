@@ -2,7 +2,7 @@
 
 Batch mode allows you to configure a server automatically from a JSON file, with no interactive prompts (except for passwords and domain credentials). Place a `batch_config.json` file next to the executable or script, and RackStack will detect and execute it on launch.
 
-This is ideal for deploying multiple servers with identical or similar configurations, or for standardizing builds across sites.
+Use it to set up several servers the same way.
 
 ---
 

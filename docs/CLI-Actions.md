@@ -21,8 +21,8 @@ Run one with `RackStack.exe -Action <name>`. `-ListActions` prints this list, an
 | Action | What it does |
 |---|---|
 | `Inventory` | Server inventory for CMDB |
-| `Export` | Comprehensive server profile export |
-| `SysInfoAudit` | Comprehensive system snapshot |
+| `Export` | Server profile export |
+| `SysInfoAudit` | System snapshot |
 | `BIOSAudit` | BIOS/firmware + serial numbers |
 | `SoftwareList` | Installed software audit |
 | `HotfixAudit` | Installed hotfix/KB inventory |
@@ -185,7 +185,7 @@ Run one with `RackStack.exe -Action <name>`. `-ListActions` prints this list, an
 | `TimeAudit` | NTP sync + time drift detection |
 | `TimeSkewAudit` | NTP sync accuracy + time source + skew detection |
 | `BootAudit` | Firmware + secure boot + reboot status |
-| `PendingRebootAudit` | Comprehensive reboot detection |
+| `PendingRebootAudit` | Reboot detection |
 | `ScheduledRebootAudit` | Scheduled reboots + history |
 | `RecoveryAudit` | Restore points + recovery options |
 | `LocaleAudit` | Language + region + timezone |

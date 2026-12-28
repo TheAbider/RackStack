@@ -1,6 +1,6 @@
 # File Server: Docker Compose
 
-Set up a file server for RackStack using Docker Compose with nginx and an optional cloudflared sidecar. Works on any OS with Docker installed. Simple to deploy, tear down, and move between hosts.
+Set up a file server for RackStack using Docker Compose with nginx and an optional cloudflared sidecar. It works on any OS with Docker.
 
 See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
 

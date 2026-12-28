@@ -4,13 +4,13 @@ RackStack ships through multiple Windows package managers in addition to
 the GitHub Releases page. This directory holds the per-channel manifests
 and submission scaffolding.
 
-| Channel | Status | One-liner install |
+| Channel | Status | Install |
 |---|---|---|
-| [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest) | ✅ Live (every release) | Download `RackStack.exe`, run as Administrator |
-| [PowerShell Gallery](https://www.powershellgallery.com/packages/RackStack) | ✅ Live (every release) | `Install-Module RackStack` |
-| [Scoop](https://scoop.sh/) | ✅ Live, bucket published | `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack` |
-| [Chocolatey](https://community.chocolatey.org/packages/rackstack) | ✅ Live | `choco install rackstack` |
-| [winget](https://github.com/microsoft/winget-pkgs) | ✅ Live | `winget install TheAbider.RackStack` |
+| [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest) | Live, every release | Download `RackStack.exe`, run as Administrator |
+| [PowerShell Gallery](https://www.powershellgallery.com/packages/RackStack) | Live, every release | `Install-Module RackStack` |
+| [Scoop](https://scoop.sh/) | Live | `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack` |
+| [Chocolatey](https://community.chocolatey.org/packages/rackstack) | Live | `choco install rackstack` |
+| [winget](https://github.com/microsoft/winget-pkgs) | Live | `winget install TheAbider.RackStack` |
 
 ## winget
 

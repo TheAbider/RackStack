@@ -6,8 +6,7 @@ Practices Silver-tier `documentation_roadmap` criterion and to set
 expectations for any external contributors evaluating where to invest
 time.
 
-The roadmap is intentionally narrow. RackStack is a single-maintainer
-project; commitments here are realistic, not aspirational.
+The roadmap is narrow on purpose: RackStack has a single maintainer.
 
 Last updated: **2026-05-30** (v1.119.1).
 
@@ -25,9 +24,8 @@ configuration). v1.119.1 then cleared two CI deprecation notices
 `windows-2025`). RackStack is now **81 modules, 201 CLI actions, and
 5,167 structural regression tests** (plus the Pester suite).
 
-A recurring theme of that arc: where a planned mutation could not be
-implemented safely or verified honestly, it was **deferred with a written
-rationale rather than shipped untested**; see "Deferred" below.
+Where a planned change could not be made safely or tested, it was
+deferred. The reasons are under "Deferred" below.
 
 ---
 

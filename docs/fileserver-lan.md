@@ -1,6 +1,6 @@
 # File Server: LAN-Only (No Internet Exposure)
 
-The simplest file server setup for RackStack. Serve files on your local network with no tunnel, no auth, and no certificates. Good for single-site deployments and air-gapped environments.
+The simplest setup: a web server on your local network, over plain HTTP and without logins. It fits a single site or an air-gapped network.
 
 See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
 
@@ -10,7 +10,7 @@ See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alt
 RackStack (workstation) --HTTP--> File server (LAN IP) --serves--> ISOs, VHDs, Agents
 ```
 
-No internet exposure. No authentication. Just a web server on your LAN serving static files. Point `rackstack.config.json` at the server's LAN IP and you're done.
+Point `rackstack.config.json` at the server's LAN IP.
 
 ## Prerequisites
 
