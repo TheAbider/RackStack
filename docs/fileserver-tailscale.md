@@ -1,6 +1,6 @@
 # File Server: Tailscale / WireGuard Mesh
 
-Serve files over a Tailscale mesh network. No Cloudflare account needed, no tunnels to configure, encrypted by default. Each machine on your tailnet gets a stable `100.x.x.x` IP and optional MagicDNS hostname.
+Serve files over a Tailscale network. The traffic is encrypted, and you don't need a Cloudflare account or a tunnel. Each machine on your tailnet gets a stable `100.x.x.x` IP and optional MagicDNS hostname.
 
 See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
 

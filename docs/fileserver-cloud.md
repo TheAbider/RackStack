@@ -1,10 +1,8 @@
 # File Server: Cloud Object Storage (Azure / AWS)
 
-Use cloud object storage instead of a self-hosted file server. This approach eliminates server maintenance but requires modifications to RackStack's download logic.
+Use cloud storage instead of running a file server. RackStack supports Azure Blob Storage with SAS tokens (`StorageType: "azure"`), and any CDN or static host with a JSON index file (`StorageType: "static"`).
 
 See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
-
-> **Status: Supported.** RackStack natively supports Azure Blob Storage with SAS tokens (`StorageType: "azure"`) and any CDN/static host via JSON index files (`StorageType: "static"`). See the configuration examples below.
 
 ## Architecture
 
@@ -107,7 +105,7 @@ RackStack handles the XML parsing natively with `StorageType: "azure"`.
 }
 ```
 
-That's it. RackStack will list blobs via the Azure REST API and download files with the SAS token appended as a query parameter.
+RackStack lists the blobs through the Azure REST API and adds the SAS token to each download.
 
 ---
 

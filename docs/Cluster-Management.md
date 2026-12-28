@@ -53,7 +53,7 @@ Draining a node gracefully evacuates all VMs to other cluster nodes, then pauses
 3. The node is paused (will not accept new VM placements)
 4. The operation waits for all migrations to complete before returning
 
-Uses `Suspend-ClusterNode -Drain -Wait` under the hood, which performs live migration for running VMs.
+This is `Suspend-ClusterNode -Drain -Wait`, which live-migrates the running VMs.
 
 ### Resume Node
 

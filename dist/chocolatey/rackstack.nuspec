@@ -5,7 +5,7 @@
     <version>0.0.0</version>
     <packageSourceUrl>https://github.com/TheAbider/RackStack/tree/master/dist/chocolatey</packageSourceUrl>
     <owners>TheAbider</owners>
-    <title>RackStack — Windows Server configuration toolkit</title>
+    <title>RackStack</title>
     <authors>TheAbider</authors>
     <projectUrl>https://github.com/TheAbider/RackStack</projectUrl>
     <iconUrl>https://cdn.jsdelivr.net/gh/TheAbider/RackStack@v0.0.0/.github/assets/icon.png</iconUrl>
@@ -16,15 +16,13 @@
     <docsUrl>https://github.com/TheAbider/RackStack/wiki</docsUrl>
     <bugTrackerUrl>https://github.com/TheAbider/RackStack/issues</bugTrackerUrl>
     <tags>windows-server hyper-v iscsi clustering powershell sysadmin automation msp admin-tools</tags>
-    <summary>PowerShell automation toolkit for configuring Windows Server hosts</summary>
+    <summary>PowerShell menus for setting up Windows servers and Hyper-V hosts</summary>
     <description>
-RackStack is a menu-driven PowerShell tool that automates everything between "Windows is installed" and "server is in production." 201 CLI actions and 60+ interactive menus covering networking, Hyper-V, SAN/iSCSI, clustering, VM deployment, and batch automation, all with undo, transaction rollback, and audit logging.
+RackStack is a set of PowerShell menus for setting up Windows servers and Hyper-V hosts: networking, storage, clustering, VMs, roles, licensing, and updates. The same things can run from a JSON file or from the command line, which has 201 CLI actions.
 
-Built for MSPs, sysadmins, and infrastructure teams who build servers repeatedly and want it done right every time.
+It needs administrator rights. It runs on Windows Server 2008 R2 SP1 through 2025, and on Windows 10 and 11 for testing.
 
-Requires Administrator privileges (auto-elevates if needed). Compatible with Windows Server 2008 R2 SP1 through Windows Server 2025, plus Windows 10/11 for testing.
-
-Verify releases via Sigstore cosign:
+Each release page has the hashes and a Sigstore signature, with the commands to check them:
   https://github.com/TheAbider/RackStack/releases
     </description>
     <releaseNotes>https://github.com/TheAbider/RackStack/blob/master/Changelog.md</releaseNotes>

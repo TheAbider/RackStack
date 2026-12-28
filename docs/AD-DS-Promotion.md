@@ -2,8 +2,6 @@
 
 RackStack includes an interactive wizard for promoting a Windows Server to a Domain Controller. Three promotion types are supported: creating a new forest, joining an existing domain as an additional DC, or deploying a Read-Only Domain Controller (RODC).
 
-> **New in v1.4.0:** AD DS promotion wizards with prerequisite validation, functional level selection, and batch mode support.
-
 ---
 
 ## Table of Contents

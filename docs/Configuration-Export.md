@@ -6,7 +6,7 @@ RackStack provides three complementary features for managing server configuratio
 
 ## Export Server Configuration
 
-Generates a comprehensive text report of the current server's configuration. This is useful for documentation, auditing, or troubleshooting.
+Writes a text report of the server's current configuration. This is useful for documentation, auditing, or troubleshooting.
 
 ### What's Included
 

@@ -4,7 +4,7 @@ Where to file what, depending on what you have:
 
 ## Bug report
 - **Issue tracker:** https://github.com/TheAbider/RackStack/issues/new?template=bug_report.yml
-- Templates ask for version, OS, PowerShell version, repro steps, and expected vs. actual behavior. Filling them in honestly is the fastest path to a fix.
+- Templates ask for version, OS, PowerShell version, repro steps, and expected vs. actual behavior. The more of it you fill in, the faster it gets fixed.
 
 ## Feature request
 - **Issue tracker:** https://github.com/TheAbider/RackStack/issues/new?template=feature_request.yml
@@ -12,7 +12,7 @@ Where to file what, depending on what you have:
 
 ## Question / how-do-I
 - **Issue tracker:** https://github.com/TheAbider/RackStack/issues/new?template=question.yml
-- Before filing, scan the [README](README.md), the [cmdlet reference](https://theabider.github.io/RackStack/cmdlets/), and existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue); many "how-do-I" questions are already answered.
+- Before filing, scan the [README](README.md), the [cmdlet reference](docs/cmdlets/index.md), and existing [closed issues](https://github.com/TheAbider/RackStack/issues?q=is%3Aissue); many "how-do-I" questions are already answered.
 
 ## Security vulnerability
 - **DO NOT file in the public issue tracker.**
@@ -36,7 +36,7 @@ The project is single-maintainer (see [GOVERNANCE.md](GOVERNANCE.md)). Response 
 
 ## Related docs
 
-- [README.md](README.md): installation, features, quick start
+- [README.md](README.md): what RackStack does, how to install it
 - [CONTRIBUTING.md](CONTRIBUTING.md): coding standards, PR workflow, DCO
 - [GOVERNANCE.md](GOVERNANCE.md): decision model, roles, continuity plan
 - [ROADMAP.md](ROADMAP.md): what's planned for the next 12 months

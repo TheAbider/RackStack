@@ -2,8 +2,6 @@
 
 RackStack supports six storage backends for Hyper-V hosts, providing unified management regardless of the underlying storage technology. The default backend is **iSCSI**, but you can switch at any time based on your environment.
 
-> **New in v1.3.0:** Storage backend selection, auto-detection, and backend-specific management menus.
-
 ---
 
 ## Table of Contents
@@ -95,7 +93,7 @@ The default backend. When iSCSI is selected, the **Storage & SAN** menu shows th
 
 iSCSI supports dual-path connectivity with A-side/B-side SAN controllers and MPIO Round Robin load balancing.
 
-**New in v1.5.0:** Custom SAN target pairings allow you to define your own A/B pair assignments and host-to-pair retry order. Convention: A side = even suffixes, B side = odd. See [Configuration > SANTargetPairings](Configuration.md#santargetpairings-v150).
+Custom SAN target pairings let you define your own A/B pair assignments and host-to-pair retry order. Convention: A side = even suffixes, B side = odd. See [Configuration > SANTargetPairings](Configuration.md#santargetpairings-v150).
 
 > For a complete step-by-step guide, see [HA iSCSI with MPIO](Runbook-HA-iSCSI.md).
 

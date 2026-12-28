@@ -2,7 +2,7 @@
 
 Batch mode allows you to configure a server automatically from a JSON file, with no interactive prompts (except for passwords and domain credentials). Place a `batch_config.json` file next to the executable or script, and RackStack will detect and execute it on launch.
 
-This is ideal for deploying multiple servers with identical or similar configurations, or for standardizing builds across sites.
+Use it to set up several servers the same way.
 
 ---
 
@@ -39,14 +39,14 @@ The `ConfigType` field controls which steps are executed:
 
 | ConfigType | Use Case | Network Behavior | Extra Steps |
 |------------|----------|-------------------|-------------|
-| `VM` | Virtual machines | Configures IP/DNS/gateway on the specified adapter | Steps 1-16 only |
-| `HOST` | Hyper-V hosts | Skips network config unless `AdapterName` is specified (build SET via GUI first) | Steps 1-22, including role templates, DC promotion, SET, storage, MPIO, Defender |
+| `VM` | Virtual machines | Configures IP/DNS/gateway on the specified adapter | Steps 1-16 and 23-26 |
+| `HOST` | Hyper-V hosts | Skips network config unless `AdapterName` is specified (build SET via GUI first) | All 26 steps |
 
-Set `ConfigType` to `HOST` when configuring a bare-metal Hyper-V server. The host-specific steps (17-22) are only executed in HOST mode.
+Set `ConfigType` to `HOST` when configuring a bare-metal Hyper-V server. Steps 17-22 only run in HOST mode.
 
 ---
 
-## All 22 Batch Steps
+## All 26 Batch Steps
 
 Batch mode processes steps sequentially. Set a value to `null` or `false` to skip that step.
 
@@ -74,6 +74,10 @@ Batch mode processes steps sequentially. Set a value to `null` or `false` to ski
 | 20 | `ConfigureSharedStorage` | Configure the storage backend: iSCSI NICs, FC scan, S2D, SMB3, or NVMe (HOST only) |
 | 21 | `ConfigureMPIO` | Configure MPIO multipath for iSCSI or FC backends (HOST only) |
 | 22 | `ConfigureDefenderExclusions` | Add Defender exclusions for Hyper-V paths (HOST only) |
+| 23 | `InstallAgents` | Install RMM agents, by the names in `AgentInstaller` and `AdditionalAgents` |
+| 24 | `ValidateCluster` | Check whether the server is ready for a cluster |
+| 25 | `Win11Cleanup` | Windows 11 and Server 2025: classic right-click menu, taskbar on the left, no widgets or Copilot |
+| 26 | `OSTheme` | `"Dark"` or `"Light"` |
 
 ---
 
