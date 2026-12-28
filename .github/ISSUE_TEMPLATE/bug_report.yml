@@ -77,7 +77,7 @@ body:
       options:
         - label: I ran the tool as Administrator (or the bug specifically involves the auto-elevation path).
           required: true
-        - label: I checked the [Changelog](../Changelog.md) and this isn't a documented limitation.
+        - label: I checked the [Changelog](https://github.com/TheAbider/RackStack/blob/master/Changelog.md) and this isn't a documented limitation.
           required: true
         - label: I removed secrets from any pasted output above.
           required: true
