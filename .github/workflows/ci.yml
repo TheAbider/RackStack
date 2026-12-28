@@ -346,38 +346,34 @@ jobs:
           $entry = if ($changelogRaw -match $pat) { $matches[1].Trim() } else { "Auto-generated release for v$ver." }
           $hashes = Get-Content 'release-hashes.txt' -Raw
           $body = @"
-          # RackStack v$ver
+          $entry
 
-          Auto-released by CI on version bump in ``Header.ps1``.
-
-          ## SHA256 verification
+          ## Check the download
 
           ``````
           $($hashes.TrimEnd())
           ``````
 
-          Verify with ``(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()``.
+          ``(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()`` has to print the hash of ``RackStack.exe`` above.
 
-          ## Supply-chain attestations
+          Build provenance (SLSA Level 3) shows that the EXE came from this repository's workflow:
 
-          - **Build provenance** (SLSA Level 3): verify the EXE came from this exact workflow run on this commit:
-            ``````
-            gh attestation verify RackStack.exe --owner TheAbider
-            ``````
-          - **Cosign keyless signatures**: each artifact is signed via Sigstore Fulcio + GitHub OIDC. Verify with:
-            ``````
-            cosign verify-blob \``
-              --certificate RackStack.exe.pem \``
-              --signature RackStack.exe.sig \``
-              --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" \``
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \``
-              RackStack.exe
-            ``````
-          - **SBOM** (CycloneDX): see ``RackStack-$ver-sbom.cyclonedx.json`` attached below.
+          ``````
+          gh attestation verify RackStack.exe --owner TheAbider
+          ``````
 
-          ## Changes
+          The EXE is also signed with Sigstore. With its ``.pem`` and ``.sig`` files next to it, in PowerShell:
 
-          $entry
+          ``````powershell
+          cosign verify-blob ``
+            --certificate RackStack.exe.pem ``
+            --signature RackStack.exe.sig ``
+            --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" ``
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com ``
+            RackStack.exe
+          ``````
+
+          ``RackStack-$ver-sbom.cyclonedx.json`` lists what it was built from (SBOM, CycloneDX).
           "@
           $body | Set-Content 'release-body.md' -Encoding utf8
 
