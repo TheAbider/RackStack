@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for thinking about how RackStack could be better. Please check the [ROADMAP](../ROADMAP.md) first — your idea may already be planned or explicitly out-of-scope.
+        Please check the [roadmap](https://github.com/TheAbider/RackStack/blob/master/ROADMAP.md) first. Your idea may already be planned, or out of scope.
 
   - type: textarea
     id: problem
