@@ -53,6 +53,8 @@ In addition to the base config, RackStack loads per-company overrides. Name them
 | `AutoUpdate` | Auto-download and install updates on startup without prompting (default: `false`) |
 | `Domain` | Default Active Directory domain for domain join |
 | `LocalAdminName` | Local administrator account name |
+| `LocalAdminFullName` | Display name of that account |
+| `SwitchName` / `ManagementName` / `BackupName` | Names of the Hyper-V switch, the management vNIC, and the backup vNIC |
 | `TempPath` | Directory for transcripts, reports, and exports (default: `C:\Temp`) |
 | `DNSPresets` | Custom DNS server presets, merged with built-in (Google, Cloudflare, Quad9, OpenDNS) |
 | `iSCSISubnet` | First 3 octets of your iSCSI network |
@@ -69,6 +71,14 @@ In addition to the base config, RackStack loads per-company overrides. Name them
 | `StorageBackendType` | Storage backend selection: iSCSI, FC, S2D, SMB3, NVMeoF, or Local (see [Storage Backends](Storage-Backends.md)) |
 | `CustomRoleTemplates` | Custom server role templates, merged with 10 built-in templates (see [Server Role Templates](Server-Role-Templates.md)) |
 | `FileServer` | File server credentials for ISO/VHD downloads (see [File Server Setup](FileServer-Setup.md)) |
+| `CustomVNICs` | Virtual NICs to create on the switch in batch mode (see [Custom vNICs](#custom-vnics-v120)) |
+| `AdditionalAgents` | More agents to install, with the same fields as `AgentInstaller` |
+| `TimeZoneRegion` | Skip the continent picker and go to a region, for example `"North America"` (empty shows the picker) |
+| `MonitoredServices` | Services shown in the Service Manager (`Name` and `DisplayName`) |
+| `DryRun` | `true` shows what batch mode and CLI actions would change, without changing it |
+| `DashboardWarningPercent` / `DashboardCriticalPercent` | CPU, memory, and disk thresholds for the colors on the main menu (default: 70 and 90) |
+| `Timeouts` | Timeouts in seconds, for example for CIM queries, domain join, or VM creation |
+| `CLIDefaults` | Defaults for CLI actions, for example the output format or the tier for `Cleanup` |
 
 > **New in v1.2.0:** Custom SET vNICs, iSCSI A/B side auto-detect, `AgentFolder` rename. See sections below.
 

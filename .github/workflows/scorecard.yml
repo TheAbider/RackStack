@@ -1,9 +1,8 @@
 name: OpenSSF Scorecard
 
 # Runs the OpenSSF Scorecard checks against the repo and uploads the results
-# to GitHub's code-scanning dashboard. The badge in README is generated from
-# https://api.securityscorecards.dev — Scorecard publishes results to its
-# public registry when this workflow runs on the default branch.
+# to GitHub's code-scanning dashboard. The score is also public at
+# https://api.securityscorecards.dev when this runs on the default branch.
 
 on:
   # Weekly run keeps the score fresh.

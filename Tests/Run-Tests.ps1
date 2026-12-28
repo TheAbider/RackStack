@@ -10641,6 +10641,14 @@ try {
         Write-TestResult "DocFreshness: $label CLI-action count == $liveActionCount" ($staleAction.Count -eq 0) $(if ($staleAction.Count) { "stale: $(($staleAction | ForEach-Object { $_.Value }) -join ', ')" } else { "" })
     }
 
+    # docs/CLI-Actions.md lists every action. Its predecessor in the README was
+    # typed by hand and 30 of the 201 were missing.
+    $liveActions = @([regex]::Matches($epListBlock, "Action\s*=\s*'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+    $actionPage = Get-Content (Join-Path $script:ModuleRoot 'docs\CLI-Actions.md') -Raw
+    $pageActions = @([regex]::Matches($actionPage, '(?m)^\| `([A-Za-z0-9]+)` \|') | ForEach-Object { $_.Groups[1].Value })
+    $actionDiff = @(Compare-Object $liveActions $pageActions)
+    Write-TestResult "DocFreshness: docs/CLI-Actions.md lists every CLI action" ($actionDiff.Count -eq 0) $(if ($actionDiff.Count) { "differs: $(($actionDiff | ForEach-Object { $_.InputObject }) -join ', ')" } else { "" })
+
     # README module count: every ADJACENT "NNN modules" must equal the live module
     # count. "NN more modules" (the directory-tree elision) has a word between the
     # number and "modules", so the adjacency regex correctly skips it.

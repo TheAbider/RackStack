@@ -49,6 +49,37 @@ powershell -ExecutionPolicy Bypass -File Tests\pssa-check.ps1
 - **Strings:** Use `${var}:` not `$var:` when variable name is followed by colon (parse error)
 - **Encoding:** All `.ps1` files MUST be saved with UTF-8 BOM encoding (required for Unicode box-drawing characters)
 
+## Modules
+
+The number at the front sets the load order. A module can only use the ones before it.
+
+| Range | Category | Highlights |
+|---|---|---|
+| 00-05 | **Core** | Variables, console, logging, input validation, navigation, OS detection |
+| 06-14 | **Networking** | Adapters, IP config, VLANs, SET, iSCSI, hostname, domain, DNS, NTP |
+| 15-24 | **System** | RDP, firewall, Defender, NTP, updates, licensing, passwords, local admin |
+| 25-33 | **Roles** | Hyper-V, MPIO, clustering, performance, events, services, BitLocker |
+| 34-39 | **Tools** | Help, utilities, batch config, health check, storage manager, cloud |
+| 40-44 | **VM Pipeline** | Host storage, VHD management, ISO downloads, offline VHD, VM deployment |
+| 45-50 | **Session** | Config export, session summary, cleanup, menus, entry point |
+| 51-59 | **Extended** | Cluster dashboard, checkpoints, export/import, HTML reports, QoL, operations, remote, diagnostics, storage backends |
+| 60-64 | **Server Roles** | Role templates, AD DS promotion, Hyper-V Replica, scheduled tasks, system debloat |
+| 65-66 | **Cloud & Security** | Azure Arc server onboarding, Microsoft Defender for Endpoint onboarding |
+| 67    | **Update Server** | WSUS install, post-install, configuration, and sync |
+| 68    | **PKI** | AD CS Certificate Authority bootstrap |
+| 69    | **Migration** | Storage Migration Service role setup |
+| 70    | **Dry Run** | Preview-and-commit mode for batch + CLI actions |
+| 71    | **Group Policy** | GPO backup, restore, and drift detection |
+| 72    | **JEA** | Just Enough Administration constrained endpoints |
+| 73    | **NPS** | Network Policy Server (RADIUS) for 802.1X / VPN auth |
+| 74    | **Always-On VPN** | Remote Access (RRAS) VPN gateway + ProfileXML generation |
+| 75    | **Compliance** | CIS Windows Server L1 benchmark scanner (read-only, scored) |
+| 76    | **SIEM Forwarder** | WEF / Splunk / Winlogbeat log forwarding + Sentinel readiness |
+| 77    | **Windows Admin Center** | WAC gateway install (verified MSI) + port / TLS cert config |
+| 78    | **Certificates** | Read-only audit of the certificates RDP and WinRM present |
+| 79    | **DFS** | Namespaces and Replication: role install and read-only audit |
+| 80    | **Remote Desktop Services** | Role lifecycle, licensing mode, read-only audit |
+
 ## Adding a New Module
 
 1. Create `Modules/XX-YourModule.ps1` with a `#region` header matching the region name
