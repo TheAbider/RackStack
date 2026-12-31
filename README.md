@@ -114,9 +114,9 @@ The EXE is built from that single file by CI ([dist/launcher](dist/launcher/READ
 ### Testing
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File Tests\Run-Tests.ps1      # structural tests, about 6 minutes
-powershell -ExecutionPolicy Bypass -File Tests\pester-check.ps1   # Pester
-powershell -ExecutionPolicy Bypass -File Tests\pssa-check.ps1     # PSScriptAnalyzer
+powershell -ExecutionPolicy Bypass -File Tests\Run-Tests.ps1     # structural tests, about 6 minutes
+powershell -ExecutionPolicy Bypass -File Tests\pester-check.ps1  # Pester
+powershell -ExecutionPolicy Bypass -File Tests\pssa-check.ps1    # PSScriptAnalyzer
 ```
 
 ## Thanks

@@ -21,7 +21,8 @@ $exeHash = (Get-FileHash "..\..\builds\RackStack.exe" -Algorithm SHA256).Hash.To
     -replace '__VERSION__', $ver `
     -replace '__CHECKSUM_SHA256__', $exeHash `
     | Set-Content tools\chocolateyinstall.ps1
-(Get-Content rackstack.nuspec) -replace '<version>0\.0\.0</version>', "<version>$ver</version>" | Set-Content rackstack.nuspec
+(Get-Content rackstack.nuspec) -replace '<version>0\.0\.0</version>', "<version>$ver</version>" `
+    | Set-Content rackstack.nuspec
 
 # Pack
 choco pack rackstack.nuspec

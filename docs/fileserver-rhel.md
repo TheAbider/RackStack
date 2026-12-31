@@ -165,7 +165,8 @@ sudo dnf install -y cloudflared
 Alternative (direct RPM):
 
 ```bash
-curl -L --output cloudflared.rpm https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-x86_64.rpm
+curl -L --output cloudflared.rpm \
+    https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-x86_64.rpm
 sudo dnf install -y ./cloudflared.rpm
 rm cloudflared.rpm
 ```

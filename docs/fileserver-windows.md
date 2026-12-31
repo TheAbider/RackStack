@@ -152,7 +152,8 @@ Same tunnel approach as the Debian guide, but using the Windows cloudflared bina
 
 ```powershell
 # Download cloudflared for Windows
-Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.msi" -OutFile "$env:TEMP\cloudflared.msi"
+Invoke-WebRequest -OutFile "$env:TEMP\cloudflared.msi" `
+    -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.msi"
 Start-Process msiexec.exe -ArgumentList "/i", "$env:TEMP\cloudflared.msi", "/quiet" -Wait
 ```
 
@@ -197,7 +198,8 @@ If you have a public IP and don't want to use Cloudflare Tunnel:
 
 ```powershell
 # Download win-acme
-Invoke-WebRequest -Uri "https://github.com/win-acme/win-acme/releases/download/v2.2.9.1/win-acme.v2.2.9.1.x64.pluggable.zip" -OutFile "$env:TEMP\win-acme.zip"
+Invoke-WebRequest -OutFile "$env:TEMP\win-acme.zip" `
+    -Uri "https://github.com/win-acme/win-acme/releases/download/v2.2.9.1/win-acme.v2.2.9.1.x64.pluggable.zip"
 Expand-Archive -Path "$env:TEMP\win-acme.zip" -DestinationPath "C:\win-acme" -Force
 ```
 
@@ -222,7 +224,9 @@ If win-acme didn't do it automatically:
 
 ```powershell
 # Import the certificate and bind to IIS
-New-IISSiteBinding -Name "FileServer" -BindingInformation "*:443:" -Protocol https -CertificateThumbPrint (Get-ChildItem Cert:\LocalMachine\My | Where-Object Subject -like "*files.yourdomain.com*").Thumbprint -CertStoreLocation "Cert:\LocalMachine\My"
+$cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object Subject -like "*files.yourdomain.com*"
+New-IISSiteBinding -Name "FileServer" -BindingInformation "*:443:" -Protocol https `
+    -CertificateThumbPrint $cert.Thumbprint -CertStoreLocation "Cert:\LocalMachine\My"
 ```
 
 > **Important:** With direct HTTPS (no Cloudflare), you won't have Cloudflare Access service token auth. You'll need another auth mechanism or restrict access by IP/VPN. For the simplest setup, combine this with [Tailscale](fileserver-tailscale.md).
