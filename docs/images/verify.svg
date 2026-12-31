@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="350" viewBox="0 0 720 350" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" role="img"><title>Your antivirus reports RackStack.exe. Compute its SHA-256 hash. Is it in release-hashes.txt for the same version, and do the cosign signature and the SLSA provenance verify? If both are true, it's a false positive: restore the file from quarantine, or run the .ps1 instead. If one of them isn't, stop, don't run it, download it again from the GitHub release, and report it.</title>
+<path d="M200.5 41L200.5 64" fill="none" stroke="#818b98" stroke-width="1.5"/>
+<path d="M200.5 109L200.5 132" fill="none" stroke="#818b98" stroke-width="1.5"/>
+<path d="M200.5 177L200.5 200" fill="none" stroke="#818b98" stroke-width="1.5"/>
+<path d="M200.5 263L200.5 286" fill="none" stroke="#818b98" stroke-width="1.5"/>
+<path d="M400.5 157L475 157" fill="none" stroke="#818b98" stroke-width="1.5"/>
+<path d="M400.5 234L475 234" fill="none" stroke="#818b98" stroke-width="1.5"/>
+<rect x="0.5" y="1" width="400" height="40" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="200.5" y="26" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Your antivirus reports RackStack.exe</text>
+<rect x="0.5" y="69" width="400" height="40" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="200.5" y="94" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Compute the SHA-256 hash</text>
+<rect x="0.5" y="137" width="400" height="40" rx="8" fill="#ddf4ff" stroke="#54aeff"/>
+<text x="200.5" y="162" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Is it in release-hashes.txt, for the same version?</text>
+<rect x="0.5" y="205" width="400" height="58" rx="8" fill="#ddf4ff" stroke="#54aeff"/>
+<text x="200.5" y="230" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Do the signature and the provenance verify?</text>
+<text x="200.5" y="248" font-size="13" text-anchor="middle" fill="#59636e">cosign and SLSA</text>
+<rect x="0.5" y="291" width="400" height="58" rx="8" fill="#dafbe1" stroke="#4ac26b"/>
+<text x="200.5" y="316" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">A false positive</text>
+<text x="200.5" y="334" font-size="13" text-anchor="middle" fill="#59636e">Restore the file from quarantine, or run the .ps1 instead</text>
+<path d="M200.5 69L196.3 61L204.7 61Z" fill="#818b98"/>
+<path d="M200.5 137L196.3 129L204.7 129Z" fill="#818b98"/>
+<path d="M200.5 205L196.3 197L204.7 197Z" fill="#818b98"/>
+<text x="212.5" y="194" font-size="13" fill="#59636e">yes: a published build</text>
+<path d="M200.5 291L196.3 283L204.7 283Z" fill="#818b98"/>
+<text x="212.5" y="280" font-size="13" fill="#59636e">yes</text>
+<rect x="480" y="137" width="239.5" height="126" rx="8" fill="#ffebe9" stroke="#ff8182"/>
+<text x="599.75" y="187" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Stop, don't run it</text>
+<text x="599.75" y="205" font-size="13" text-anchor="middle" fill="#59636e">Download it again from the</text>
+<text x="599.75" y="223" font-size="13" text-anchor="middle" fill="#59636e">GitHub release, and report it</text>
+<path d="M480 157L472 161.2L472 152.8Z" fill="#818b98"/>
+<text x="440" y="149" font-size="13" text-anchor="middle" fill="#59636e">no</text>
+<path d="M480 234L472 238.2L472 229.8Z" fill="#818b98"/>
+<text x="440" y="226" font-size="13" text-anchor="middle" fill="#59636e">no</text>
+</svg>

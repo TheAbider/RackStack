@@ -52,27 +52,12 @@ history accumulates.
 
 Do this first. It settles the question independently of any antivirus verdict.
 
-```mermaid
----
-config:
-  look: classic
-  theme: base
-  htmlLabels: false
-  flowchart: {wrappingWidth: 900, padding: 16, diagramPadding: 10, nodeSpacing: 30, rankSpacing: 34}
-  themeVariables: {primaryColor: "#1b2733", primaryTextColor: "#e6edf3", primaryBorderColor: "#3fb68b", lineColor: "#7d8794", clusterBkg: "#8b949e1f", clusterBorder: "#8b949e80", titleColor: "#737d88", edgeLabelBackground: "#303a46"}
-  themeCSS: ".node rect, .cluster rect {rx: 8px; ry: 8px} .edgeLabel rect, .edgeLabel .background {opacity: 1; fill: #303a46; rx: 5px} .edgeLabel text, .edgeLabel tspan {fill: #e6edf3; font-size: 14px} .cluster-label text, .cluster-label tspan {font-weight: 600}"
----
-flowchart TB
-    A["Antivirus alert<br/>on RackStack.exe"] --> B["Compute the SHA-256 hash"]
-    B --> C{"Does it match<br/>release-hashes.txt<br/>for that version?"}
-    C -->|"Yes"| D["Genuine published build"]
-    C -->|"No"| E["Stop, do not run it<br/>Re-download from the GitHub release<br/>and report it"]
-    D --> F{"Do the cosign signature and<br/>SLSA provenance verify?"}
-    F -->|"Yes"| G["Confirmed authentic: a false positive<br/>Restore from quarantine,<br/>or run the .ps1 instead"]
-    F -->|"No"| E
-  E ~~~ room[" "]
-  style room fill:none,stroke:none
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="images/verify-phone-dark.svg">
+  <source media="(max-width: 600px)" srcset="images/verify-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="images/verify-dark.svg">
+  <img alt="Your antivirus reports RackStack.exe. Compute its SHA-256 hash. Is it in release-hashes.txt for the same version, and do the cosign signature and the SLSA provenance verify? If both are true, it's a false positive: restore the file from quarantine, or run the .ps1 instead. If one of them isn't, stop, don't run it, download it again from the GitHub release, and report it." src="images/verify.svg">
+</picture>
 
 ### 1. Hash
 
