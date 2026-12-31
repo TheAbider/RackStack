@@ -84,7 +84,8 @@ https://rackstackfiles.blob.core.windows.net/server-tools/ISOs/en-us_windows_ser
 Directory listing uses the Azure Blob REST API:
 
 ```
-GET https://rackstackfiles.blob.core.windows.net/server-tools?restype=container&comp=list&prefix=ISOs/&delimiter=/&<SAS_TOKEN>
+GET https://rackstackfiles.blob.core.windows.net/server-tools
+    ?restype=container&comp=list&prefix=ISOs/&delimiter=/&<SAS_TOKEN>
 ```
 
 RackStack handles the XML parsing natively with `StorageType: "azure"`.
@@ -205,11 +206,12 @@ Cloud API calls may have rate limits or costs. RackStack caches file listings fo
 
 ```powershell
 # Test listing (should return XML with your blobs)
+$base = "https://rackstackfiles.blob.core.windows.net/server-tools"
 $sas = "sv=2022-11-02&ss=b&..."
-Invoke-WebRequest -Uri "https://rackstackfiles.blob.core.windows.net/server-tools?restype=container&comp=list&prefix=ISOs/&delimiter=/&$sas" -UseBasicParsing
+Invoke-WebRequest -Uri "${base}?restype=container&comp=list&prefix=ISOs/&delimiter=/&$sas" -UseBasicParsing
 
 # Test download (should download the file)
-Invoke-WebRequest -Uri "https://rackstackfiles.blob.core.windows.net/server-tools/ISOs/en-us_windows_server_2025_x64.iso?$sas" -OutFile test.iso
+Invoke-WebRequest -Uri "$base/ISOs/en-us_windows_server_2025_x64.iso?$sas" -OutFile test.iso
 ```
 
 ### S3 + CloudFront (static)
@@ -219,5 +221,6 @@ Invoke-WebRequest -Uri "https://rackstackfiles.blob.core.windows.net/server-tool
 Invoke-RestMethod -Uri "https://d123abc.cloudfront.net/server-tools/ISOs/index.json"
 
 # Test download
-Invoke-WebRequest -Uri "https://d123abc.cloudfront.net/server-tools/ISOs/en-us_windows_server_2025_x64.iso" -OutFile test.iso
+Invoke-WebRequest -OutFile test.iso `
+    -Uri "https://d123abc.cloudfront.net/server-tools/ISOs/en-us_windows_server_2025_x64.iso"
 ```
