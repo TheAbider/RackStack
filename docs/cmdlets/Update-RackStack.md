@@ -1,30 +1,32 @@
 # Update-RackStack
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Updates the installed RackStack.exe.
 
 ## SYNTAX
 
 ```
-Update-RackStack [-Quiet] [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Update-RackStack [-Quiet] [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Runs the UpdateSelf action.
+RackStack must have been installed with Install-RackStack.ps1 -Install, and
+you need administrator rights.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+if ((Test-RackStackUpdate).UpdateAvailable) { Update-RackStack }
 ```
 
-{{ Add example description here }}
+Updates only if there's something newer.
 
 ## PARAMETERS
 
 ### -Quiet
-{{ Fill Quiet Description }}
+Leaves out the banner and the boxes.
 
 ```yaml
 Type: SwitchParameter
@@ -33,22 +35,7 @@ Aliases:
 
 Required: False
 Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
-Default value: None
+Default value: False
 Accept pipeline input: False
 Accept wildcard characters: False
 ```
@@ -58,11 +45,8 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

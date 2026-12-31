@@ -156,12 +156,12 @@ Maps the last octet of SAN target IPs to labels (A-side/B-side controller ports)
 
 Advanced SAN target pair configuration. Overrides the default cycling pattern for users with different SAN topologies.
 
-**Convention:** A side = even suffixes, B side = odd suffixes. Each "Pair" represents one port on each controller (e.g., Pair0 = port 0 on controller A + port 0 on controller B).
+Each pair is one port on each controller. The example is for a SAN with its A side on the even addresses and its B side on the odd ones. The default pairs aren't like that: they follow `SANTargetMappings`, where `.10`, `.13`, `.14`, and `.17` are the A side. Put in the addresses your SAN really has.
 
 | Field | Description |
 |-------|-------------|
 | `Pairs[].Name` | Label for the pair, referenced by HostAssignments |
-| `Pairs[].A` / `Pairs[].B` | Last-octet suffixes for A-side (even) and B-side (odd) targets |
+| `Pairs[].A` / `Pairs[].B` | Last octet of the A-side and the B-side target |
 | `Pairs[].ALabel` / `Pairs[].BLabel` | Optional display labels (auto-generated if omitted) |
 | `HostAssignments[].HostMod` | Host number mod CycleSize + 1 (host 1 = HostMod 1, host 5 = HostMod 1) |
 | `HostAssignments[].PrimaryPair` | Which pair to try first for this host group |
@@ -367,7 +367,7 @@ If `DefenderCommonVMPaths` **is** specified in `rackstack.config.json`, those pa
 
 File server configuration for downloading ISOs, VHDs, and agent installers. See the [File Server Setup](FileServer-Setup.md) guide for full setup instructions.
 
-- `StorageType`: `"nginx"` (default, any web server with JSON directory listing), `"azure"` (Azure Blob Storage), `"static"` (JSON index files, works with S3+CloudFront)
+- `StorageType`: `"nginx"` (default, reads nginx's HTML directory listing), `"azure"` (Azure Blob Storage), `"static"` (reads an `index.json` in each folder; for IIS, S3 with CloudFront, and any other web server)
 - `BaseURL`: Full URL to the root directory (for nginx/static types). Empty = cloud features disabled.
 - `ClientId` / `ClientSecret`: Cloudflare Access service token credentials. Omit for LAN/VPN/Azure setups.
 - For Azure Blob Storage, use these fields instead of BaseURL:

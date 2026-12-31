@@ -7,7 +7,7 @@
 Report privately via one of these channels, in order of preference:
 
 1. **GitHub Security Advisories** (preferred):
-   https://github.com/TheAbider/RackStack/security/advisories/new
+   [open a private report](https://github.com/TheAbider/RackStack/security/advisories/new).
    This notifies the maintainer directly and keeps the discussion private
    until a fix ships.
 2. **Email the maintainer** via the address listed on the GitHub profile at
@@ -92,10 +92,11 @@ and carries SLSA Level 3 build provenance. The matching `.sig` and
 `.pem` files are attached to each release. Verify the EXE with:
 
 ```powershell
+$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
 cosign verify-blob `
   --certificate RackStack.exe.pem `
   --signature RackStack.exe.sig `
-  --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" `
+  --certificate-identity-regexp $who `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   RackStack.exe
 ```

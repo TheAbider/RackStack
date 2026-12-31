@@ -1,30 +1,39 @@
 # Get-RackStackVersion
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Returns the installed version, or the latest published one.
 
 ## SYNTAX
 
 ```
-Get-RackStackVersion [-Remote] [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Get-RackStackVersion [-Remote] [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Asks RackStack.exe for its version.
+With -Remote it asks GitHub for the latest release instead, and
+RackStack doesn't have to be installed for that.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+Get-RackStackVersion
 ```
 
-{{ Add example description here }}
+Returns the installed version, for example 1.123.1.
+
+### EXAMPLE 2
+```
+Get-RackStackVersion -Remote
+```
+
+Returns the latest version there is.
 
 ## PARAMETERS
 
 ### -Remote
-{{ Fill Remote Description }}
+Returns the latest version published on GitHub.
 
 ```yaml
 Type: SwitchParameter
@@ -33,22 +42,7 @@ Aliases:
 
 Required: False
 Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
-Default value: None
+Default value: False
 Accept pipeline input: False
 Accept wildcard characters: False
 ```
@@ -58,11 +52,8 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

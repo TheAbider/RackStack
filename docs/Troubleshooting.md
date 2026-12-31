@@ -111,7 +111,7 @@ Common issues encountered during server configuration with RackStack, organized 
 1. Navigate to **iSCSI & SAN Management > [1] Configure iSCSI NICs**.
 2. Use auto-configuration (recommended) which detects host number from the hostname (e.g., `123456-HV2` = Host #2) and calculates IPs using the formula: `{subnet}.{(host# + 1) * 10 + port#}` (default subnet: `172.16.1`, configurable via `rackstack.config.json`).
 3. Use **[2] Identify NICs** to temporarily disable a NIC and watch which switch port light goes out to confirm physical cabling.
-4. Use **[3] Discover SAN Targets** to ping-test all known SAN target IPs.
+4. Use **[4] Discover SAN Targets** to ping-test all known SAN target IPs.
 
 ### Auto-Detection: Host Number Not Detected
 
@@ -134,9 +134,9 @@ Common issues encountered during server configuration with RackStack, organized 
 - iSCSI targets were connected without `-IsMultipathEnabled $true`.
 
 **Resolution:**
-1. Verify both NICs are configured: **iSCSI & SAN Management > [6] Show iSCSI/MPIO Status**.
-2. Check MPIO status in the same screen. If MPIO shows "Not Installed", install it via **[5] Configure MPIO Multipath**.
-3. MPIO requires a reboot after initial installation. After reboot, return to **[5] Configure MPIO Multipath** to enable iSCSI automatic claim and set the Round Robin load balance policy.
+1. Verify both NICs are configured: **iSCSI & SAN Management > [7] Show iSCSI/MPIO Status**.
+2. Check MPIO status in the same screen. If MPIO shows "Not Installed", install it via **[6] Configure MPIO Multipath**.
+3. MPIO requires a reboot after initial installation. After reboot, return to **[6] Configure MPIO Multipath** to enable iSCSI automatic claim and set the Round Robin load balance policy.
 4. Disconnect and reconnect iSCSI targets after MPIO is configured.
 
 ### Partial iSCSI Configuration
@@ -174,7 +174,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 **Symptom:** "MPIO (Multipath I/O) is not installed" message when trying to configure multipath.
 
 **Resolution:**
-1. Navigate to **iSCSI & SAN Management > [5] Configure MPIO Multipath**.
+1. Navigate to **iSCSI & SAN Management > [6] Configure MPIO Multipath**.
 2. Select `[I] Install MPIO now`.
 3. MPIO installation requires a reboot. After reboot, return to configure MPIO for iSCSI.
 
@@ -199,7 +199,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 
 **Resolution:**
 1. This is normal immediately after MPIO installation.
-2. Connect to iSCSI targets via **[4] Connect to iSCSI Targets**. Hardware will auto-detect when iSCSI connections are established.
+2. Connect to iSCSI targets via **[5] Connect to iSCSI Targets**. Hardware will auto-detect when iSCSI connections are established.
 
 ---
 
@@ -327,7 +327,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 
 **Resolution:**
 1. Check available cluster disks via **Cluster Management > [4] Manage CSVs > [3] Show Available Cluster Disks**.
-2. Verify iSCSI sessions are active via **iSCSI & SAN Management > [6] Show iSCSI/MPIO Status**.
+2. Verify iSCSI sessions are active via **iSCSI & SAN Management > [7] Show iSCSI/MPIO Status**.
 3. If the disk shows as a cluster resource but is not in CSV, add it via **[1] Add Disk to CSV**.
 4. If the disk shows as offline, check the underlying iSCSI connection and MPIO paths.
 

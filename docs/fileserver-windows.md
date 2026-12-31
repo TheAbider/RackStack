@@ -16,7 +16,7 @@ See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alt
 Open an elevated PowerShell prompt:
 
 ```powershell
-Install-WindowsFeature -Name Web-Server, Web-Dir-Browsing, Web-Static-Content, Web-Default-Doc -IncludeManagementTools
+Install-WindowsFeature -IncludeManagementTools -Name Web-Server, Web-Static-Content
 ```
 
 Verify IIS is running:
@@ -44,104 +44,74 @@ Copy your files into the appropriate folders:
 Remove the default site and create the file server site:
 
 ```powershell
-Import-Module WebAdministration
+Import-Module IISAdministration
 
 # Remove default site
 Remove-IISSite -Name "Default Web Site" -Confirm:$false -ErrorAction SilentlyContinue
 
 # Create new site
 New-IISSite -Name "FileServer" -PhysicalPath "C:\FileServer" -BindingInformation "*:80:"
-
-# Enable directory browsing
-Set-WebConfigurationProperty -Filter /system.webServer/directoryBrowse `
-    -Name enabled -Value $true -PSPath "IIS:\Sites\FileServer"
 ```
 
-### Enable JSON directory listing format
+### Allow the file types
 
-IIS directory browsing outputs HTML by default. RackStack expects JSON. You need a URL Rewrite rule or a custom handler. The simplest approach is to install the IIS URL Rewrite module and use a `web.config`:
-
-Create `C:\FileServer\web.config`:
+IIS only hands out files of a type it knows. Create `C:\FileServer\web.config`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <system.webServer>
-        <directoryBrowse enabled="true" showFlags="Date, Time, Size" />
         <staticContent>
+            <remove fileExtension=".iso" />
             <mimeMap fileExtension=".iso" mimeType="application/octet-stream" />
-            <mimeMap fileExtension=".vhdx" mimeType="application/octet-stream" />
+            <remove fileExtension=".vhd" />
             <mimeMap fileExtension=".vhd" mimeType="application/octet-stream" />
-            <mimeMap fileExtension=".exe" mimeType="application/octet-stream" />
-            <mimeMap fileExtension=".json" mimeType="application/json" />
+            <remove fileExtension=".vhdx" />
+            <mimeMap fileExtension=".vhdx" mimeType="application/octet-stream" />
         </staticContent>
-        <security>
-            <requestFiltering>
-                <!-- Allow large file downloads -->
-                <requestLimits maxAllowedContentLength="0" />
-            </requestFiltering>
-        </security>
     </system.webServer>
 </configuration>
 ```
 
-> **Note on JSON directory listings:** IIS native directory browsing outputs HTML, not JSON. For RackStack compatibility, you have two options:
->
-> 1. **Recommended:** Place a small PowerShell/ASP.NET handler that returns JSON directory listings (see the `iis-json-handler` section below).
-> 2. **Alternative:** Use nginx for Windows instead of IIS (same config as the Debian guide, runs on Windows).
+The `<remove>` lines are there because IIS stops with an error when a type is listed twice.
 
-### IIS JSON Directory Listing Handler
+## Step 4: Write the file lists
 
-Create `C:\FileServer\iis-directory.ps1` and set up a scheduled task or use a lightweight ASP.NET Core app. The simplest production approach is to run nginx for Windows alongside or instead of IIS:
+RackStack can't read the directory listings of IIS. With `"StorageType": "static"` it reads an `index.json` in each folder instead. Save this as `C:\Scripts\Update-FileList.ps1`, outside the folder that IIS serves:
 
 ```powershell
-# Download nginx for Windows (alternative to IIS JSON handler)
-# https://nginx.org/en/docs/windows.html
-Invoke-WebRequest -Uri "https://nginx.org/download/nginx-1.27.4.zip" -OutFile "$env:TEMP\nginx.zip"
-Expand-Archive -Path "$env:TEMP\nginx.zip" -DestinationPath "C:\nginx" -Force
-```
-
-If using nginx on Windows, use the same `nginx.conf` as the [Debian guide](fileserver-debian.md) with paths adjusted:
-
-```nginx
-server {
-    listen 80;
-    server_name localhost;
-    root C:/FileServer;
-    autoindex on;
-    autoindex_format json;
-
-    location / {
-        try_files $uri $uri/ =404;
-    }
-
-    location /health {
-        return 200 'OK';
-        add_header Content-Type text/plain;
-    }
+# Writes an index.json into each folder, so RackStack knows which files there are
+$root = "C:\FileServer\server-tools"
+foreach ($folder in "ISOs", "VirtualHardDrives", "Agents") {
+    $files = @(Get-ChildItem "$root\$folder" -File | Where-Object Name -ne "index.json" |
+        ForEach-Object { @{ name = $_.Name; type = "file"; size = $_.Length } })
+    [IO.File]::WriteAllText("$root\$folder\index.json", (ConvertTo-Json -InputObject $files))
 }
 ```
 
-Run nginx:
+Let it run every 10 minutes, so new files show up by themselves:
 
 ```powershell
-# Start nginx
-Start-Process -FilePath "C:\nginx\nginx-1.27.4\nginx.exe" -WorkingDirectory "C:\nginx\nginx-1.27.4"
-
-# To install as a service, use NSSM:
-# nssm install nginx "C:\nginx\nginx-1.27.4\nginx.exe"
-# nssm set nginx AppDirectory "C:\nginx\nginx-1.27.4"
+$run = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\Scripts\Update-FileList.ps1"
+$every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
+Register-ScheduledTask -TaskName "FileServer file list" -User "SYSTEM" -Action $run -Trigger $every
+Start-ScheduledTask -TaskName "FileServer file list"
 ```
 
-Test locally: Open `http://localhost/server-tools/ISOs/`. You should see a JSON directory listing.
+Test it on the server: `http://localhost/server-tools/ISOs/index.json` should show the names and sizes of your files.
 
-## Step 4: Firewall rules
+If you'd rather use nginx, follow [the Windows part of the LAN guide](fileserver-lan.md#option-b-windows-nginx-for-windows). It lists the files by itself.
+
+## Step 5: Firewall rules
 
 If serving on the LAN or directly to the internet:
 
 ```powershell
-New-NetFirewallRule -DisplayName "FileServer HTTP" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
-New-NetFirewallRule -DisplayName "FileServer HTTPS" -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow
+New-NetFirewallRule -DisplayName "FileServer HTTP" -Direction Inbound `
+    -Protocol TCP -LocalPort 80 -Action Allow
+New-NetFirewallRule -DisplayName "FileServer HTTPS" -Direction Inbound `
+    -Protocol TCP -LocalPort 443 -Action Allow
 ```
 
 ## Option A: Cloudflare Tunnel (recommended for internet exposure)
@@ -236,6 +206,7 @@ New-IISSiteBinding -Name "FileServer" -BindingInformation "*:443:" -Protocol htt
 ```json
 {
     "FileServer": {
+        "StorageType": "static",
         "BaseURL": "https://files.yourdomain.com/server-tools",
         "ClientId": "your-client-id-here.access",
         "ClientSecret": "your-client-secret-hex-here",
@@ -251,6 +222,7 @@ For Option B without Cloudflare Access, omit `ClientId` and `ClientSecret`:
 ```json
 {
     "FileServer": {
+        "StorageType": "static",
         "BaseURL": "https://files.yourdomain.com/server-tools",
         "ISOsFolder": "ISOs",
         "VHDsFolder": "VirtualHardDrives",
@@ -267,13 +239,13 @@ $headers = @{
     "CF-Access-Client-Id" = "your-client-id.access"
     "CF-Access-Client-Secret" = "your-secret"
 }
-Invoke-RestMethod -Uri "https://files.yourdomain.com/server-tools/ISOs/" -Headers $headers
+Invoke-RestMethod -Uri "https://files.yourdomain.com/server-tools/ISOs/index.json" -Headers $headers
 
 # Without Cloudflare Access (Option B or LAN)
-Invoke-RestMethod -Uri "https://files.yourdomain.com/server-tools/ISOs/"
+Invoke-RestMethod -Uri "https://files.yourdomain.com/server-tools/ISOs/index.json"
 ```
 
-You should see a JSON directory listing of your ISOs.
+You should see the names and sizes of your ISOs.
 
 ## Folder Structure Reference
 

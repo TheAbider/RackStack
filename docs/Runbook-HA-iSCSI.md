@@ -41,30 +41,12 @@ Each Hyper-V host connects to the SAN via two dedicated iSCSI NICs, each on a se
 
 ## Architecture
 
-```
-                        +----------------+
-                        |   SAN Array    |
-                        |                |
-                        |  A-side  B-side|
-                        +---+--------+---+
-                            |        |
-                     +------+        +------+
-                     |                      |
-               +-----+-----+       +-------+---+
-               | Switch A  |       | Switch B   |
-               +-----+-----+       +-------+---+
-                     |                      |
-          +----------+----------------------+----------+
-          |          |                      |          |
-          |   +------+------+       +-------+-----+   |
-          |   | iSCSI NIC 1 |       | iSCSI NIC 2 |   |
-          |   | (A-side)    |       | (B-side)     |   |
-          |   | Port 1      |       | Port 2       |   |
-          |   +-------------+       +--------------+   |
-          |                                            |
-          |              Hyper-V Host                   |
-          +--------------------------------------------+
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="images/iscsi-paths-phone-dark.svg">
+  <source media="(max-width: 600px)" srcset="images/iscsi-paths-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="images/iscsi-paths-dark.svg">
+  <img alt="The SAN array has an A side and a B side. The A side goes to switch A and on to iSCSI NIC 1 of the Hyper-V host, port 1. The B side goes to switch B and on to iSCSI NIC 2, port 2. In the host, MPIO uses both paths, and carries on with one if the other breaks." src="images/iscsi-paths.svg">
+</picture>
 
 Each host has:
 - **iSCSI NIC 1 (A-side):** Connected to Switch A, assigned Port 1 IP.
@@ -503,7 +485,7 @@ The default assignment table above can be fully customized via `SANTargetPairing
 - Override the host-to-pair assignments and retry order
 - Change the cycle size (e.g., 2 pairs instead of 4)
 
-Convention: **A side = even suffixes, B side = odd suffixes**. Each pair represents one port on each controller (Pair0 = A0/B0, Pair1 = A1/B1, etc.).
+Each pair is one port on each controller. The example in the configuration guide has the A side on even addresses and the B side on odd ones, unlike the default table above. Put in the addresses your SAN really has.
 
 See [Configuration > SANTargetPairings](Configuration.md#santargetpairings-v150) for the full JSON schema.
 

@@ -48,7 +48,6 @@ server {
     root /srv/files;
 
     autoindex on;
-    autoindex_format json;
 
     location / {
         try_files $uri $uri/ =404;
@@ -102,7 +101,7 @@ curl http://192.168.1.50/server-tools/ISOs/
 
 ## Option B: Windows (nginx for Windows)
 
-IIS directory browsing outputs HTML, not JSON. The simplest way to get JSON directory listings on Windows is nginx.
+RackStack can't read the directory listings of IIS, so nginx is the simplest way on Windows. If you'd rather stay with IIS, see [Windows Server + IIS](fileserver-windows.md).
 
 ### Download and extract nginx
 
@@ -146,7 +145,6 @@ http {
         root C:/FileServer;
 
         autoindex on;
-        autoindex_format json;
 
         location / {
             try_files $uri $uri/ =404;
@@ -179,7 +177,8 @@ nssm start nginx
 ### Firewall rule
 
 ```powershell
-New-NetFirewallRule -DisplayName "FileServer HTTP" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow
+New-NetFirewallRule -DisplayName "FileServer HTTP" -Direction Inbound `
+    -Protocol TCP -LocalPort 80 -Action Allow
 ```
 
 ### Test
@@ -217,7 +216,7 @@ From any RackStack workstation on the LAN:
 Invoke-RestMethod -Uri "http://192.168.1.50/server-tools/ISOs/"
 ```
 
-You should see a JSON directory listing of your ISOs.
+You should see your ISOs in a small HTML page.
 
 ## Folder Structure Reference
 

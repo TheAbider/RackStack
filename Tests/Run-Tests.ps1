@@ -10781,6 +10781,34 @@ catch {
 }
 
 # ============================================================================
+# SECTION 210: HELP TEXTS OF THE MODULE (RackStack.psm1)
+# ============================================================================
+# PowerShell drops a whole help block when a text stands on the same line as its
+# keyword (".SYNOPSIS Does this."). All nine were written like that: Get-Help
+# showed nothing, and the pages in docs/cmdlets had gaps to fill in.
+Write-SectionHeader "SECTION 210: HELP TEXTS OF THE MODULE"
+
+try {
+    $module210 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:ModuleRoot 'RackStack.psm1'), [ref]$null, [ref]$null)
+    $commands210 = @($module210.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false))
+    Write-TestResult "Help: the module's commands are found" ($commands210.Count -ge 9) "found $($commands210.Count)"
+    foreach ($command210 in $commands210) {
+        $help210 = $command210.GetHelpContent()
+        $complete210 = $help210 -and $help210.Synopsis -and $help210.Description -and @($help210.Examples).Count -gt 0
+        Write-TestResult "Help: $($command210.Name) has a summary, a description, and an example" ([bool]$complete210)
+        foreach ($parameter210 in $command210.Body.ParamBlock.Parameters) {
+            $name210 = $parameter210.Name.VariablePath.UserPath
+            Write-TestResult "Help: $($command210.Name) explains -$name210" ([bool]($help210 -and $help210.Parameters[$name210.ToUpperInvariant()]))
+        }
+    }
+    $gaps210 = @(Get-ChildItem (Join-Path $script:ModuleRoot 'docs\cmdlets') -Filter '*.md' | Select-String -SimpleMatch '{{ ')
+    Write-TestResult "Help: no gaps left on the pages in docs/cmdlets" ($gaps210.Count -eq 0) "$($gaps210.Count) gaps"
+}
+catch {
+    Write-TestResult "Help texts of the module" $false $_.Exception.Message
+}
+
+# ============================================================================
 # SECTION 209: BUILD INTEGRITY (how RackStack.exe is produced, and what it says it is)
 # ============================================================================
 # Releases through v1.122.4 were produced by ps2exe. Its script-host wrapper

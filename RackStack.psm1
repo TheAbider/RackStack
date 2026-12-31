@@ -1,4 +1,4 @@
-﻿# RackStack PowerShell module — thin cmdlet wrappers around RackStack.exe.
+﻿# RackStack PowerShell module: thin cmdlet wrappers around RackStack.exe.
 # The EXE is downloaded separately from https://github.com/TheAbider/RackStack/releases
 # or via Install-RackStack.ps1 -Install. This module locates it via (in priority order):
 #   1. $env:RACKSTACK_EXE
@@ -7,9 +7,16 @@
 
 function Get-RackStackExePath {
     <#
-    .SYNOPSIS Locate the installed RackStack.exe.
-    .DESCRIPTION Returns the absolute path to RackStack.exe. Throws if none of the discovery
-    paths find it, with guidance on how to install or configure the environment variable.
+    .SYNOPSIS
+    Finds the installed RackStack.exe.
+    .DESCRIPTION
+    Returns the full path to RackStack.exe. It looks at the environment variable RACKSTACK_EXE first, then at
+    the entry under installed programs, then on the PATH. If it isn't in any of them, you get an error that says
+    how to install it or how to set the variable.
+    .EXAMPLE
+    Get-RackStackExePath
+
+    Shows where RackStack.exe is.
     #>
     [CmdletBinding()] param()
     if ($env:RACKSTACK_EXE -and (Test-Path -LiteralPath $env:RACKSTACK_EXE)) { return $env:RACKSTACK_EXE }
@@ -28,7 +35,14 @@ function Get-RackStackExePath {
 
 function Test-RackStackInstalled {
     <#
-    .SYNOPSIS Returns $true if RackStack.exe is discoverable on this machine.
+    .SYNOPSIS
+    Says whether RackStack.exe can be found on this machine.
+    .DESCRIPTION
+    Returns $true or $false. It looks in the same places as Get-RackStackExePath, but never gives an error.
+    .EXAMPLE
+    if (-not (Test-RackStackInstalled)) { throw 'Install RackStack first.' }
+
+    Stops a script on a machine without RackStack.
     #>
     [CmdletBinding()] param()
     try { $null = Get-RackStackExePath; return $true } catch { return $false }
@@ -36,8 +50,21 @@ function Test-RackStackInstalled {
 
 function Get-RackStackVersion {
     <#
-    .SYNOPSIS Return the installed (or latest published) RackStack version.
-    .PARAMETER Remote Query the GitHub Releases API instead of the local EXE.
+    .SYNOPSIS
+    Returns the installed version, or the latest published one.
+    .DESCRIPTION
+    Asks RackStack.exe for its version. With -Remote it asks GitHub for the latest release instead, and
+    RackStack doesn't have to be installed for that.
+    .PARAMETER Remote
+    Returns the latest version published on GitHub.
+    .EXAMPLE
+    Get-RackStackVersion
+
+    Returns the installed version, for example 1.123.1.
+    .EXAMPLE
+    Get-RackStackVersion -Remote
+
+    Returns the latest version there is.
     #>
     [CmdletBinding()] param([switch]$Remote)
     if ($Remote) {
@@ -53,9 +80,14 @@ function Get-RackStackVersion {
 
 function Get-RackStackActionList {
     <#
-    .SYNOPSIS Return the list of CLI actions supported by the installed EXE.
-    .DESCRIPTION Calls the EXE with -ListActions -OutputFormat JSON and returns the parsed objects.
-    Each entry has an Action and a Description.
+    .SYNOPSIS
+    Lists the CLI actions of the installed RackStack.exe.
+    .DESCRIPTION
+    Returns an object for each action, with its name (Action) and what it does (Description).
+    .EXAMPLE
+    Get-RackStackActionList | Where-Object Action -like '*Backup*'
+
+    Finds the actions that have to do with backups.
     #>
     [CmdletBinding()] param()
     $exe = Get-RackStackExePath
@@ -68,22 +100,35 @@ function Get-RackStackActionList {
 
 function Invoke-RackStackAction {
     <#
-    .SYNOPSIS Run any RackStack CLI action and return its output (parsed to objects when JSON).
-    .DESCRIPTION Thin wrapper around RackStack.exe -Action. When OutputFormat is JSON the raw
-    stdout is parsed and returned as an object (or an array of objects in Stream mode). Exit
-    code is surfaced as the script-level $LASTEXITCODE after the call.
-    .PARAMETER Name The action name. Use Get-RackStackActionList to enumerate.
-    .PARAMETER Tier Light, Standard, or Aggressive (applies to profile-aware actions like Cleanup).
-    .PARAMETER Config Action-specific config value (path, port, index, etc.) — passed through as -Config.
-    .PARAMETER OutputFormat Console or JSON.
-    .PARAMETER Silent Auto-confirm interactive prompts (headless mode).
-    .PARAMETER Quiet Suppress banner / box-drawing output.
-    .PARAMETER Stream Emit ndjson event stream instead of a single summary (actions that support it).
-    .PARAMETER OutputFile Save stdout to this file in addition to returning it.
+    .SYNOPSIS
+    Runs a CLI action of RackStack and returns what it says.
+    .DESCRIPTION
+    Runs RackStack.exe with -Action. With -OutputFormat JSON you get objects instead of text, and with -Stream
+    an array of events. The exit code is in $LASTEXITCODE afterwards.
+    .PARAMETER Name
+    The name of the action. Get-RackStackActionList has all of them.
+    .PARAMETER Tier
+    Light, Standard, or Aggressive, for actions that have levels, such as Cleanup.
+    .PARAMETER Config
+    The action's own setting, such as a path, a port, or a number.
+    .PARAMETER OutputFormat
+    Console for text, or JSON for objects.
+    .PARAMETER Silent
+    Answers yes to every question, for scripts that nobody watches.
+    .PARAMETER Quiet
+    Leaves out the banner and the boxes.
+    .PARAMETER Stream
+    Returns events while the action runs instead of one summary, for actions that support it.
+    .PARAMETER OutputFile
+    Also saves the output to this file.
     .EXAMPLE
     Invoke-RackStackAction SelfTest -OutputFormat JSON
+
+    Runs the self-test and returns its result as an object.
     .EXAMPLE
     Invoke-RackStackAction Batch -Config C:\configs\prod.json -Silent -OutputFormat JSON -Stream
+
+    Sets up a server from a file without asking anything, and returns an event for each step.
     #>
     [CmdletBinding()]
     param(
@@ -133,9 +178,17 @@ function Invoke-RackStackAction {
 
 function Update-RackStack {
     <#
-    .SYNOPSIS In-place upgrade of the installed RackStack.exe.
-    .DESCRIPTION Wrapper around Invoke-RackStackAction -Name UpdateSelf. Requires a prior
-    Install-RackStack.ps1 -Install (the action writes to HKLM so needs that registry key).
+    .SYNOPSIS
+    Updates the installed RackStack.exe.
+    .DESCRIPTION
+    Runs the UpdateSelf action. RackStack must have been installed with Install-RackStack.ps1 -Install, and
+    you need administrator rights.
+    .PARAMETER Quiet
+    Leaves out the banner and the boxes.
+    .EXAMPLE
+    if ((Test-RackStackUpdate).UpdateAvailable) { Update-RackStack }
+
+    Updates only if there's something newer.
     #>
     [CmdletBinding()] param([switch]$Quiet)
     if ($Quiet) { return Invoke-RackStackAction -Name UpdateSelf -OutputFormat JSON -Quiet }
@@ -144,10 +197,15 @@ function Update-RackStack {
 
 function Test-RackStackUpdate {
     <#
-    .SYNOPSIS Check whether a newer RackStack version is available.
-    .DESCRIPTION Runs -Action CheckForUpdate and returns the parsed JSON result. Check the
-    UpdateAvailable property ($true / $false) or the Status field ('up-to-date',
-    'update-available', 'ahead-of-release').
+    .SYNOPSIS
+    Says whether there's a newer version of RackStack.
+    .DESCRIPTION
+    Runs the CheckForUpdate action and returns its result. UpdateAvailable is $true or $false, and Status is
+    up-to-date, update-available, or ahead-of-release.
+    .EXAMPLE
+    (Test-RackStackUpdate).UpdateAvailable
+
+    Returns $true if there's a newer version.
     #>
     [CmdletBinding()] param()
     return Invoke-RackStackAction -Name CheckForUpdate -OutputFormat JSON -Quiet
@@ -155,9 +213,15 @@ function Test-RackStackUpdate {
 
 function Invoke-RackStackSelfTest {
     <#
-    .SYNOPSIS Run the RackStack internal diagnostic.
-    .DESCRIPTION Returns the SelfTest JSON object. Success = $true means every check passed;
-    Checks is the per-check breakdown (Name, Passed, Detail).
+    .SYNOPSIS
+    Runs RackStack's self-test.
+    .DESCRIPTION
+    Returns its result as an object. Success is $true if every check passed, and Checks has each of them with
+    Name, Passed, and Detail.
+    .EXAMPLE
+    (Invoke-RackStackSelfTest).Checks | Where-Object { -not $_.Passed }
+
+    Shows only the checks that failed.
     #>
     [CmdletBinding()] param()
     return Invoke-RackStackAction -Name SelfTest -OutputFormat JSON -Quiet
@@ -165,9 +229,18 @@ function Invoke-RackStackSelfTest {
 
 function Export-RackStackLogs {
     <#
-    .SYNOPSIS Bundle transcripts + session state + environment snapshot into a support zip.
-    .PARAMETER OutputDirectory Where the zip should land. Defaults to the tool's configured TempPath.
-    .OUTPUTS Path to the created zip file.
+    .SYNOPSIS
+    Packs the logs, the session, and facts about the machine into a zip for support.
+    .DESCRIPTION
+    Runs the ExportLogs action and returns the path of the zip.
+    .PARAMETER OutputDirectory
+    Where the zip goes. Without it, that's the TempPath from the settings.
+    .EXAMPLE
+    Export-RackStackLogs -OutputDirectory C:\Support
+
+    Leaves the zip in C:\Support and returns its path.
+    .OUTPUTS
+    System.String. The path of the zip.
     #>
     [CmdletBinding()] param([string]$OutputDirectory)
     $result = if ($OutputDirectory) {

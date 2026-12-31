@@ -1,30 +1,31 @@
 # Export-RackStackLogs
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Packs the logs, the session, and facts about the machine into a zip for support.
 
 ## SYNTAX
 
 ```
-Export-RackStackLogs [[-OutputDirectory] <String>] [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Export-RackStackLogs [[-OutputDirectory] <String>] [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Runs the ExportLogs action and returns the path of the zip.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+Export-RackStackLogs -OutputDirectory C:\Support
 ```
 
-{{ Add example description here }}
+Leaves the zip in C:\Support and returns its path.
 
 ## PARAMETERS
 
 ### -OutputDirectory
-{{ Fill OutputDirectory Description }}
+Where the zip goes.
+Without it, that's the TempPath from the settings.
 
 ```yaml
 Type: String
@@ -32,22 +33,7 @@ Parameter Sets: (All)
 Aliases:
 
 Required: False
-Position: 0
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
+Position: 1
 Default value: None
 Accept pipeline input: False
 Accept wildcard characters: False
@@ -58,11 +44,9 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
+### System.String. The path of the zip.
 ## NOTES
 
 ## RELATED LINKS

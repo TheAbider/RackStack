@@ -46,7 +46,7 @@
         "_comment": "RackStack can download Windows ISOs, VHD templates, and agent installers from a file server or cloud storage. This is totally optional -- skip if you don't host files. See docs/FileServer-Setup.md for setup guides.",
 
         "StorageType": "nginx",
-        "_StorageType_help": "How your files are hosted. Options: 'nginx' (default, any web server with HTML directory listing), 'azure' (Azure Blob Storage with SAS token), 'static' (any HTTP server with index.json files per folder -- works with S3+CloudFront, GitHub Pages, etc).",
+        "_StorageType_help": "How your files are hosted. Options: 'nginx' (default, reads nginx's HTML directory listing), 'azure' (Azure Blob Storage with SAS token), 'static' (reads an index.json in each folder; for IIS, S3 with CloudFront, and any other web server).",
 
         "BaseURL": "https://files.acme.com/server-tools",
         "_BaseURL_help": "Root URL for nginx or static storage types. Everything else is relative to this. Examples: 'https://files.acme.com/server-tools', 'http://192.168.1.100/tools'. Not used for Azure storage type.",
@@ -173,7 +173,7 @@
     "_section_san_pairings": "========== SAN TARGET PAIRINGS (advanced, optional) ==========",
 
     "SANTargetPairings": {
-        "_comment": "Advanced: Defines how SAN targets are paired (A/B sides) and assigned to hosts. By convention, A side = even suffixes, B side = odd suffixes. When omitted (or null), RackStack uses the default cycling pattern from SANTargetMappings above. Set this to customize which pair each host gets as primary, and the retry order when the primary pair is unreachable.",
+        "_comment": "Advanced: Defines how SAN targets are paired (A/B sides) and assigned to hosts. This example is for a SAN with its A side on the even addresses and its B side on the odd ones, so put in the addresses yours really has. When omitted (or null), RackStack uses the default cycling pattern from SANTargetMappings above, where .10, .13, .14, and .17 are the A side. Set this to customize which pair each host gets as primary, and the retry order when the primary pair is unreachable.",
         "_how_it_works": "Each 'Pair' groups two SAN targets (A side and B side) by their last-octet suffix. HostAssignments maps host numbers (mod CycleSize) to their primary pair and retry order. Host 5 maps to HostMod 1, host 6 to HostMod 2, etc. This repeats every CycleSize hosts.",
         "_example_2controller": "Example 2-controller SAN with A/B failover: Host 1: Primary=Pair0 (.10/.11), Retry=Pair2 (.14/.15) | Host 2: Primary=Pair1 (.12/.13), Retry=Pair3 (.16/.17)",
 
@@ -183,7 +183,7 @@
             { "Name": "Pair2", "A": 14, "B": 15, "ALabel": "A2", "BLabel": "B2", "_comment": "Controller A port 2 (.14) + Controller B port 2 (.15)" },
             { "Name": "Pair3", "A": 16, "B": 17, "ALabel": "A3", "BLabel": "B3", "_comment": "Controller A port 3 (.16) + Controller B port 3 (.17)" }
         ],
-        "_Pairs_help": "Define your SAN target pairs. 'A' and 'B' are the last-octet suffixes (combined with iSCSISubnet). Convention: A side = even suffixes, B side = odd suffixes. Each pair represents one port on each controller (A0/B0 = port 0 on both controllers). ALabel/BLabel are optional display names.",
+        "_Pairs_help": "Define your SAN target pairs. 'A' and 'B' are the last-octet suffixes (combined with iSCSISubnet). Each pair represents one port on each controller (A0/B0 = port 0 on both controllers). ALabel/BLabel are optional display names.",
 
         "HostAssignments": [
             { "HostMod": 1, "PrimaryPair": "Pair0", "RetryOrder": ["Pair2", "Pair1", "Pair3"], "_comment": "Host 1, 5, 9, 13... → primary A0/B0, retry A2/B2 then A1/B1 then A3/B3" },

@@ -35,9 +35,10 @@ See `scoop/README.md`.
 
 ## Chocolatey
 
-See `chocolatey/README.md`. First submission requires manual community
-moderation review, slower than winget/scoop. Once approved, subsequent
-releases can be automated via the `CHOCO_API_KEY` secret.
+Automated like winget, as a step in the same release job. It runs if the
+repo secret `CHOCO_API_KEY` is there. A moderator looks at each new
+version, so it shows up there later than in the other channels. See
+`chocolatey/README.md`.
 
 ## Verification (every channel)
 
@@ -47,10 +48,11 @@ SLSA Level 3 provenance-attested. Verify with:
 ```powershell
 # Cosign keyless signature
 $exe = (Get-Command RackStack.exe).Source
+$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
 cosign verify-blob `
   --certificate "$exe.pem" `
   --signature "$exe.sig" `
-  --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" `
+  --certificate-identity-regexp $who `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   $exe
 

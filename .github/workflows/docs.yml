@@ -48,6 +48,16 @@ jobs:
             New-Item -ItemType Directory -Path $outDir -Force | Out-Null
           }
           New-MarkdownHelp -Module RackStack -OutputFolder $outDir -Force -NoMetadata | Out-Null
+          # platyPS doesn't know -ProgressAction, which PowerShell 7.4 adds to every
+          # command, and leaves a gap to fill in. No page may go out with a gap.
+          foreach ($page in Get-ChildItem $outDir -Filter '*.md') {
+            $text = [IO.File]::ReadAllText($page.FullName)
+            $text = $text -replace ' \[-ProgressAction <ActionPreference>\]', ''
+            $text = $text -replace '(?ms)^### -ProgressAction\r?\n.*?(?=^### )', ''
+            [IO.File]::WriteAllText($page.FullName, $text)
+          }
+          $gaps = Select-String -Path "$outDir/*.md" -SimpleMatch '{{ '
+          if ($gaps) { $gaps | Out-Host; throw 'A command has no help text' }
           Get-ChildItem $outDir -Filter '*.md' | Format-Table Name,Length -AutoSize
 
       - name: Build static site

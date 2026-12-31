@@ -265,7 +265,7 @@ When using batch mode with `ConfigType: "HOST"`, the following keys control stor
 
 | Backend | ConfigureSharedStorage Action |
 |---------|-------------------------------|
-| iSCSI | Configures iSCSI NICs with auto-calculated IPs (existing step 18 behavior) |
+| iSCSI | Configures iSCSI NICs with auto-calculated IPs |
 | FC | Rescans FC storage, validates FC disks are present |
 | S2D | Enables S2D on cluster, validates eligible disk count |
 | SMB3 | Tests share path accessibility (requires `SMB3SharePath`) |

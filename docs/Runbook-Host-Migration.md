@@ -38,7 +38,7 @@ Before starting any node migration:
 - [ ] **All VMs are Running** (or in expected state). View via **Deploy Virtual Machines > [4] View Existing VMs**.
 - [ ] **Live Migration is enabled and tested.** A test migration should have been performed previously.
 - [ ] **Sufficient resources on remaining nodes.** Remaining nodes must have enough CPU and RAM to host all migrated VMs.
-- [ ] **iSCSI sessions are active on all nodes.** Verify via **iSCSI & SAN Management > [6] Show iSCSI/MPIO Status**.
+- [ ] **iSCSI sessions are active on all nodes.** Verify via **iSCSI & SAN Management > [7] Show iSCSI/MPIO Status**.
 - [ ] **Backup current configurations.** Document the current VM placement (which VMs are on which node).
 - [ ] **Schedule a maintenance window.** While Live Migration is transparent to users, have a plan if something goes wrong.
 
@@ -213,7 +213,7 @@ After the node is resumed:
 3. **Check VM distribution:** Confirm VMs are balanced across nodes as expected.
 
 4. **Verify iSCSI connectivity on the resumed node:**
-   - Navigate to **iSCSI & SAN Management > [6] Show iSCSI/MPIO Status**.
+   - Navigate to **iSCSI & SAN Management > [7] Show iSCSI/MPIO Status**.
    - Confirm iSCSI sessions are active and persistent.
    - Confirm MPIO is showing expected paths.
    - iSCSI sessions configured as persistent should auto-reconnect after reboot.
@@ -251,12 +251,12 @@ On the new replacement server, run RackStack to configure:
 2. **Install Required Features:**
    - Hyper-V role.
    - Failover Clustering: **Cluster Management > [I] Install Failover Clustering**.
-   - MPIO: **iSCSI & SAN Management > [5] Configure MPIO Multipath**.
+   - MPIO: **iSCSI & SAN Management > [6] Configure MPIO Multipath**.
    - Reboot after feature installation.
 
 3. **Configure iSCSI & MPIO:**
-   - After reboot, return to **iSCSI & SAN Management > [5] Configure MPIO Multipath** to enable iSCSI auto-claim.
-   - Connect to iSCSI targets via **[4] Connect to iSCSI Targets**.
+   - After reboot, return to **iSCSI & SAN Management > [6] Configure MPIO Multipath** to enable iSCSI auto-claim.
+   - Connect to iSCSI targets via **[5] Connect to iSCSI Targets**.
 
 4. **Initialize Host Storage:**
    - **Deploy Virtual Machines > [7] Host Storage Setup** to set up local storage.

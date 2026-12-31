@@ -63,7 +63,7 @@ If you select a letter occupied by a CD/DVD drive, RackStack offers to automatic
 
 ## Host Storage Setup
 
-Host Storage Setup (`Initialize-HostStorage`) prepares a Hyper-V host's data drive for VM storage. This is accessed from the **Storage & Clustering** menu or runs as batch step 15 in HOST mode.
+Host Storage Setup (`Initialize-HostStorage`) prepares a Hyper-V host's data drive for VM storage. This is accessed from the **Storage & Clustering** menu or runs as batch step 17 in HOST mode.
 
 ### What It Does
 

@@ -71,44 +71,12 @@ RackStack's runtime crosses several trust boundaries. Each one is a
 place where untrusted input flows into a more-privileged context, and
 each one is where defensive code must be applied.
 
-```
-+--------------------------------------------------------------+
-|                    Administrator session                      |
-|  (operator identity, full host privileges, trusted runtime)   |
-|                                                                |
-|  +----------------------------------------------------------+ |
-|  |                   RackStack.exe process                   | |
-|  |              (also runs as Administrator)                 | |
-|  |                                                             | |
-|  |   reads ----> rackstack.config.json <-- Trust boundary 1  | |
-|  |               (operator-trusted; admin-only DACL by default) |
-|  |                                                             | |
-|  |   reads ----> registry HKLM\...\Uninstall\RackStack       | |
-|  |               <----- Trust boundary 2                     | |
-|  |               (admin-only write; admin-trusted)            | |
-|  |                                                             | |
-|  |   reads ----> %ProgramData%\<Tool>\state\*                | |
-|  |               <----- Trust boundary 3                     | |
-|  |               (Admins+SYSTEM-only DACL; ACL-verified on read) |
-|  |                                                             | |
-|  |   reads ----> %TEMP%\RackStack-*.tmp transient files      | |
-|  |               <----- Trust boundary 4                     | |
-|  |               (per-process; cleanup on exit)               | |
-|  |                                                             | |
-|  |   spawns ---> Restart-Computer, slmgr.vbs, schtasks.exe, etc. |
-|  |               <----- Trust boundary 5                     | |
-|  |               (passes validated inputs as array args)      | |
-|  +----------------------------------------------------------+ |
-|                                                                |
-|       network <----> HTTPS file-server (Cloudflare Access)     |
-|                      <----- Trust boundary 6                  |
-|                      (TLS 1.2+; certificate verification on)  |
-|                                                                |
-|       network <----> iSCSI/SAN management plane                |
-|                      <----- Trust boundary 7                  |
-|                      (cleartext on isolated VLAN by deployment) |
-+--------------------------------------------------------------+
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="images/trust-boundaries-phone-dark.svg">
+  <source media="(max-width: 600px)" srcset="images/trust-boundaries-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="images/trust-boundaries-dark.svg">
+  <img alt="RackStack.exe runs as administrator and has seven boundaries. It reads (1) its settings in rackstack.config.json, (2) its entry in the registry, (3) state files in %ProgramData%, for admins and SYSTEM only, and (4) temporary files in %TEMP%. It starts (5) child processes such as schtasks.exe, and talks to (6) the file server over HTTPS and (7) the iSCSI and SAN network, which is unencrypted and belongs on a VLAN of its own." src="images/trust-boundaries.svg">
+</picture>
 
 The boundaries that need active defensive code, with the defense
 applied at each:
@@ -116,7 +84,7 @@ applied at each:
 | # | Boundary | Defense |
 |---|---|---|
 | 1 | `rackstack.config.json` -> process | Schema validation via `Test-BatchConfig`; type checking via `ValidateSet`; rejection of unsafe values (`Test-ValidHostname`, `Test-ValidIPAddress`). |
-| 2 | Registry → process | Allowlist regex on `InstallLocation` and `OutputPath` (`["`&|<>^%()]`, `..`, `[\x00-\x1F]` all rejected). |
+| 2 | Registry → process | Allowlist regex on `InstallLocation` and `OutputPath` (``["`&\|<>^%()]``, `..`, `[\x00-\x1F]` all rejected). |
 | 3 | State file → process | DACL-verified directory creation under `%ProgramData%`; `Test-RackStackStateFileAcl` refuses to load if a non-admin SID has write access. |
 | 4 | Temp file → process | Cryptographically random per-process names (`[guid]::NewGuid()`); atomic write-then-rename; cleanup on `Exit-Script`. |
 | 5 | Process → child process | Always-array `Start-Process -ArgumentList`; never string concatenation of untrusted values into a single arg string; single-quote escaping of every operator-derived value passed to `[scriptblock]::Create`. |
@@ -149,12 +117,12 @@ threat.
 
 | Evidence | Where |
 |---|---|
-| Registry `InstallLocation` is sanitized before embedding in cmd.exe | `Modules/50-EntryPoint.ps1` `ScheduleUpdateCheck` rejects `["`&|<>^%()]`, `..`, `[\x00-\x1F]`. |
+| Registry `InstallLocation` is sanitized before embedding in cmd.exe | `Modules/50-EntryPoint.ps1` `ScheduleUpdateCheck` rejects ``["`&\|<>^%()]``, `..`, `[\x00-\x1F]`. |
 | Scheduled-task XML is built with `[scriptblock]::Create` only over admin-controlled, single-quote-escaped values | Same module; pattern is `"... '$($val -replace ''',''''')' ..."` everywhere. |
 | Action-history file moved out of `C:\Temp` to ACL-locked `%ProgramData%\<Tool>\state\` | v1.98.55 fix; see `Get-RackStackSecureStateDir` helper. |
 | Batch-undo state file ACL-verified on load | `Modules/50-EntryPoint.ps1` `Invoke-BatchMode`: `Test-RackStackStateFileAcl` refuses to deserialize if any non-admin SID has write access. |
 | File-server downloads use HTTPS only; no http:// scheme allowed | `Modules/39-FileServer.ps1`: `BaseURL` is operator-set and documented as HTTPS-only. |
-| All `Start-Process -ArgumentList` use array form when arguments could come from any input that's not maintainer-controlled | Audited across all 77 modules (rounds 33+ include the NPS, Always-On VPN, Compliance, and SIEM-Forwarder modules). |
+| All `Start-Process -ArgumentList` use array form when arguments could come from any input that's not maintainer-controlled | Audited across all modules, the NPS, Always-On VPN, Compliance, and SIEM-Forwarder ones included. |
 
 **Counter-argument considered.** An attacker who's already an admin
 could write to HKLM. **Response:** correct, but they already won.
@@ -232,15 +200,15 @@ following are acknowledged and tracked:
 - CodeQL doesn't have a PowerShell language analyzer. We scan
   JavaScript (in github-script blocks) and GitHub Actions workflow YAML
   only.
-- Mitigation: PSScriptAnalyzer + the 32-round internal audit campaign
-  + property-based fuzz tests on validators + cross-cutting structural
+- Mitigation: PSScriptAnalyzer, the internal audit rounds,
+  property-based fuzz tests on validators, and cross-cutting structural
   tests in `Run-Tests.ps1`.
 - Tracking: if Microsoft releases a CodeQL PowerShell pack, integrate
   on next release after publication.
 
 ### CR-3: Pester coverage is measured on a subset of modules
 - 96.18% coverage applies to 3 modules (03-InputValidation,
-  22-Password, 02-Logging). The other 74 modules are covered by the
+  22-Password, 02-Logging). The other modules are covered by the
   regex-pattern harness, which is structural rather than line-based.
 - Mitigation: expanding measured coverage is a tracked roadmap item
   (`ROADMAP.md` Next quarter).
@@ -269,7 +237,7 @@ following are acknowledged and tracked:
 
 ## How this document is maintained
 
-- **Audit rounds** (33 done; ongoing) are the primary source of
+- **Audit rounds** (ongoing) are the primary source of
   evidence. When a round finds a new finding, the matching SC- or CR-
   section is updated in the same commit that ships the fix.
 - **Significant architectural changes** (e.g. moving state under

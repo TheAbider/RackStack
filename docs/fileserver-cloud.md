@@ -140,7 +140,7 @@ aws s3 presign s3://rackstack-files/server-tools/ISOs/en-us_windows_server_2025_
 Produces a URL like:
 
 ```
-https://rackstack-files.s3.amazonaws.com/server-tools/ISOs/en-us_windows_server_2025_x64.iso?X-Amz-Algorithm=...
+https://rackstack-files.s3.amazonaws.com/server-tools/ISOs/en-us_windows_server_2025_x64.iso?X-Amz-...
 ```
 
 ### Access pattern: CloudFront distribution
@@ -177,17 +177,18 @@ Each folder needs an `index.json` file listing its contents. Generate and upload
 # Generate index.json for each folder
 function New-IndexJson {
     param([string]$LocalPath, [string]$S3Prefix)
-    $entries = Get-ChildItem $LocalPath -File | ForEach-Object {
+    $entries = @(Get-ChildItem $LocalPath -File | Where-Object Name -ne "index.json" | ForEach-Object {
         @{ name = $_.Name; type = "file"; mtime = $_.LastWriteTimeUtc.ToString("o"); size = $_.Length }
-    }
+    })
     $indexPath = Join-Path $LocalPath "index.json"
-    $entries | ConvertTo-Json | Set-Content $indexPath -Encoding UTF8
+    # Set-Content would put a byte order mark in front, and RackStack couldn't read the file
+    [IO.File]::WriteAllText($indexPath, (ConvertTo-Json -InputObject $entries))
     aws s3 cp $indexPath "s3://rackstack-files/${S3Prefix}/index.json"
 }
 
-New-IndexJson -LocalPath "C:\FileServer\server-tools\ISOs" -S3Prefix "server-tools/ISOs"
-New-IndexJson -LocalPath "C:\FileServer\server-tools\VirtualHardDrives" -S3Prefix "server-tools/VirtualHardDrives"
-New-IndexJson -LocalPath "C:\FileServer\server-tools\Agents" -S3Prefix "server-tools/Agents"
+foreach ($folder in 'ISOs', 'VirtualHardDrives', 'Agents') {
+    New-IndexJson -LocalPath "C:\FileServer\server-tools\$folder" -S3Prefix "server-tools/$folder"
+}
 ```
 
 Re-run this whenever you add or remove files.

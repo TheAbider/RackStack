@@ -1,53 +1,39 @@
 # Get-RackStackExePath
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Finds the installed RackStack.exe.
 
 ## SYNTAX
 
 ```
-Get-RackStackExePath [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Get-RackStackExePath [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Returns the full path to RackStack.exe.
+It looks at the environment variable RACKSTACK_EXE first, then at
+the entry under installed programs, then on the PATH.
+If it isn't in any of them, you get an error that says
+how to install it or how to set the variable.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+Get-RackStackExePath
 ```
 
-{{ Add example description here }}
+Shows where RackStack.exe is.
 
 ## PARAMETERS
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
 
 ### CommonParameters
 This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable, -InformationAction, -InformationVariable, -OutVariable, -OutBuffer, -PipelineVariable, -Verbose, -WarningAction, and -WarningVariable. For more information, see [about_CommonParameters](http://go.microsoft.com/fwlink/?LinkID=113216).
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

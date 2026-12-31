@@ -1,53 +1,37 @@
 # Test-RackStackUpdate
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Says whether there's a newer version of RackStack.
 
 ## SYNTAX
 
 ```
-Test-RackStackUpdate [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Test-RackStackUpdate [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Runs the CheckForUpdate action and returns its result.
+UpdateAvailable is $true or $false, and Status is
+up-to-date, update-available, or ahead-of-release.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+(Test-RackStackUpdate).UpdateAvailable
 ```
 
-{{ Add example description here }}
+Returns $true if there's a newer version.
 
 ## PARAMETERS
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
 
 ### CommonParameters
 This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable, -InformationAction, -InformationVariable, -OutVariable, -OutBuffer, -PipelineVariable, -Verbose, -WarningAction, and -WarningVariable. For more information, see [about_CommonParameters](http://go.microsoft.com/fwlink/?LinkID=113216).
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

@@ -42,7 +42,6 @@ server {
 
     # Enable directory listings for the tool to enumerate available files
     autoindex on;
-    autoindex_format json;
 
     # Serve files with proper MIME types
     location / {
@@ -78,7 +77,7 @@ sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Test locally: `curl http://localhost/server-tools/ISOs/` should return a JSON directory listing.
+Test locally: `curl http://localhost/server-tools/ISOs/` should list your files.
 
 ## Step 4: Install cloudflared
 
@@ -187,7 +186,7 @@ $headers = @{
 Invoke-RestMethod -Uri "https://files.yourdomain.com/server-tools/ISOs/" -Headers $headers
 ```
 
-You should see a JSON directory listing of your ISOs.
+You should see your ISOs in a small HTML page.
 
 ## Folder Structure Reference
 

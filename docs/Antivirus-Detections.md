@@ -81,10 +81,11 @@ gh attestation verify RackStack.exe --owner TheAbider
 ### 3. Sigstore signature
 
 ```powershell
+$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
 cosign verify-blob `
   --certificate RackStack.exe.pem `
   --signature RackStack.exe.sig `
-  --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" `
+  --certificate-identity-regexp $who `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   RackStack.exe
 ```

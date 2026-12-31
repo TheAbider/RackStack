@@ -1,31 +1,57 @@
 # Invoke-RackStackAction
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Runs a CLI action of RackStack and returns what it says.
 
 ## SYNTAX
 
 ```
 Invoke-RackStackAction [-Name] <String> [-Tier <String>] [-Config <String>] [-OutputFormat <String>] [-Silent]
- [-Quiet] [-Stream] [-OutputFile <String>] [-ProgressAction <ActionPreference>] [<CommonParameters>]
+ [-Quiet] [-Stream] [-OutputFile <String>] [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Runs RackStack.exe with -Action.
+With -OutputFormat JSON you get objects instead of text, and with -Stream
+an array of events.
+The exit code is in $LASTEXITCODE afterwards.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+Invoke-RackStackAction SelfTest -OutputFormat JSON
 ```
 
-{{ Add example description here }}
+Runs the self-test and returns its result as an object.
+
+### EXAMPLE 2
+```
+Invoke-RackStackAction Batch -Config C:\configs\prod.json -Silent -OutputFormat JSON -Stream
+```
+
+Sets up a server from a file without asking anything, and returns an event for each step.
 
 ## PARAMETERS
 
-### -Config
-{{ Fill Config Description }}
+### -Name
+The name of the action.
+Get-RackStackActionList has all of them.
+
+```yaml
+Type: String
+Parameter Sets: (All)
+Aliases:
+
+Required: True
+Position: 1
+Default value: None
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -Tier
+Light, Standard, or Aggressive, for actions that have levels, such as Cleanup.
 
 ```yaml
 Type: String
@@ -39,23 +65,8 @@ Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
-### -Name
-{{ Fill Name Description }}
-
-```yaml
-Type: String
-Parameter Sets: (All)
-Aliases:
-
-Required: True
-Position: 0
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
-### -OutputFile
-{{ Fill OutputFile Description }}
+### -Config
+The action's own setting, such as a path, a port, or a number.
 
 ```yaml
 Type: String
@@ -70,38 +81,22 @@ Accept wildcard characters: False
 ```
 
 ### -OutputFormat
-{{ Fill OutputFormat Description }}
+Console for text, or JSON for objects.
 
 ```yaml
 Type: String
 Parameter Sets: (All)
 Aliases:
-Accepted values: Console, JSON
 
 Required: False
 Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
-### -Quiet
-{{ Fill Quiet Description }}
-
-```yaml
-Type: SwitchParameter
-Parameter Sets: (All)
-Aliases:
-
-Required: False
-Position: Named
-Default value: None
+Default value: Console
 Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
 ### -Silent
-{{ Fill Silent Description }}
+Answers yes to every question, for scripts that nobody watches.
 
 ```yaml
 Type: SwitchParameter
@@ -110,13 +105,28 @@ Aliases:
 
 Required: False
 Position: Named
-Default value: None
+Default value: False
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -Quiet
+Leaves out the banner and the boxes.
+
+```yaml
+Type: SwitchParameter
+Parameter Sets: (All)
+Aliases:
+
+Required: False
+Position: Named
+Default value: False
 Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
 ### -Stream
-{{ Fill Stream Description }}
+Returns events while the action runs instead of one summary, for actions that support it.
 
 ```yaml
 Type: SwitchParameter
@@ -125,34 +135,18 @@ Aliases:
 
 Required: False
 Position: Named
-Default value: None
+Default value: False
 Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
-### -Tier
-{{ Fill Tier Description }}
+### -OutputFile
+Also saves the output to this file.
 
 ```yaml
 Type: String
 Parameter Sets: (All)
 Aliases:
-Accepted values: Light, Standard, Aggressive
-
-Required: False
-Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
 
 Required: False
 Position: Named
@@ -166,11 +160,8 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

@@ -1,15 +1,13 @@
 # File Server Setup Guide
 
-RackStack downloads ISOs, VHDs, and agent installers from a file server over HTTP(S). This page covers the architecture, requirements, and helps you choose the right setup for your environment.
+RackStack downloads ISOs, VHDs, and agent installers from a file server over HTTP(S). This page says what the file server needs, and helps you choose the setup that fits.
 
-## Architecture
+## How it works
 
-```
-RackStack (PowerShell) --HTTP(S)--> File Server --serves--> ISOs, VHDs, Agents
-```
+RackStack asks the file server which files are in a folder, shows you the list, and downloads the ones you pick.
 
-The tool expects:
-- A web server that serves static files with **JSON directory listings** (nginx `autoindex_format json` or IIS directory browsing in JSON mode)
+It expects:
+- A web server that serves static files and says which ones there are: nginx with `autoindex on`, or any other server with an `index.json` in each folder
 - Files organized in a consistent folder structure
 - Optional authentication via Cloudflare Access service tokens (`CF-Access-Client-Id` / `CF-Access-Client-Secret` headers)
 
@@ -47,8 +45,8 @@ C:\FileServer\server-tools\
 
 | Requirement | Details |
 |---|---|
-| Web server | Any HTTP server with directory listing support (nginx, IIS, Apache, caddy) |
-| Directory listing format | JSON (the tool parses JSON autoindex responses) |
+| Web server | nginx, or any other one with an `index.json` in each folder |
+| Directory listing format | The normal HTML listing of nginx (`autoindex on`, without `autoindex_format json`), or `index.json` with `"StorageType": "static"` |
 | Protocol | HTTP for LAN-only; HTTPS for internet-facing |
 | Authentication (optional) | Cloudflare Access service tokens, or none for LAN/VPN setups |
 | Storage | Enough disk for your ISOs and VHDs (~5-20 GB typical) |
@@ -92,7 +90,7 @@ All setups end with the same `rackstack.config.json` configuration:
 }
 ```
 
-- `StorageType`: `nginx` (default, any web server), `azure` (Azure Blob Storage), `static` (JSON index files, works with S3+CloudFront)
+- `StorageType`: `nginx` (default, reads nginx's HTML listing), `azure` (Azure Blob Storage), `static` (reads an `index.json` in each folder; for IIS, S3 with CloudFront, and any other web server)
 - `BaseURL`: Full URL to the `server-tools` directory (for nginx/static types; not used for azure)
 - `ClientId` / `ClientSecret`: Cloudflare Access service token credentials (omit for LAN/Tailscale/azure setups)
 - For Azure: set `AzureAccount`, `AzureContainer`, `AzureSasToken` instead of BaseURL
