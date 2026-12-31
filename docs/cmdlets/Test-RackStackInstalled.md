@@ -1,53 +1,36 @@
 # Test-RackStackInstalled
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Says whether RackStack.exe can be found on this machine.
 
 ## SYNTAX
 
 ```
-Test-RackStackInstalled [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Test-RackStackInstalled [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Returns $true or $false.
+It looks in the same places as Get-RackStackExePath, but never gives an error.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+if (-not (Test-RackStackInstalled)) { throw 'Install RackStack first.' }
 ```
 
-{{ Add example description here }}
+Stops a script on a machine without RackStack.
 
 ## PARAMETERS
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
 
 ### CommonParameters
 This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable, -InformationAction, -InformationVariable, -OutVariable, -OutBuffer, -PipelineVariable, -Verbose, -WarningAction, and -WarningVariable. For more information, see [about_CommonParameters](http://go.microsoft.com/fwlink/?LinkID=113216).
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

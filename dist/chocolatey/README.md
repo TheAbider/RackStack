@@ -71,10 +71,11 @@ After install, verify the binary's Sigstore signature:
 
 ```powershell
 $exe = (Get-Command RackStack.exe).Source
+$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
 cosign verify-blob `
   --certificate "$exe.pem" `
   --signature "$exe.sig" `
-  --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" `
+  --certificate-identity-regexp $who `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   $exe
 ```

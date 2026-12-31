@@ -89,7 +89,6 @@ server {
     root /srv/files;
 
     autoindex on;
-    autoindex_format json;
 
     location / {
         try_files $uri $uri/ =404;
@@ -210,7 +209,7 @@ Invoke-RestMethod -Uri "http://100.64.0.5/server-tools/ISOs/"
 Invoke-RestMethod -Uri "http://fileserver.tail1234.ts.net/server-tools/ISOs/"
 ```
 
-You should see a JSON directory listing of your ISOs.
+You should see your ISOs in a small HTML page.
 
 ---
 

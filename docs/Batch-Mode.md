@@ -321,7 +321,7 @@ Before executing any steps, batch mode runs a full validation pass:
 
 - **Clone servers fast:** Configure one server interactively, use "Generate from Current State" to export, then change only `Hostname` and `IPAddress` for each clone.
 - **Skip with null:** Set any value to `null` to skip that step entirely.
-- **Order matters:** Steps run in order 1-22. Domain join (step 13) runs before role templates and DC promotion (steps 14-15) so the server is domain-joined first. Updates (step 16) run after role installation.
+- **Order matters:** Steps run in order, 1 to 26. Domain join (step 13) runs before role templates and DC promotion (steps 14-15) so the server is domain-joined first. Updates (step 16) run after role installation.
 - **Credentials:** `CreateLocalAdmin`, `DomainName`, and `PromoteToDC` will pause for interactive password/credential entry even in batch mode. All other steps are fully automated.
 - **Auto-reboot:** When `AutoReboot` is `true` and changes require a reboot, there is a 10-second countdown. Press Ctrl+C to cancel.
 - **Transcript logging:** Batch mode creates a transcript log in the configured temp directory for audit purposes.

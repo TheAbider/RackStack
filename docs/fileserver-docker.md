@@ -41,7 +41,6 @@ server {
     root /srv/files;
 
     autoindex on;
-    autoindex_format json;
 
     location / {
         try_files $uri $uri/ =404;
@@ -241,7 +240,7 @@ Invoke-RestMethod -Uri "https://files.yourdomain.com/server-tools/ISOs/" -Header
 Invoke-RestMethod -Uri "http://192.168.1.50/server-tools/ISOs/"
 ```
 
-You should see a JSON directory listing of your ISOs.
+You should see your ISOs in a small HTML page.
 
 ## Folder Structure Reference
 

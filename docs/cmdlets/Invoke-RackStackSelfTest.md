@@ -1,53 +1,37 @@
 # Invoke-RackStackSelfTest
 
 ## SYNOPSIS
-{{ Fill in the Synopsis }}
+Runs RackStack's self-test.
 
 ## SYNTAX
 
 ```
-Invoke-RackStackSelfTest [-ProgressAction <ActionPreference>] [<CommonParameters>]
+Invoke-RackStackSelfTest [<CommonParameters>]
 ```
 
 ## DESCRIPTION
-{{ Fill in the Description }}
+Returns its result as an object.
+Success is $true if every check passed, and Checks has each of them with
+Name, Passed, and Detail.
 
 ## EXAMPLES
 
-### Example 1
-```powershell
-PS C:\> {{ Add example code here }}
+### EXAMPLE 1
+```
+(Invoke-RackStackSelfTest).Checks | Where-Object { -not $_.Passed }
 ```
 
-{{ Add example description here }}
+Shows only the checks that failed.
 
 ## PARAMETERS
-
-### -ProgressAction
-{{ Fill ProgressAction Description }}
-
-```yaml
-Type: ActionPreference
-Parameter Sets: (All)
-Aliases: proga
-
-Required: False
-Position: Named
-Default value: None
-Accept pipeline input: False
-Accept wildcard characters: False
-```
 
 ### CommonParameters
 This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable, -InformationAction, -InformationVariable, -OutVariable, -OutBuffer, -PipelineVariable, -Verbose, -WarningAction, and -WarningVariable. For more information, see [about_CommonParameters](http://go.microsoft.com/fwlink/?LinkID=113216).
 
 ## INPUTS
 
-### None
-
 ## OUTPUTS
 
-### System.Object
 ## NOTES
 
 ## RELATED LINKS

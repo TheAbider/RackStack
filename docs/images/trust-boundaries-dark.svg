@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="369" viewBox="0 0 720 369" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" role="img"><title>RackStack.exe runs as administrator and has seven boundaries. It reads (1) its settings in rackstack.config.json, (2) its entry in the registry, (3) state files in %ProgramData%, for admins and SYSTEM only, and (4) temporary files in %TEMP%. It starts (5) child processes such as schtasks.exe, and talks to (6) the file server over HTTPS and (7) the iSCSI and SAN network, which is unencrypted and belongs on a VLAN of its own.</title>
+<path d="M242.5 66L295 66" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<path d="M242.5 154L295 154" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<path d="M242.5 242L295 242" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<path d="M242.5 330L295 330" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<path d="M420 80.7L472.5 80.7" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<path d="M420 198L472.5 198" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<path d="M420 315.3L472.5 315.3" fill="none" stroke="#7d8590" stroke-width="1.5"/>
+<text x="1" y="14" font-size="13" font-weight="600" fill="#9198a1">It reads</text>
+<text x="478" y="14" font-size="13" font-weight="600" fill="#9198a1">It starts and talks to</text>
+<rect x="300" y="28" width="120" height="340" rx="8" fill="#121d2f" stroke="#388bfd"/>
+<text x="360" y="185" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">RackStack.exe</text>
+<text x="360" y="203" font-size="13" text-anchor="middle" fill="#9198a1">runs as</text>
+<text x="360" y="221" font-size="13" text-anchor="middle" fill="#9198a1">administrator</text>
+<rect x="0.5" y="28" width="242" height="76" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="121.5" y="62" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">Settings</text>
+<text x="121.5" y="80" font-size="13" text-anchor="middle" fill="#9198a1">rackstack.config.json</text>
+<path d="M300 66L292 70.2L292 61.8Z" fill="#7d8590"/>
+<circle cx="267" cy="66" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="267" y="70.5" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">1</text>
+<rect x="0.5" y="116" width="242" height="76" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="121.5" y="150" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">Registry</text>
+<text x="121.5" y="168" font-size="13" text-anchor="middle" fill="#9198a1">its entry under installed programs</text>
+<path d="M300 154L292 158.2L292 149.8Z" fill="#7d8590"/>
+<circle cx="267" cy="154" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="267" y="158.5" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">2</text>
+<rect x="0.5" y="204" width="242" height="76" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="121.5" y="229" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">State files</text>
+<text x="121.5" y="247" font-size="13" text-anchor="middle" fill="#9198a1">in %ProgramData%, for</text>
+<text x="121.5" y="265" font-size="13" text-anchor="middle" fill="#9198a1">admins and SYSTEM only</text>
+<path d="M300 242L292 246.2L292 237.8Z" fill="#7d8590"/>
+<circle cx="267" cy="242" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="267" y="246.5" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">3</text>
+<rect x="0.5" y="292" width="242" height="76" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="121.5" y="317" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">Temporary files</text>
+<text x="121.5" y="335" font-size="13" text-anchor="middle" fill="#9198a1">in %TEMP%, another</text>
+<text x="121.5" y="353" font-size="13" text-anchor="middle" fill="#9198a1">name for each run</text>
+<path d="M300 330L292 334.2L292 325.8Z" fill="#7d8590"/>
+<circle cx="267" cy="330" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="267" y="334.5" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">4</text>
+<rect x="477.5" y="28" width="242" height="105.333" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="598.5" y="76.6667" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">Child processes</text>
+<text x="598.5" y="94.6667" font-size="13" text-anchor="middle" fill="#9198a1">schtasks.exe, slmgr.vbs, a restart</text>
+<path d="M477.5 80.7L469.5 84.9L469.5 76.5Z" fill="#7d8590"/>
+<circle cx="445" cy="80.6667" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="445" y="85.1667" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">5</text>
+<rect x="477.5" y="145.333" width="242" height="105.333" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="598.5" y="185" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">File server</text>
+<text x="598.5" y="203" font-size="13" text-anchor="middle" fill="#9198a1">over HTTPS, the</text>
+<text x="598.5" y="221" font-size="13" text-anchor="middle" fill="#9198a1">certificate is checked</text>
+<path d="M477.5 198L469.5 202.2L469.5 193.8Z" fill="#7d8590"/>
+<circle cx="445" cy="198" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="445" y="202.5" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">6</text>
+<rect x="477.5" y="262.667" width="242" height="105.333" rx="8" fill="#151b23" stroke="#3d444d"/>
+<text x="598.5" y="302.333" font-size="15" font-weight="600" text-anchor="middle" fill="#f0f6fc">iSCSI and SAN</text>
+<text x="598.5" y="320.333" font-size="13" text-anchor="middle" fill="#9198a1">unencrypted, so on</text>
+<text x="598.5" y="338.333" font-size="13" text-anchor="middle" fill="#9198a1">a VLAN of its own</text>
+<path d="M477.5 315.3L469.5 319.5L469.5 311.1Z" fill="#7d8590"/>
+<circle cx="445" cy="315.333" r="11" fill="#272115" stroke="#bb8009"/>
+<text x="445" y="319.833" font-size="13" font-weight="600" text-anchor="middle" fill="#f0f6fc">7</text>
+</svg>
