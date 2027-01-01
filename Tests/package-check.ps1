@@ -92,7 +92,7 @@ switch ($With) {
             $manifest = "$work\manifest $Version"
             $null = New-Item -Path $manifest -ItemType Directory
             foreach ($file in Get-ChildItem "$root\dist\winget\template" -Filter *.yaml) {
-                (Get-Content $file.FullName -Raw) -replace '(?m)^PackageVersion: .*$', "PackageVersion: $Version" -replace "(?m)^(\s*InstallerUrl: ).*$", "`$1$here/v$Version/RackStack.zip" -replace '(?m)^(\s*InstallerSha256: ).*$', "`$1$((Get-ZipHash $Version).ToUpper())" |
+                (Get-Content $file.FullName -Raw) -replace '(?m)^PackageVersion: .*$', "PackageVersion: $Version" -replace "(?m)^(\s*InstallerUrl: ).*$", "`${1}$here/v$Version/RackStack.zip" -replace '(?m)^(\s*InstallerSha256: ).*$', "`${1}$((Get-ZipHash $Version).ToUpper())" |
                     Set-Content "$manifest\$($file.Name)"
             }
             winget validate --manifest $manifest

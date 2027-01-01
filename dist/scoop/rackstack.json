@@ -6,11 +6,6 @@
   "license": "MIT",
   "url": "https://github.com/TheAbider/RackStack/releases/download/v0.0.0/RackStack.zip",
   "hash": "0000000000000000000000000000000000000000000000000000000000000000",
-  "pre_install": [
-    "# The settings are next to the EXE, and each version has its own folder",
-    "$last = Get-Item \"$dir\\..\\*\\rackstack.config.json\" | Sort-Object LastWriteTime | Select-Object -Last 1",
-    "if ($last) { Copy-Item \"$($last.DirectoryName)\\*rackstack.config.json\" $dir }"
-  ],
   "bin": "RackStack.exe",
   "notes": [
     "RackStack needs administrator rights, and asks for them when it starts.",
