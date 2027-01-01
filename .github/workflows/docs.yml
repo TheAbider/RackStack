@@ -1,10 +1,9 @@
 name: Cmdlet docs
 
 # Regenerates the PlatyPS cmdlet reference for the PSGallery wrapper module
-# and publishes the result to GitHub Pages. Runs on every push to master
-# that touches the module manifest or .psm1; consumers reading
-# https://theabider.github.io/RackStack/cmdlets/ see whichever version
-# corresponds to the latest module commit.
+# and publishes docs/ to GitHub Pages. Pages hands these files out as they
+# are, so its front page leads to GitHub, which shows them properly. What has
+# to be on Pages itself is /.well-known/security.txt (RFC 9116).
 
 on:
   push:
@@ -63,24 +62,22 @@ jobs:
       - name: Build static site
         shell: bash
         run: |
-          # Minimal static-site layout — no Jekyll needed. Copy docs/ to a
-          # _site/ directory the Pages action expects.
-          # Use `cp -R docs/. _site/` (trailing dot) instead of `docs/*` so
-          # dotfiles like .nojekyll and .well-known/ are included — needed
-          # for /.well-known/security.txt (RFC 9116) to be served at
-          # https://theabider.github.io/RackStack/.well-known/security.txt.
-          mkdir -p _site
+          # The dot in `docs/.` takes dot folders along: .well-known/ has to be there.
+          mkdir -p _site/cmdlets
           cp -R docs/. _site/
-          # Move the cmdlet index to be the docs landing page so the URL
-          # https://theabider.github.io/RackStack/ shows something useful.
-          if [ -f _site/cmdlets/index.md ]; then
-            cp _site/cmdlets/index.md _site/index.md
-          fi
+          # Without an index.html the site's own address is a 404.
+          forward() {
+            printf '<!DOCTYPE html>\n<html lang="en">\n<meta charset="utf-8">\n<title>RackStack docs</title>\n<meta http-equiv="refresh" content="0; url=%s">\n<p>The docs are <a href="%s">on GitHub</a>.</p>\n</html>\n' "$1" "$1" > "$2"
+          }
+          forward 'https://github.com/TheAbider/RackStack#docs' _site/index.html
+          forward 'https://github.com/TheAbider/RackStack/blob/master/docs/cmdlets/index.md' _site/cmdlets/index.html
+          test -s _site/.well-known/security.txt
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
+          include-hidden-files: true    # .well-known/ is one
 
   deploy:
     name: Deploy to Pages
