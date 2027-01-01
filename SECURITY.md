@@ -56,7 +56,7 @@ https://github.com/TheAbider/RackStack/releases/latest or via
 ## Scope
 
 In scope:
-- `RackStack.zip` and `RackStack.exe` from GitHub Releases
+- `RackStack.exe` binary distributed via GitHub Releases
 - The PowerShell Gallery wrapper module (`RackStack.psd1` / `RackStack.psm1`)
 - The monolithic `RackStack v{version}.ps1` and the modular loader + `Modules/`
 - `Install-RackStack.ps1` bootstrap installer
@@ -79,36 +79,33 @@ Out of scope:
 
 ## Verifying releases
 
-Every release has a `release-hashes.txt` with the SHA-256 hashes of its
-files and of the `RackStack.exe` inside `RackStack.zip`. Check yours before
-you run it:
+Every release publishes a `release-hashes.txt` containing SHA-256 hashes
+for the EXE, the monolithic `.ps1`, and `rackstack.config.example.json`. Verify
+before running:
 
 ```powershell
-(Get-FileHash RackStack.zip -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()
 ```
 
 Every release artifact is also signed with Sigstore cosign (keyless)
 and carries build provenance (SLSA Build Level 2). The matching `.sig` and
-`.pem` files are attached to each release. Verify the zip with:
+`.pem` files are attached to each release. Verify the EXE with:
 
 ```powershell
 $who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
 cosign verify-blob `
-  --certificate RackStack.zip.pem `
-  --signature RackStack.zip.sig `
+  --certificate RackStack.exe.pem `
+  --signature RackStack.exe.sig `
   --certificate-identity-regexp $who `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
-  RackStack.zip
+  RackStack.exe
 ```
 
 And verify build provenance with:
 
 ```powershell
-gh attestation verify RackStack.zip --owner TheAbider
+gh attestation verify RackStack.exe --owner TheAbider
 ```
-
-All of this works for `RackStack.exe` too. The one inside the zip has its own
-build provenance, and no `.sig` and `.pem` files.
 
 The EXE is not Authenticode-signed, so Windows SmartScreen may show an
 "Unknown publisher" prompt on first run until the project builds enough
@@ -117,9 +114,10 @@ provenance are the integrity guarantees in the meantime.
 
 ## Antivirus detections
 
-`RackStack.exe` isn't signed, and it starts a script that can manage Defender
-exclusions. Some antivirus programs take that for malware. These are false
-alarms, and they're reported to the vendors.
+Being unsigned and capable of managing Defender
+exclusions makes `RackStack.exe` score badly with machine-learning and
+heuristic antivirus engines. Detections are reported periodically and are
+false positives; they are disputed with vendors as they come in.
 
 Please do **not** report an antivirus detection through the vulnerability
 channel above. Verify the binary first (the hash, cosign signature, and

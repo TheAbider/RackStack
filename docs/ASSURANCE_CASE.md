@@ -66,7 +66,7 @@ What speaks against it: somebody can write anything into `batch_config.json` and
 
 - `Get-ProtectedDirectory` in `Modules/35-Utilities.ps1` makes the folders in `%ProgramData%\RackStack`. Everybody may create folders in `%ProgramData%`, so somebody else could have been there first. That's why it looks at the folder again each time: who owns it, who has rights to it, and whether it's a link. If it isn't ours, it gets another name and a new one takes its place. If there's no safe folder, RackStack stops.
 - Updates, installers, and the script that removes RackStack after a restart are only ever in these folders. So nobody can swap a file after it was checked and before it's started.
-- `Install-RackStack.ps1` has copies of the functions for this and for updates, and a test compares them with the originals. It downloads RackStack into a folder of the same kind, and starts nothing that doesn't match the hash in the text of the release, also if the file was there already.
+- `Install-RackStack.ps1` has a copy of that function and downloads RackStack into a folder of the same kind. It starts nothing that doesn't match the hash in the text of the release, also if the file was there already.
 - The undo list is PowerShell code. `Test-RackStackStateFileAcl` checks who owns that file and who can change it before RackStack reads it.
 - Installers from Microsoft need a valid signature from Microsoft. Updates have to match the SHA-256 hash in the text of the release.
 - Agents from your file server have to match a SHA-256 hash, too. If there isn't one, RackStack asks you. With `-Silent` and in batch mode it refuses.
@@ -87,7 +87,7 @@ What speaks against it: somebody could log a password under a name that isn't on
 
 - Each release has the SHA-256 hash of every file, in its text and in `release-hashes.txt`.
 - Each file is signed with Sigstore (`.sig` and `.pem`), since 1.98.54. There's no private key that could get lost or stolen.
-- GitHub certifies which workflow built the file, and from which commit: `gh attestation verify RackStack.zip --owner TheAbider`. In the words of SLSA, that's Build Level 2.
+- GitHub certifies which workflow built the file, and from which commit: `gh attestation verify RackStack.exe --owner TheAbider`. In the words of SLSA, that's Build Level 2.
 - The build only uses GitHub actions that are pinned to a commit. The repository's settings refuse all others.
 - Nothing gets into `master` without a pull request.
 
@@ -117,7 +117,7 @@ They notice when a protection disappears from the source, but not whether it wor
 
 ### CR-4: Two builds of the same source aren't identical
 
-The script is the same down to the last byte. In `RackStack.exe`, the compiler that comes with Windows writes the time of the build and a random ID. So compare the hash and the signature of the published file, not your own build with it. The `RackStack.exe` in `RackStack.zip` is built once and used for every release. Its hash is in [`dist/launcher/starter.json`](../dist/launcher/starter.json), and the build stops if the file doesn't match.
+The script is the same down to the last byte. In `RackStack.exe`, the compiler that comes with Windows writes the time of the build and a random ID. So compare the hash and the signature of the published file, not your own build with it.
 
 ### CR-5: Settings can turn protections off
 

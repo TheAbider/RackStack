@@ -1,25 +1,42 @@
 # winget manifests
 
-winget installs RackStack from the manifests in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/t/TheAbider/RackStack). `template` is the form they have now. The folders with a version number are what went in by hand.
+The very first submission of `TheAbider.RackStack` to winget had to be
+done by hand: `wingetcreate update` (the CI automation in `ci.yml`) only
+works once the package already exists in `microsoft/winget-pkgs`.
 
-## A new version
+That is done: version 1.123.1 is in winget-pkgs
+(https://github.com/microsoft/winget-pkgs/pull/416713), and every release
+after it is submitted by the ci.yml step. Do not hand-maintain these
+files; the folders here are the record of what was submitted.
 
-CI hands it in at the end of a release: the step "Submit to winget-pkgs" in [`ci.yml`](../../.github/workflows/ci.yml) runs `wingetcreate update`. That copies the last manifest and changes the version, the address, and the hash.
+## Notes on the manifest choices
 
-If something else changes, it has to go in by hand. 1.124.0 is such a version, because it's the first one with `RackStack.zip`.
+- **`InstallerType: portable`**: `RackStack.exe` is a standalone
+  self-contained executable (a native launcher with the script embedded), not an installer. winget installs it as a
+  portable package: it places the EXE and registers a PATH alias.
+- **`Commands: [rackstack]`**: so `rackstack` works from any shell
+  after install. The EXE auto-elevates itself when run.
+- **`Platform: [Windows.Desktop]`**: the winget 1.6 schema's Platform
+  enum only allows `Windows.Desktop` and `Windows.Universal`; there is
+  no `Windows.Server` value (an earlier draft of these manifests had one
+  and failed `winget validate`). winget itself runs fine on Windows
+  Server; the enum simply does not model it.
+- **`InstallerSha256`**: must match the released `RackStack.exe` for
+  the manifest's version. If a manifest is ever re-authored by hand,
+  update the version, URL, SHA-256, and `ReleaseDate` in all three
+  files, then run `winget validate --manifest <folder>`.
 
-1. Copy `template` to a folder with the version number. Fill in the version in all three files, the hash of `RackStack.zip`, and the date.
-2. `winget validate --manifest <folder>`
-3. `wingetcreate submit <folder>`
+## Release retention: releases are never deleted
 
-The [Packages workflow](../../.github/workflows/packages.yml) installs the template with winget, updates it, and removes it, whenever something in `dist/` changes.
+Earlier versions of `ci.yml` deleted the previous patch release within a
+minor when a new one published, which meant a published winget manifest's
+`InstallerUrl` went dead as soon as the next patch shipped.
 
-## Why it looks like this
+That retention step has been removed. Release assets are permanent, because
+every package registry pins the asset URL for its own version and keeps
+approved versions indefinitely. The same defect silently broke the approved
+Chocolatey package (`choco install rackstack` returned 404 for about two
+months) before it was found on 2026-07-29.
 
-- `NestedInstallerType: portable`: there's no installer. winget unpacks the zip into a folder of its own.
-- `ArchiveBinariesDependOnPath: true`: winget puts that folder on the PATH. Otherwise it makes a link to the EXE in another folder, and RackStack looks for its script next to the link.
-- `Platform: Windows.Desktop`: there's no value for servers. winget works on Windows Server all the same.
-
-## Releases stay
-
-Each manifest has the address of one release in it, and old versions stay in winget and Chocolatey. So a release must never be deleted. CI did that until July 2026, and `choco install rackstack` didn't work for about two months. Section 206 of `Tests/Run-Tests.ps1` makes sure that no workflow deletes one.
+Do not reintroduce release deletion. `Run-Tests` section 206 fails the suite
+if any workflow calls `gh release delete` or `--cleanup-tag`.

@@ -36,17 +36,9 @@ scoop install rackstack
 choco install rackstack
 ```
 
-Or download `RackStack.zip` from the [latest release](https://github.com/TheAbider/RackStack/releases/latest), unpack it, and start `RackStack.exe`. Windows asks you for administrator rights. The release also has a `RackStack.exe` with everything in one file, but more antivirus programs complain about that one.
+Or download `RackStack.exe` from the [latest release](https://github.com/TheAbider/RackStack/releases/latest) and run it as administrator. `Install-Module RackStack` from the PowerShell Gallery gives you cmdlets instead of the EXE.
 
-To have it under Program Files, with an entry in Settings > Apps, run this in PowerShell as administrator. `RackStack -Action UpdateSelf` updates it later:
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1) -replace '^\uFEFF')) -Install
-```
-
-`Install-Module RackStack` from the PowerShell Gallery adds cmdlets for a RackStack that's installed already.
-
-The EXE isn't Authenticode-signed, so Windows may say "Unknown publisher", and some antivirus programs flag it. [Antivirus Detections](docs/Antivirus-Detections.md) explains why, and how to check that yours is the real one. If it's a problem, run the `RackStack.ps1` from the zip. It's the same code.
+The EXE isn't Authenticode-signed, so Windows may say "Unknown publisher". Some antivirus engines also flag it, because it's unsigned and manages Defender exclusions. [Antivirus Detections](docs/Antivirus-Detections.md) explains that and how to check that yours is the real one. If it's a problem, run the `.ps1` from the same release. It's the same code.
 
 Each release page has SHA-256 hashes, a Sigstore signature, and SLSA build provenance, with the commands to verify them.
 
@@ -58,7 +50,7 @@ You need:
 
 ## Configuration
 
-On the first start, a wizard asks for your domain, DNS servers, admin account, and iSCSI subnet, and saves them in `rackstack.config.json` next to the EXE. To fill it in beforehand, rename `rackstack.config.example.json` from the zip and edit that. Updates don't touch it.
+On the first start, a wizard asks for your domain, DNS servers, admin account, and iSCSI subnet, and saves them in `rackstack.config.json` next to the EXE. To fill it in beforehand, rename `rackstack.config.example.json` from the release and edit that. Updates don't touch it.
 
 You can also set VM templates, VM names, license keys, agent installers, storage paths, SAN pairs, and a file server for ISOs and VHDs. The [configuration guide](docs/Configuration.md) has every field.
 
@@ -117,7 +109,7 @@ Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
 .\sync-to-monolithic.ps1      # puts them all into one file, RackStack v{version}.ps1
 ```
 
-CI makes `RackStack.zip` and `RackStack.exe` from that single file ([dist/launcher](dist/launcher/README.md)). [CONTRIBUTING.md](CONTRIBUTING.md) has the modules and the code style.
+The EXE is built from that single file by CI ([dist/launcher](dist/launcher/README.md)). [CONTRIBUTING.md](CONTRIBUTING.md) has the modules and the code style.
 
 ### Testing
 
