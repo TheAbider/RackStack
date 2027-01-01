@@ -298,7 +298,7 @@ function Get-ProgramVersion {
     $exeVersion = [version](Get-Item -LiteralPath (Join-Path $Folder 'RackStack.exe') -ErrorAction Stop).VersionInfo.FileVersion
     if ($exeVersion.Major -lt 2000) { return $exeVersion.ToString(3) }
     $script = Get-Content -LiteralPath (Join-Path $Folder 'RackStack.ps1') -TotalCount 100 -ErrorAction Stop | Out-String
-    if ($script -match '\.VERSION\s+(\d+\.\d+\.\d+)') { return $matches[1] }
+    if ($script -match '\.VERSION\s+(\d+\.\d+\.\d+)') { $regexMatches = $matches; return $regexMatches[1] }
     throw "there's no version in the RackStack.ps1 in $Folder"
 }
 

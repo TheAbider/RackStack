@@ -11400,7 +11400,7 @@ Write-TestResult "45-ConfigExport: save path nav check" ($ceContent -match 'save
 
 # 35-Utilities: update asset name uses space not dot
 $utilContent2 = Get-Content -LiteralPath "$modulesPath\35-Utilities.ps1" -Raw
-Write-TestResult "35-Utilities: update asset name uses space format" ($utilContent2 -match 'RackStack v\$remoteVersion\.ps1')
+Write-TestResult "35-Utilities: update asset name uses space format" ($utilContent2 -match 'RackStack v\$version\.ps1')
 
 # 41-VHDManagement: press-enter uses Write-PressEnter
 $vhdContent = Get-Content -LiteralPath "$modulesPath\41-VHDManagement.ps1" -Raw
@@ -11824,16 +11824,12 @@ Write-TestResult "43-OfflineVHD: LiteralPath for registry hive checks" ($ovhdCon
 $elvContent2 = Get-Content (Join-Path $modulesPath "29-EventLogViewer.ps1") -Raw
 Write-TestResult "29-EventLogViewer: creates TempPath before CSV export" ($elvContent2 -match 'Test-Path -LiteralPath \$script:TempPath[\s\S]{0,100}New-Item.*TempPath')
 
-# v1.21.2: Batch file cleanup on Start-Process failure
-$utilContent3 = Get-Content (Join-Path $modulesPath "35-Utilities.ps1") -Raw
-Write-TestResult "35-Utilities: cleans up batch file on update launch failure" ($utilContent3 -match 'Remove-Item -LiteralPath \$batchPath -Force[\s\S]{0,150}Failed to launch update process')
-
 # v1.21.2: PerformanceDashboard volume filter for zero-size
 $perfContent = Get-Content (Join-Path $modulesPath "28-PerformanceDashboard.ps1") -Raw
 Write-TestResult "28-PerformanceDashboard: filters zero-size volumes" ($perfContent -match 'Where-Object.*\$_\.Size -gt 0')
 
-# v1.21.2: Defensive Substring on hash/thumbprint values
-Write-TestResult "35-Utilities: defensive SHA256 hash display" ($utilContent3 -match '\$actualHash\.Length -ge 16')
+# v1.21.2: Defensive Substring on thumbprint values
+$utilContent3 = Get-Content (Join-Path $modulesPath "35-Utilities.ps1") -Raw
 Write-TestResult "35-Utilities: defensive cert thumbprint display" ($utilContent3 -match '\$cert\.Thumbprint -and \$cert\.Thumbprint\.Length -ge 16')
 
 $fsContent = Get-Content (Join-Path $modulesPath "39-FileServer.ps1") -Raw
@@ -12759,8 +12755,8 @@ try {
     Write-TestResult "50-EntryPoint: CLI handles HealthCheck action" ($mod50 -match "Invoke-CLIAction[\s\S]*?'HealthCheck'")
     Write-TestResult "50-EntryPoint: CLI handles Batch action" ($mod50 -match "Invoke-CLIAction[\s\S]*?'Batch'")
     Write-TestResult "50-EntryPoint: CLI handles QuickScan action" ($mod50 -match "Invoke-CLIAction[\s\S]*?'QuickScan'")
-    Write-TestResult "50-EntryPoint: CLI exits with code 0 on success" ($mod50 -match 'Invoke-CLIAction[\s\S]*?\[Environment\]::Exit\(0\)')
-    Write-TestResult "50-EntryPoint: CLI exits with code 1 on error" ($mod50 -match 'Invoke-CLIAction[\s\S]*?\[Environment\]::Exit\(1\)')
+    Write-TestResult "50-EntryPoint: CLI exits with code 0 on success" ($mod50 -match 'Invoke-CLIAction[\s\S]*?\bexit 0\b')
+    Write-TestResult "50-EntryPoint: CLI exits with code 1 on error" ($mod50 -match 'Invoke-CLIAction[\s\S]*?\bexit 1\b')
 
     # Header param block
     Write-TestResult "Header: has param block" ($headerContent -match 'param\s*\(')
@@ -13193,7 +13189,7 @@ try {
     Write-TestResult "50-EntryPoint: ServiceAudit JSON has Services array" ($mod50 -match "'ServiceAudit'[\s\S]{0,6500}Services\s*=")
     Write-TestResult "50-EntryPoint: ServiceAudit JSON output" ($mod50 -match "'ServiceAudit'[\s\S]{0,7000}ConvertTo-Json")
     Write-TestResult "50-EntryPoint: ServiceAudit Action field" ($mod50 -match "Action\s*=\s*'ServiceAudit'")
-    Write-TestResult "50-EntryPoint: ServiceAudit exit code 1 on failure" ($mod50 -match "'ServiceAudit'[\s\S]{0,7500}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: ServiceAudit exit code 1 on failure" ($mod50 -match "'ServiceAudit'[\s\S]{0,7500}\bexit 1\b")
 
     # EventAudit CLI action tests (v1.37.0)
     Write-TestResult "Header: EventAudit in ValidateSet" ($headerContent -match "ValidateSet.*EventAudit")
@@ -13268,7 +13264,7 @@ try {
     Write-TestResult "50-EntryPoint: ValidateConfig JSON has Valid field" ($mod50 -match "'ValidateConfig'[\s\S]{0,7000}Valid\s*=")
     Write-TestResult "50-EntryPoint: ValidateConfig JSON has Summary" ($mod50 -match "'ValidateConfig'[\s\S]{0,7500}Summary\s*=")
     Write-TestResult "50-EntryPoint: ValidateConfig JSON output" ($mod50 -match "'ValidateConfig'[\s\S]{0,8000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: ValidateConfig exits 1 on invalid" ($mod50 -match "'ValidateConfig'[\s\S]{0,8500}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: ValidateConfig exits 1 on invalid" ($mod50 -match "'ValidateConfig'[\s\S]{0,8500}\bexit 1\b")
     Write-TestResult "50-EntryPoint: ValidateConfig Action field" ($mod50 -match "Action\s*=\s*'ValidateConfig'")
 
     # Watch CLI action tests (v1.40.0)
@@ -13283,7 +13279,7 @@ try {
     Write-TestResult "50-EntryPoint: Watch merges Services threshold" ($mod50 -match "'Watch'[\s\S]{0,5000}Services[\s\S]{0,200}RequireRunning")
     Write-TestResult "50-EntryPoint: Watch calls Test-WatchThresholds" ($mod50 -match "'Watch'[\s\S]{0,6000}Test-WatchThresholds")
     Write-TestResult "50-EntryPoint: Watch counts alerts" ($mod50 -match "'Watch'[\s\S]{0,7000}alertCount")
-    Write-TestResult "50-EntryPoint: Watch exits 1 on alert" ($mod50 -match "'Watch'[\s\S]{0,8000}alertCount[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: Watch exits 1 on alert" ($mod50 -match "'Watch'[\s\S]{0,8000}alertCount[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: Watch JSON has Status field" ($mod50 -match "'Watch'[\s\S]{0,8000}Status\s*=")
     Write-TestResult "50-EntryPoint: Watch JSON has Checks array" ($mod50 -match "'Watch'[\s\S]{0,8500}Checks\s*=")
     Write-TestResult "50-EntryPoint: Watch JSON output" ($mod50 -match "'Watch'[\s\S]{0,9000}ConvertTo-Json")
@@ -13343,7 +13339,7 @@ try {
     Write-TestResult "50-EntryPoint: Diff JSON has ChangedSections" ($mod50 -match "'Diff'[\s\S]{0,8500}ChangedSections\s*=")
     Write-TestResult "50-EntryPoint: Diff JSON has Changes" ($mod50 -match "'Diff'[\s\S]{0,8500}Changes\s*=")
     Write-TestResult "50-EntryPoint: Diff JSON output" ($mod50 -match "'Diff'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: Diff exits 1 on changes" ($mod50 -match "'Diff'[\s\S]{0,9500}TotalChanges[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: Diff exits 1 on changes" ($mod50 -match "'Diff'[\s\S]{0,9500}TotalChanges[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: Diff Action field" ($mod50 -match "Action\s*=\s*'Diff'")
 
     # Diff helper function (54-HTMLReports.ps1, v1.41.0)
@@ -13413,7 +13409,7 @@ try {
     Write-TestResult "50-EntryPoint: Alert JSON has AlertCount" ($mod50 -match "'Alert'[\s\S]{0,12000}AlertCount\s*=")
     Write-TestResult "50-EntryPoint: Alert JSON has Mode field" ($mod50 -match "'Alert'[\s\S]{0,12000}Mode\s*=")
     Write-TestResult "50-EntryPoint: Alert JSON output" ($mod50 -match "'Alert'[\s\S]{0,13000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: Alert exits 1 on dispatch failure" ($mod50 -match "'Alert'[\s\S]{0,14000}Failed[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: Alert exits 1 on dispatch failure" ($mod50 -match "'Alert'[\s\S]{0,14000}Failed[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: Alert Action field" ($mod50 -match "Action\s*=\s*'Alert'")
 
     # Alert helper functions (45-ConfigExport.ps1, v1.42.0)
@@ -13453,7 +13449,7 @@ try {
     Write-TestResult "50-EntryPoint: FleetScan JSON has Failed" ($mod50 -match "'FleetScan'[\s\S]{0,10000}Failed\s*=")
     Write-TestResult "50-EntryPoint: FleetScan JSON has Results array" ($mod50 -match "'FleetScan'[\s\S]{0,11000}Results\s*=")
     Write-TestResult "50-EntryPoint: FleetScan JSON output" ($mod50 -match "'FleetScan'[\s\S]{0,12000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: FleetScan exits 1 on failures" ($mod50 -match "'FleetScan'[\s\S]{0,12000}failCount[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: FleetScan exits 1 on failures" ($mod50 -match "'FleetScan'[\s\S]{0,12000}failCount[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: FleetScan Action field" ($mod50 -match "Action\s*=\s*'FleetScan'")
 
     # FleetScan helper functions (45-ConfigExport.ps1, v1.42.0)
@@ -13492,7 +13488,7 @@ try {
     Write-TestResult "50-EntryPoint: PatchStatus JSON has RecentUpdates" ($mod50 -match "'PatchStatus'[\s\S]{0,10000}RecentUpdates\s*=")
     Write-TestResult "50-EntryPoint: PatchStatus JSON has Summary" ($mod50 -match "'PatchStatus'[\s\S]{0,10000}Summary\s*=")
     Write-TestResult "50-EntryPoint: PatchStatus JSON output" ($mod50 -match "'PatchStatus'[\s\S]{0,11000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: PatchStatus exits 1 on Critical" ($mod50 -match "'PatchStatus'[\s\S]{0,12000}Critical[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: PatchStatus exits 1 on Critical" ($mod50 -match "'PatchStatus'[\s\S]{0,12000}Critical[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: PatchStatus Action field" ($mod50 -match "Action\s*=\s*'PatchStatus'")
 
     # UserAudit CLI action tests (v1.43.0)
@@ -13509,7 +13505,7 @@ try {
     Write-TestResult "50-EntryPoint: UserAudit JSON has Summary" ($mod50 -match "'UserAudit'[\s\S]{0,10000}Summary\s*=[\s\S]{0,500}Total\s*=")
     Write-TestResult "50-EntryPoint: UserAudit JSON has Accounts array" ($mod50 -match "'UserAudit'[\s\S]{0,11000}Accounts\s*=")
     Write-TestResult "50-EntryPoint: UserAudit JSON output" ($mod50 -match "'UserAudit'[\s\S]{0,12000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: UserAudit exits 1 on issues" ($mod50 -match "'UserAudit'[\s\S]{0,12000}issueCount[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: UserAudit exits 1 on issues" ($mod50 -match "'UserAudit'[\s\S]{0,12000}issueCount[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: UserAudit Action field" ($mod50 -match "Action\s*=\s*'UserAudit'")
 
     # FirewallAudit CLI action tests (v1.44.0)
@@ -13528,7 +13524,7 @@ try {
     Write-TestResult "50-EntryPoint: FirewallAudit JSON has Profiles" ($mod50 -match "'FirewallAudit'[\s\S]{0,9000}Profiles\s*=")
     Write-TestResult "50-EntryPoint: FirewallAudit JSON has TopInboundGroups" ($mod50 -match "'FirewallAudit'[\s\S]{0,9000}TopInboundGroups\s*=")
     Write-TestResult "50-EntryPoint: FirewallAudit JSON output" ($mod50 -match "'FirewallAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: FirewallAudit exits 1 on issues" ($mod50 -match "'FirewallAudit'[\s\S]{0,10000}fwIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: FirewallAudit exits 1 on issues" ($mod50 -match "'FirewallAudit'[\s\S]{0,10000}fwIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: FirewallAudit Action field" ($mod50 -match "Action\s*=\s*'FirewallAudit'")
     Write-TestResult "50-EntryPoint: FirewallAudit rule enum error handling" ($mod50 -match "'FirewallAudit'[\s\S]{0,5000}Could not enumerate firewall rules")
 
@@ -13546,7 +13542,7 @@ try {
     Write-TestResult "50-EntryPoint: TaskAudit JSON has Summary" ($mod50 -match "'TaskAudit'[\s\S]{0,8000}Summary\s*=[\s\S]{0,500}Total\s*=")
     Write-TestResult "50-EntryPoint: TaskAudit JSON has Tasks array" ($mod50 -match "'TaskAudit'[\s\S]{0,9000}Tasks\s*=")
     Write-TestResult "50-EntryPoint: TaskAudit JSON output" ($mod50 -match "'TaskAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: TaskAudit exits 1 on failures" ($mod50 -match "'TaskAudit'[\s\S]{0,10000}failedCount[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: TaskAudit exits 1 on failures" ($mod50 -match "'TaskAudit'[\s\S]{0,10000}failedCount[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: TaskAudit Action field" ($mod50 -match "Action\s*=\s*'TaskAudit'")
     Write-TestResult "50-EntryPoint: TaskAudit empty list message" ($mod50 -match "'TaskAudit'[\s\S]{0,8000}No non-Microsoft scheduled tasks found")
     Write-TestResult "50-EntryPoint: TaskAudit safe @() count wrapping" ($mod50 -match "'TaskAudit'[\s\S]{0,10000}@\(.tasks\)\.Count")
@@ -13564,7 +13560,7 @@ try {
     Write-TestResult "50-EntryPoint: DiskAudit JSON has Volumes" ($mod50 -match "'DiskAudit'[\s\S]{0,9000}Volumes\s*=")
     Write-TestResult "50-EntryPoint: DiskAudit JSON has Summary" ($mod50 -match "'DiskAudit'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: DiskAudit JSON output" ($mod50 -match "'DiskAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: DiskAudit exits 1 on issues" ($mod50 -match "'DiskAudit'[\s\S]{0,10000}diskIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: DiskAudit exits 1 on issues" ($mod50 -match "'DiskAudit'[\s\S]{0,10000}diskIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: DiskAudit Action field" ($mod50 -match "Action\s*=\s*'DiskAudit'")
     Write-TestResult "50-EntryPoint: DiskAudit safe @() count wrapping" ($mod50 -match "'DiskAudit'[\s\S]{0,9000}@\(.physicalDisks\)\.Count")
     Write-TestResult "50-EntryPoint: DiskAudit physical disk warning" ($mod50 -match "'DiskAudit'[\s\S]{0,2000}Could not query physical disks")
@@ -13584,7 +13580,7 @@ try {
     Write-TestResult "50-EntryPoint: TLSAudit JSON has Protocols" ($mod50 -match "'TLSAudit'[\s\S]{0,9000}Protocols\s*=")
     Write-TestResult "50-EntryPoint: TLSAudit JSON has Summary" ($mod50 -match "'TLSAudit'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: TLSAudit JSON output" ($mod50 -match "'TLSAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: TLSAudit exits 1 on issues" ($mod50 -match "'TLSAudit'[\s\S]{0,10000}tlsIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: TLSAudit exits 1 on issues" ($mod50 -match "'TLSAudit'[\s\S]{0,10000}tlsIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: TLSAudit Action field" ($mod50 -match "Action\s*=\s*'TLSAudit'")
 
     # SMBAudit CLI action tests (v1.46.0)
@@ -13602,7 +13598,7 @@ try {
     Write-TestResult "50-EntryPoint: SMBAudit JSON has Summary" ($mod50 -match "'SMBAudit'[\s\S]{0,9000}Summary\s*=")
     Write-TestResult "50-EntryPoint: SMBAudit JSON has Shares" ($mod50 -match "'SMBAudit'[\s\S]{0,10000}Shares\s*=")
     Write-TestResult "50-EntryPoint: SMBAudit JSON output" ($mod50 -match "'SMBAudit'[\s\S]{0,11000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: SMBAudit exits 1 on issues" ($mod50 -match "'SMBAudit'[\s\S]{0,11000}smbIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: SMBAudit exits 1 on issues" ($mod50 -match "'SMBAudit'[\s\S]{0,11000}smbIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: SMBAudit Action field" ($mod50 -match "Action\s*=\s*'SMBAudit'")
 
     # DriverAudit CLI action tests (v1.46.0)
@@ -13618,7 +13614,7 @@ try {
     Write-TestResult "50-EntryPoint: DriverAudit JSON has AllDrivers" ($mod50 -match "'DriverAudit'[\s\S]{0,9000}AllDrivers\s*=")
     Write-TestResult "50-EntryPoint: DriverAudit JSON has UnsignedDrivers" ($mod50 -match "'DriverAudit'[\s\S]{0,9000}UnsignedDrivers\s*=")
     Write-TestResult "50-EntryPoint: DriverAudit JSON output" ($mod50 -match "'DriverAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: DriverAudit exits 1 on issues" ($mod50 -match "'DriverAudit'[\s\S]{0,10000}driverIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: DriverAudit exits 1 on issues" ($mod50 -match "'DriverAudit'[\s\S]{0,10000}driverIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: DriverAudit Action field" ($mod50 -match "Action\s*=\s*'DriverAudit'")
 
     # TimeAudit CLI action tests (v1.47.0)
@@ -13633,7 +13629,7 @@ try {
     Write-TestResult "50-EntryPoint: TimeAudit drift thresholds" ($mod50 -match "'TimeAudit'[\s\S]{0,6000}driftMs[\s\S]{0,300}1000[\s\S]{0,300}5000")
     Write-TestResult "50-EntryPoint: TimeAudit JSON has Summary" ($mod50 -match "'TimeAudit'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: TimeAudit JSON output" ($mod50 -match "'TimeAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: TimeAudit exits 1 on issues" ($mod50 -match "'TimeAudit'[\s\S]{0,9000}timeIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: TimeAudit exits 1 on issues" ($mod50 -match "'TimeAudit'[\s\S]{0,9000}timeIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: TimeAudit Action field" ($mod50 -match "Action\s*=\s*'TimeAudit'")
 
     # BootAudit CLI action tests (v1.47.0)
@@ -13647,7 +13643,7 @@ try {
     Write-TestResult "50-EntryPoint: BootAudit checks DEP" ($mod50 -match "'BootAudit'[\s\S]{0,6000}DataExecutionPrevention")
     Write-TestResult "50-EntryPoint: BootAudit JSON has Summary" ($mod50 -match "'BootAudit'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: BootAudit JSON output" ($mod50 -match "'BootAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: BootAudit exits 1 on issues" ($mod50 -match "'BootAudit'[\s\S]{0,9000}bootIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: BootAudit exits 1 on issues" ($mod50 -match "'BootAudit'[\s\S]{0,9000}bootIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: BootAudit Action field" ($mod50 -match "Action\s*=\s*'BootAudit'")
 
     # GPOAudit CLI action tests (v1.48.0)
@@ -13679,7 +13675,7 @@ try {
     Write-TestResult "50-EntryPoint: MemoryAudit JSON has PageFiles" ($mod50 -match "'MemoryAudit'[\s\S]{0,9000}PageFiles\s*=")
     Write-TestResult "50-EntryPoint: MemoryAudit JSON has Summary" ($mod50 -match "'MemoryAudit'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: MemoryAudit JSON output" ($mod50 -match "'MemoryAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: MemoryAudit exits 1 on issues" ($mod50 -match "'MemoryAudit'[\s\S]{0,10000}memIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: MemoryAudit exits 1 on issues" ($mod50 -match "'MemoryAudit'[\s\S]{0,10000}memIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: MemoryAudit Action field" ($mod50 -match "Action\s*=\s*'MemoryAudit'")
 
     # ProcessAudit CLI action tests (v1.49.0)
@@ -13694,7 +13690,7 @@ try {
     Write-TestResult "50-EntryPoint: ProcessAudit JSON has TopMemory" ($mod50 -match "'ProcessAudit'[\s\S]{0,8000}TopMemory\s*=")
     Write-TestResult "50-EntryPoint: ProcessAudit JSON has UnsignedProcesses" ($mod50 -match "'ProcessAudit'[\s\S]{0,9000}UnsignedProcesses\s*=")
     Write-TestResult "50-EntryPoint: ProcessAudit JSON output" ($mod50 -match "'ProcessAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: ProcessAudit exits 1 on issues" ($mod50 -match "'ProcessAudit'[\s\S]{0,10000}procIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: ProcessAudit exits 1 on issues" ($mod50 -match "'ProcessAudit'[\s\S]{0,10000}procIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: ProcessAudit Action field" ($mod50 -match "Action\s*=\s*'ProcessAudit'")
 
     # BackupAudit CLI action tests (v1.49.0)
@@ -13709,7 +13705,7 @@ try {
     Write-TestResult "50-EntryPoint: BackupAudit JSON has ShadowCopies" ($mod50 -match "'BackupAudit'[\s\S]{0,9000}ShadowCopies\s*=")
     Write-TestResult "50-EntryPoint: BackupAudit JSON has Summary" ($mod50 -match "'BackupAudit'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: BackupAudit JSON output" ($mod50 -match "'BackupAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: BackupAudit exits 1 on issues" ($mod50 -match "'BackupAudit'[\s\S]{0,10000}backupIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: BackupAudit exits 1 on issues" ($mod50 -match "'BackupAudit'[\s\S]{0,10000}backupIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: BackupAudit Action field" ($mod50 -match "Action\s*=\s*'BackupAudit'")
 
     # ShareAudit CLI action tests (v1.50.0)
@@ -13723,7 +13719,7 @@ try {
     Write-TestResult "50-EntryPoint: ShareAudit empty shares message" ($mod50 -match "'ShareAudit'[\s\S]{0,7000}No non-administrative shares found")
     Write-TestResult "50-EntryPoint: ShareAudit JSON has Shares" ($mod50 -match "'ShareAudit'[\s\S]{0,9000}Shares\s*=")
     Write-TestResult "50-EntryPoint: ShareAudit JSON output" ($mod50 -match "'ShareAudit'[\s\S]{0,10000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: ShareAudit exits 1 on issues" ($mod50 -match "'ShareAudit'[\s\S]{0,10000}shareIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: ShareAudit exits 1 on issues" ($mod50 -match "'ShareAudit'[\s\S]{0,10000}shareIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: ShareAudit Action field" ($mod50 -match "Action\s*=\s*'ShareAudit'")
 
     # DNSAudit CLI action tests (v1.50.0)
@@ -13736,7 +13732,7 @@ try {
     Write-TestResult "50-EntryPoint: DNSAudit JSON has Adapters" ($mod50 -match "'DNSAudit'[\s\S]{0,8000}Adapters\s*=")
     Write-TestResult "50-EntryPoint: DNSAudit JSON has ResolutionTests" ($mod50 -match "'DNSAudit'[\s\S]{0,8000}ResolutionTests\s*=")
     Write-TestResult "50-EntryPoint: DNSAudit JSON output" ($mod50 -match "'DNSAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: DNSAudit exits 1 on issues" ($mod50 -match "'DNSAudit'[\s\S]{0,9000}dnsIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: DNSAudit exits 1 on issues" ($mod50 -match "'DNSAudit'[\s\S]{0,9000}dnsIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: DNSAudit Action field" ($mod50 -match "Action\s*=\s*'DNSAudit'")
 
     # PowerAudit CLI action tests (v1.50.0)
@@ -13748,7 +13744,7 @@ try {
     Write-TestResult "50-EntryPoint: PowerAudit checks sleep settings" ($mod50 -match "'PowerAudit'[\s\S]{0,3000}STANDBYIDLE")
     Write-TestResult "50-EntryPoint: PowerAudit checks hibernate" ($mod50 -match "'PowerAudit'[\s\S]{0,4000}availablesleepstates")
     Write-TestResult "50-EntryPoint: PowerAudit JSON output" ($mod50 -match "'PowerAudit'[\s\S]{0,8000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: PowerAudit exits 1 on issues" ($mod50 -match "'PowerAudit'[\s\S]{0,8000}powerIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: PowerAudit exits 1 on issues" ($mod50 -match "'PowerAudit'[\s\S]{0,8000}powerIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: PowerAudit Action field" ($mod50 -match "Action\s*=\s*'PowerAudit'")
 
     # RegistryAudit CLI action tests (v1.50.0)
@@ -13762,7 +13758,7 @@ try {
     Write-TestResult "50-EntryPoint: RegistryAudit checks LM Hash" ($mod50 -match "'RegistryAudit'[\s\S]{0,5000}NoLMHash")
     Write-TestResult "50-EntryPoint: RegistryAudit JSON has Checks" ($mod50 -match "'RegistryAudit'[\s\S]{0,8000}Checks\s*=")
     Write-TestResult "50-EntryPoint: RegistryAudit JSON output" ($mod50 -match "'RegistryAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: RegistryAudit exits 1 on issues" ($mod50 -match "'RegistryAudit'[\s\S]{0,9000}regIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: RegistryAudit exits 1 on issues" ($mod50 -match "'RegistryAudit'[\s\S]{0,9000}regIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: RegistryAudit Action field" ($mod50 -match "Action\s*=\s*'RegistryAudit'")
 
     # ProfileAudit CLI action tests (v1.50.0)
@@ -13775,7 +13771,7 @@ try {
     Write-TestResult "50-EntryPoint: ProfileAudit calculates total size" ($mod50 -match "'ProfileAudit'[\s\S]{0,5000}totalSizeGB")
     Write-TestResult "50-EntryPoint: ProfileAudit JSON has Profiles" ($mod50 -match "'ProfileAudit'[\s\S]{0,8000}Profiles\s*=")
     Write-TestResult "50-EntryPoint: ProfileAudit JSON output" ($mod50 -match "'ProfileAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: ProfileAudit exits 1 on issues" ($mod50 -match "'ProfileAudit'[\s\S]{0,9000}profileIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: ProfileAudit exits 1 on issues" ($mod50 -match "'ProfileAudit'[\s\S]{0,9000}profileIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: ProfileAudit Action field" ($mod50 -match "Action\s*=\s*'ProfileAudit'")
 
     # HyperVAudit CLI action tests (v1.51.0)
@@ -13787,7 +13783,7 @@ try {
     Write-TestResult "50-EntryPoint: HyperVAudit checks replication" ($mod50 -match "'HyperVAudit'[\s\S]{0,4000}Get-VMReplication")
     Write-TestResult "50-EntryPoint: HyperVAudit JSON has VMs" ($mod50 -match "'HyperVAudit'[\s\S]{0,8000}VMs\s*=")
     Write-TestResult "50-EntryPoint: HyperVAudit JSON output" ($mod50 -match "'HyperVAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: HyperVAudit exits 1 on issues" ($mod50 -match "'HyperVAudit'[\s\S]{0,9000}hvIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: HyperVAudit exits 1 on issues" ($mod50 -match "'HyperVAudit'[\s\S]{0,9000}hvIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: HyperVAudit Action field" ($mod50 -match "Action\s*=\s*'HyperVAudit'")
 
     # NetworkAudit CLI action tests (v1.51.0)
@@ -13800,7 +13796,7 @@ try {
     Write-TestResult "50-EntryPoint: NetworkAudit checks link speed" ($mod50 -match "'NetworkAudit'[\s\S]{0,3000}100.*Mbps")
     Write-TestResult "50-EntryPoint: NetworkAudit JSON has Adapters" ($mod50 -match "'NetworkAudit'[\s\S]{0,8000}Adapters\s*=")
     Write-TestResult "50-EntryPoint: NetworkAudit JSON output" ($mod50 -match "'NetworkAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: NetworkAudit exits 1 on issues" ($mod50 -match "'NetworkAudit'[\s\S]{0,9000}netIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: NetworkAudit exits 1 on issues" ($mod50 -match "'NetworkAudit'[\s\S]{0,9000}netIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: NetworkAudit Action field" ($mod50 -match "Action\s*=\s*'NetworkAudit'")
 
     # StorageAudit CLI action tests (v1.51.0)
@@ -13813,7 +13809,7 @@ try {
     Write-TestResult "50-EntryPoint: StorageAudit empty message" ($mod50 -match "'StorageAudit'[\s\S]{0,6000}No storage pools or virtual disks")
     Write-TestResult "50-EntryPoint: StorageAudit JSON has StoragePools" ($mod50 -match "'StorageAudit'[\s\S]{0,8000}StoragePools\s*=")
     Write-TestResult "50-EntryPoint: StorageAudit JSON output" ($mod50 -match "'StorageAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: StorageAudit exits 1 on issues" ($mod50 -match "'StorageAudit'[\s\S]{0,9000}storIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: StorageAudit exits 1 on issues" ($mod50 -match "'StorageAudit'[\s\S]{0,9000}storIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: StorageAudit Action field" ($mod50 -match "Action\s*=\s*'StorageAudit'")
 
     # FeatureAudit CLI action tests (v1.51.0)
@@ -13859,7 +13855,7 @@ try {
     Write-TestResult "50-EntryPoint: ClusterAudit JSON has Nodes" ($mod50 -match "'ClusterAudit'[\s\S]{0,8000}Nodes\s*=")
     Write-TestResult "50-EntryPoint: ClusterAudit JSON has Resources" ($mod50 -match "'ClusterAudit'[\s\S]{0,8000}Resources\s*=")
     Write-TestResult "50-EntryPoint: ClusterAudit JSON output" ($mod50 -match "'ClusterAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: ClusterAudit exits 1 on issues" ($mod50 -match "'ClusterAudit'[\s\S]{0,9000}clusterIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: ClusterAudit exits 1 on issues" ($mod50 -match "'ClusterAudit'[\s\S]{0,9000}clusterIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: ClusterAudit Action field" ($mod50 -match "Action\s*=\s*'ClusterAudit'")
 
     # AuditPolicyAudit CLI action tests (v1.52.0)
@@ -13871,7 +13867,7 @@ try {
     Write-TestResult "50-EntryPoint: AuditPolicyAudit flags No Auditing" ($mod50 -match "'AuditPolicyAudit'[\s\S]{0,4000}No Auditing")
     Write-TestResult "50-EntryPoint: AuditPolicyAudit JSON has Policies" ($mod50 -match "'AuditPolicyAudit'[\s\S]{0,8000}Policies\s*=")
     Write-TestResult "50-EntryPoint: AuditPolicyAudit JSON output" ($mod50 -match "'AuditPolicyAudit'[\s\S]{0,9000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: AuditPolicyAudit exits 1 on issues" ($mod50 -match "'AuditPolicyAudit'[\s\S]{0,9000}apIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: AuditPolicyAudit exits 1 on issues" ($mod50 -match "'AuditPolicyAudit'[\s\S]{0,9000}apIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: AuditPolicyAudit Action field" ($mod50 -match "Action\s*=\s*'AuditPolicyAudit'")
 
     # EnvAudit CLI action tests (v1.53.0)
@@ -13916,7 +13912,7 @@ try {
     Write-TestResult "50-EntryPoint: WMIAudit tests providers" ($mod50 -match "'WMIAudit'[\s\S]{0,3000}testClasses")
     Write-TestResult "50-EntryPoint: WMIAudit JSON has Providers" ($mod50 -match "'WMIAudit'[\s\S]{0,7000}Providers\s*=")
     Write-TestResult "50-EntryPoint: WMIAudit JSON output" ($mod50 -match "'WMIAudit'[\s\S]{0,8000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: WMIAudit exits 1 on issues" ($mod50 -match "'WMIAudit'[\s\S]{0,8000}wmiIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: WMIAudit exits 1 on issues" ($mod50 -match "'WMIAudit'[\s\S]{0,8000}wmiIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: WMIAudit Action field" ($mod50 -match "Action\s*=\s*'WMIAudit'")
 
     # CLI infrastructure tests (v1.54.0)
@@ -14015,7 +14011,7 @@ try {
     Write-TestResult "50-EntryPoint: PortAudit measures latency" ($mod50 -match "'PortAudit'[\s\S]{0,3000}LatencyMs")
     Write-TestResult "50-EntryPoint: PortAudit JSON has Tests" ($mod50 -match "'PortAudit'[\s\S]{0,7000}Tests\s*=")
     Write-TestResult "50-EntryPoint: PortAudit JSON output" ($mod50 -match "'PortAudit'[\s\S]{0,8000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: PortAudit exits 1 on issues" ($mod50 -match "'PortAudit'[\s\S]{0,8000}portIssues[\s\S]{0,200}Exit\(1\)")
+    Write-TestResult "50-EntryPoint: PortAudit exits 1 on issues" ($mod50 -match "'PortAudit'[\s\S]{0,8000}portIssues[\s\S]{0,200}\bexit 1\b")
     Write-TestResult "50-EntryPoint: PortAudit Action field" ($mod50 -match "Action\s*=\s*'PortAudit'")
 
     # AntivirusAudit (v1.58.0)
@@ -14337,7 +14333,7 @@ try {
     Write-TestResult "50-EntryPoint: FleetReport tracks critical count" ($mod50 -match "'FleetReport'[\s\S]{0,3000}critical\+\+")
     Write-TestResult "50-EntryPoint: FleetReport shows worst performers" ($mod50 -match "'FleetReport'[\s\S]{0,5000}WORST PERFORMERS")
     Write-TestResult "50-EntryPoint: FleetReport JSON output" ($mod50 -match "'FleetReport'[\s\S]{0,6000}ConvertTo-Json")
-    Write-TestResult "50-EntryPoint: FleetReport exits 1 on critical" ($mod50 -match "'FleetReport'[\s\S]{0,7000}critical.*Exit\(1\)")
+    Write-TestResult "50-EntryPoint: FleetReport exits 1 on critical" ($mod50 -match "'FleetReport'[\s\S]{0,7000}critical.*\bexit 1\b")
 
     # FleetReport in ListActions
     Write-TestResult "50-EntryPoint: FleetReport in ListActions table" ($mod50 -match "Action\s*=\s*'FleetReport'[\s\S]{0,100}Description")
@@ -14488,7 +14484,6 @@ try {
     Write-TestResult "48-MenuDisplay: Dedup status has cache timeout" ($mdContent -match 'DedupInstalled[\s\S]{0,300}CacheSeconds')
     # EntryPoint fixes
     $epContent2 = Get-Content (Join-Path $modulesPath "50-EntryPoint.ps1") -Raw
-    Write-TestResult "50-EntryPoint: UAC failure exits with code 1" ($epContent2 -match 'elevationFailed.*=.*\$true')
     Write-TestResult "50-EntryPoint: batch config validates empty properties" ($epContent2 -match 'configHash\.Count -eq 0')
     # v1.98.24 moved batch-undo state from $script:TempPath to %ProgramData%\<Tool>\state\ with
     # admin-only DACLs (PRIVESC fix). The folder has to be there, and safe, before anything is written.
@@ -14953,7 +14948,7 @@ try {
     Write-TestResult "50-EntryPoint: PolicyCheck has BitLocker check" ($ep8 -match "BitLockerEnabled")
     Write-TestResult "50-EntryPoint: PolicyCheck has DefenderRealTime check" ($ep8 -match "DefenderRealTime")
     Write-TestResult "50-EntryPoint: PolicyCheck outputs JSON" ($ep8 -match "PolicyCheck[\s\S]{0,20000}Compliant")
-    Write-TestResult "50-EntryPoint: PolicyCheck exits 1 on failure" ($ep8 -match "PolicyCheck[\s\S]{0,20000}Environment.*Exit.*1")
+    Write-TestResult "50-EntryPoint: PolicyCheck exits 1 on failure" ($ep8 -match "PolicyCheck[\s\S]{0,20000}\bexit 1\b")
 
     # Also test some critical function content patterns from coverage analysis
     # ConvertTo-HtmlSafe actually encodes

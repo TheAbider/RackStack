@@ -345,7 +345,10 @@ function Get-ReleaseAssetHash {
 
     $wanted = $AssetName -replace '\s', '.'
     foreach ($line in ($ReleaseBody -split "`n")) {
-        if ($line -match '(?<![0-9a-fA-F])([0-9a-fA-F]{64})\s+(\S.*?)\s*$' -and ($matches[2] -replace '\s', '.') -eq $wanted) { return $matches[1].ToUpper() }
+        if ($line -match '(?<![0-9a-fA-F])([0-9a-fA-F]{64})\s+(\S.*?)\s*$') {
+            $regexMatches = $matches
+            if (($regexMatches[2] -replace '\s', '.') -eq $wanted) { return $regexMatches[1].ToUpper() }
+        }
     }
     return $null
 }
@@ -452,7 +455,7 @@ function Get-ProgramVersion {
     $exeVersion = [version](Get-Item -LiteralPath (Join-Path $Folder 'RackStack.exe') -ErrorAction Stop).VersionInfo.FileVersion
     if ($exeVersion.Major -lt 2000) { return $exeVersion.ToString(3) }
     $script = Get-Content -LiteralPath (Join-Path $Folder 'RackStack.ps1') -TotalCount 100 -ErrorAction Stop | Out-String
-    if ($script -match '\.VERSION\s+(\d+\.\d+\.\d+)') { return $matches[1] }
+    if ($script -match '\.VERSION\s+(\d+\.\d+\.\d+)') { $regexMatches = $matches; return $regexMatches[1] }
     throw "there's no version in the RackStack.ps1 in $Folder"
 }
 
