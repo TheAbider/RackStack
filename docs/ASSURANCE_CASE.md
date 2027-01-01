@@ -7,8 +7,6 @@ asserts about itself, together with the evidence that backs the claim.
 The structure follows the standard "assurance case" pattern: claim →
 sub-claims → evidence + counter-arguments.
 
-Last updated: **2026-05-20** (commit at `master` head).
-
 ---
 
 ## Top-level claim
@@ -207,14 +205,13 @@ following are acknowledged and tracked:
   on next release after publication.
 
 ### CR-3: Pester coverage is measured on a subset of modules
-- 96.18% coverage applies to 3 modules (03-InputValidation,
-  22-Password, 02-Logging). The other modules are covered by the
-  regex-pattern harness, which is structural rather than line-based.
-- Mitigation: expanding measured coverage is a tracked roadmap item
-  (`ROADMAP.md` Next quarter).
-- Honest scope statement: a Pester-measured 96% is not the same as a
-  whole-codebase 96%; readers should weight the regex harness's
-  4990-pattern coverage alongside.
+- It's measured on two modules, `02-Logging` and `03-InputValidation`.
+  The others are covered by the regex-pattern harness, which is
+  structural rather than line-based.
+- Mitigation: measuring more modules is on the [roadmap](../ROADMAP.md).
+- Honest scope statement: a high percentage there says nothing about
+  the whole codebase. Weigh the checks in `Tests/Run-Tests.ps1`
+  alongside.
 
 ### CR-4: PE timestamp non-determinism
 - The compiled EXE has a PE COFF timestamp field that the in-box C# compiler sets

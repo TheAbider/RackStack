@@ -161,9 +161,7 @@ After WSUS feature installation, guidance covers:
 
 Use the `ServerRoleTemplate` key in your batch config to install a role template during automated configuration. This runs as **step 14** in the batch sequence.
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `ServerRoleTemplate` | string/null | `null` | Template key to install: `DC`, `FS`, `WEB`, `DHCP`, `DNS`, `PRINT`, `WSUS`, `NPS`, `HV`, `RDS`, or a custom key. `null` to skip. |
+Its value is a template key: `DC`, `FS`, `WEB`, `DHCP`, `DNS`, `PRINT`, `WSUS`, `NPS`, `HV`, `RDS`, or a custom one. `null`, the default, skips the step.
 
 ```json
 {

@@ -7,7 +7,6 @@
 Contact: https://github.com/TheAbider/RackStack/security/advisories/new
 Contact: https://github.com/TheAbider
 Expires: 2027-05-20T23:59:59.000Z
-Encryption: https://github.com/TheAbider.gpg
 Acknowledgments: https://github.com/TheAbider/RackStack/security/advisories
 Preferred-Languages: en
 Canonical: https://theabider.github.io/RackStack/.well-known/security.txt

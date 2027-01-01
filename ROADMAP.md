@@ -1,101 +1,55 @@
 # Roadmap
 
-This document describes what RackStack plans to do (and explicitly not
-do) over the next twelve months. It exists to satisfy the OpenSSF Best
-Practices Silver-tier `documentation_roadmap` criterion and to set
-expectations for any external contributors evaluating where to invest
-time.
+What's planned for RackStack over the next year, and what isn't. One person maintains it, so the list is short and has no dates. What's done is in the [changelog](Changelog.md).
 
-The roadmap is narrow on purpose: RackStack has a single maintainer.
+OpenSSF asks for a page like this (`documentation_roadmap`) before a project gets its Silver badge, which RackStack has.
 
-Last updated: **2026-05-30** (v1.119.1).
+## Planned
 
-Recently shipped: the **v1.109.0 → v1.119.0 feature arc**: eleven
-serial minor releases covering VHDX encryption-at-rest verification
-(31), AD DS Recycle Bin enablement (61), Failover Cluster Validation
-Report (27), richer VM inventory export (50), SMB signing/encryption
-enforcement (56), print-server cleanup (35), in-box network throughput
-benchmarking (58), NTP clock-tamper protection (19), and three new
-modules: **78-CertificateAudit** (service-certificate binding audit),
-**79-DFS** (DFS Namespaces & Replication), and
-**80-RemoteDesktopServices** (RDS role lifecycle + licensing-mode
-configuration). v1.119.1 then cleared two CI deprecation notices
-(`actions/attest-sbom` → `actions/attest`; `windows-latest` →
-`windows-2025`). RackStack is now **81 modules, 201 CLI actions, and
-5,167 structural regression tests** (plus the Pester suite).
+- Sign the git tags. The files of a release are signed, its tag isn't. This also meets OpenSSF's `version_tags_signed`.
+- Measure test coverage on more modules: `06-NetworkAdapters`, `07-IPConfiguration`, `13-Timezone`, and `21-Licensing`. Today it's measured on two, `02-Logging` and `03-InputValidation`. The others have the checks in `Tests/Run-Tests.ps1`, and most of those read the code instead of running it.
+- A parts list (SBOM) for the PowerShell Gallery module alone. The one in each release covers the whole repository.
 
-Where a planned change could not be made safely or tested, it was
-deferred. The reasons are under "Deferred" below.
+## Held back
 
----
+These were tried or designed, but they aren't safe enough to ship yet.
 
-## Now (next 30 days)
+### Replace the Remote Desktop certificate
 
-| Item | Status | Why |
-|---|---|---|
-| OpenSSF Best Practices **Silver** badge | **Earned** (Passing + Silver both achieved) | Gold is structurally blocked by the single-maintainer bus factor. |
-| In-program defaults editor + Extended Undo | Planned | Edit `rackstack.config.json` / `<company>.rackstack.config.json` from inside the tool with hot-reload, and extend the single-level undo to multi-step. Both compose with the Dry-Run queue and need no schema break. Still unbuilt as of v1.119.x. |
-| GPG-signed git tags | Planned | Closes the OpenSSF `version_tags_signed` criterion. One-time `git config commit.gpgsign true` + `tag.gpgsign true` + key registration at https://github.com/TheAbider.gpg. CI currently auto-tags releases without a maintainer GPG signature. |
+`78-CertificateAudit` only shows which certificate is in use. By default `NETWORK SERVICE` can't read the private key of a new self-signed one, so a mistake locks you out of Remote Desktop. Whether `SSLCertificateSHA1Hash` can be written depends on the Windows build, too. It needs the right permission on the key, proven on a real server with Remote Desktop turned on.
 
-## Next quarter (June–August 2026)
+### Replace the WinRM HTTPS certificate
 
-| Item | Why |
-|---|---|
-| Expand Pester coverage to 4 more modules (`07-IPConfiguration`, `13-Timezone`, `21-Licensing`, `06-NetworkAdapters`) | Coverage is measured against a small module set; broadening the denominator while keeping coverage above 90% improves Codecov / Scorecard signal. |
-| `SBOM` for the PSGallery module specifically (separate from the EXE SBOM) | The SBOM currently scans the whole repo as a directory; an explicit module-only SBOM would let consumers verify the `RackStack.psd1` + `RackStack.psm1` dependency surface independently. |
-| Documentation generator polish | The PlatyPS-generated cmdlet docs at `theabider.github.io/RackStack/cmdlets/` need a theme + nav. Currently they render as flat markdown. |
-| Revisit the windows-2025 → VS2026 image migration (2026-06-15) | The runners are pinned to `windows-2025`; GitHub moves that image's Visual Studio sub-image to VS2026 on 2026-06-15. RackStack's pipeline never invokes the VS toolchain, so this is expected to be a no-op; confirm green after the migration and update this line. |
+Rebuilding the listener can cut off the session that's doing it. This waits for the same work as the one above, and for a safe way to swap the listener.
 
-## Deferred (built or scoped, then intentionally held back)
+### Set up RDS session collections
 
-These were prototyped or designed during the v1.109–v1.119 arc and
-deferred for correctness/safety reasons. They are the most likely source
-of the next feature releases once they can be validated safely.
+`80-RemoteDesktopServices` installs the roles and sets the licensing mode. The next step, `New-RDSessionDeployment`, changes the whole server and needs a restart, so it has to be tried on a real RDS server first. Activating CALs stays in Microsoft's RD Licensing Manager, where the license keys belong.
 
-| Item | Why deferred | What unblocks it |
-|---|---|---|
-| RDP listener certificate **rotation** (extends `78-CertificateAudit`, which today only audits) | An adversarial review surfaced a real RDP lock-out risk: a freshly self-signed cert's private key is not readable by `NETWORK SERVICE` by default, and CIM writability of `SSLCertificateSHA1Hash` varies by Windows build. | A correct private-key ACL grant, validated on a live, elevated, RDP-enabled server (not testable on the dev workstation). |
-| RDS **session-collection quick-deploy** + CAL activation (extends `80-RemoteDesktopServices`, which today does role install + licensing mode) | `New-RDSessionDeployment` reconfigures the server and needs a reboot; CAL activation is done against a license agreement in RD Licensing Manager, where that key material belongs. | A real RDS-capable server to validate the deployment flow; CAL/key handling stays in the GUI by design. |
-| `diskspd` storage benchmarking | `diskspd.exe` is a separate Microsoft download, not in-box, and RackStack does not auto-download unverified binaries. | A detect-and-orchestrate model: run only when the operator has placed `diskspd.exe` on the host (same pattern as any operator-provided tool). |
-| WinRM HTTPS listener certificate rotation (read-only in `78` today) | Rebuilding the HTTPS listener can disrupt an active remoting session. | Same RDP-rotation groundwork above, plus a safe listener-swap path. |
+### Storage benchmarks with diskspd
 
-## Later (September 2026 – April 2027)
+`diskspd.exe` is a separate download from Microsoft, and RackStack doesn't fetch programs it can't verify. It could use the file if you've put it on the server yourself.
 
-| Item | Why |
-|---|---|
-| Optional: ARM64 EXE | If demand emerges. The launcher is AnyCPU .NET Framework and already runs on ARM64 Windows; a native ARM64 build would be a CI matrix expansion only. |
-| Optional: PowerShell 7 module path | The thin-wrapper module already supports both editions via the `.psd1` `CompatiblePSEditions = @('Desktop', 'Core')`. A PS7-only feature track is not currently planned. |
-| `RackStack.exe -Action FleetScan` improvements (PSRemoting over WinRM HTTPS, parallel host limits) | Adoption-driven, only if a real multi-host operator surfaces concrete asks. |
+## If somebody needs it
 
-## Explicitly not on the roadmap
+- A native ARM64 EXE. Today's launcher isn't built for one kind of processor.
+- Features for PowerShell 7 only. The module works in 5.1 and in 7.
+- `FleetScan` over WinRM HTTPS.
 
-| Item | Why not |
-|---|---|
-| Server Core ↔ Server-with-Desktop conversion | Dropped during roadmap design. Windows Server 2019 and later removed in-place conversion between the Server Core and Desktop Experience installation options, so there is no supported, reversible operation for the tool to wrap. |
-| Cross-platform port (Linux, macOS) | RackStack's entire purpose is Windows Server configuration. Hyper-V, BitLocker, Failover Clustering, MPIO, AD DS, iSCSI initiator: none of these have a meaningful Linux/macOS equivalent in the same workflow. A port would be a different project. |
-| Switch from PowerShell to C# / Go / Rust | The existing 81 modules + 5,167 regression tests would be lost. Rewrite cost-benefit is not justifiable. |
-| GUI front-end | The 72-char box-drawing console UI is intentional; it works over RDP, SSH-tunneled PowerShell, and emergency console-only scenarios where a GUI cannot. |
-| Web dashboard | Out of scope. Operators integrate via the `-OutputFormat JSON` CLI surface and route into their own dashboards. |
-| External REST API | Same as above; `-OutputFormat JSON` is the integration surface. |
-| Major version bumps without operator pain | The 1.x line will continue with backwards-compatible additions. A 2.0 release would only happen for a `rackstack.config.json` schema break, and would include a documented one-shot migration tool. |
-| OSS-Fuzz integration | OSS-Fuzz primarily supports C/C++/Go/Python/JVM. PowerShell is not supported. The existing Pester property-based fuzz harness covers the validator surface; expanding it to more functions is a maintenance task, not a roadmap item. |
-| Multi-maintainer transition | Not currently planned. If the project grows beyond solo development, `GOVERNANCE.md` documents the transition path. |
+## Not planned
 
-## Release cadence
+- Switching between Server Core and Desktop Experience. Windows can't do that after the installation anymore.
+- Linux or macOS. RackStack is about Hyper-V, BitLocker, Failover Clustering, MPIO, and Active Directory.
+- A rewrite in another language. Every module and its tests would start from zero.
+- A graphical interface. Text menus also work over SSH and on a bare console.
+- A web dashboard or a REST API. Other tools can read what `-OutputFormat JSON` prints.
+- OSS-Fuzz. It doesn't know PowerShell. `Tests/Pester/Fuzz.Tests.ps1` throws random input at the validators instead.
+- A second maintainer. [GOVERNANCE.md](GOVERNANCE.md) says how that would work if it's ever needed.
 
-- **Patch releases** (`x.y.Z`) ship as needed for security fixes (Tier 1: within 14 days of confirmed disclosure, per `SECURITY.md`) and for CI/maintenance fixes (e.g. v1.119.1).
-- **Minor releases** (`x.Y.0`): feature batches; the v1.109–v1.119 arc shipped them one feature at a time.
-- **Major releases** (`X.0.0`) - only when a backwards-incompatible `rackstack.config.json` schema or CLI surface change is unavoidable. None currently planned.
-- The current line is **1.119.x**. CI auto-bumps and auto-releases on every commit to `master` that bumps `Header.ps1` `.VERSION`.
+## Versions
 
-## How this roadmap is maintained
+A fix raises the last number, a new feature the middle one. A serious security fix doesn't wait for anything else, and [SECURITY.md](SECURITY.md) says how fast it comes. There's a 2.0 only if `rackstack.config.json` or the command line has to change in a way that breaks yours, and it would come with a tool that converts the old file.
 
-This file is updated:
-- On every release that completes or defers a roadmap item (the item moves to the appropriate section and the changelog records it).
-- Quarterly, to refresh the "Next quarter" and "Later" sections.
-- Whenever the maintainer decides to add or remove a "Not on the roadmap" item.
+## Ideas
 
-Updates are tracked via PR like any other source file. Issues that
-request roadmap additions are welcome and read; the maintainer prefers
-issues over private mail for roadmap discussions so the rationale is
-preserved publicly.
+Open an [issue](https://github.com/TheAbider/RackStack/issues/new/choose). This page changes when something on it is done, dropped, or added.
