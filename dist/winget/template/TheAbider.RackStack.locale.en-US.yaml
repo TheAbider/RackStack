@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+PackageIdentifier: TheAbider.RackStack
+PackageVersion: 0.0.0
+PackageLocale: en-US
+Publisher: TheAbider
+PublisherUrl: https://github.com/TheAbider
+PublisherSupportUrl: https://github.com/TheAbider/RackStack/issues
+PackageName: RackStack
+PackageUrl: https://github.com/TheAbider/RackStack
+License: MIT
+LicenseUrl: https://github.com/TheAbider/RackStack/blob/master/LICENSE
+Copyright: Copyright (c) 2026 TheAbider
+ShortDescription: PowerShell menus for setting up Windows servers and Hyper-V hosts
+Description: |-
+  RackStack is a set of PowerShell menus for setting up Windows servers and
+  Hyper-V hosts: networking, storage, clustering, VMs, roles, licensing, and
+  updates. The same things can run from a JSON file or from the command line,
+  which has 201 CLI actions.
+
+  It needs administrator rights, and asks for them when it starts. It runs on
+  Windows Server 2008 R2 SP1 through 2025, and on Windows 10 and 11 for testing.
+Moniker: rackstack
+Tags:
+  - windows-server
+  - hyper-v
+  - iscsi
+  - clustering
+  - powershell
+  - sysadmin
+  - automation
+  - msp
+ReleaseNotesUrl: https://github.com/TheAbider/RackStack/releases/tag/v0.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

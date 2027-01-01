@@ -262,9 +262,9 @@ Run one with `RackStack.exe -Action <name>`. `-ListActions` prints this list, an
 
 - `SelfTest`: Tool self-diagnostic (modules, version, defaults, FileServer)
 - `CheckForUpdate`: Compare running version to latest GitHub release (exit 2 if newer)
-- `UpdateSelf`: In-place upgrade of the installed EXE (SHA256-verified, atomic swap)
+- `UpdateSelf`: Update the installed RackStack to the latest release, after checking its SHA-256
 - `ScheduleUpdateCheck`: Register a weekly scheduled task that runs CheckForUpdate and writes JSON to disk
 - `History`: Show the last N CLI invocations (rolling log of 50 entries)
 - `Replay`: Re-run a prior invocation by index (1 = most recent; see History)
-- `Rollback`: Restore the previous version from the .old backup after UpdateSelf
+- `Rollback`: Bring back the version from before the last update
 - `ExportLogs`: Bundle transcripts + session state + env snapshot into a support zip

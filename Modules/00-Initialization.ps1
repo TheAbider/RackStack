@@ -216,9 +216,24 @@ $script:StorageBackendType = "iSCSI"
 
 # Store script path at startup (MUST be before functions for Exit-Script to work)
 $script:ScriptPath = $PSCommandPath
-if (-not $script:ScriptPath) {
-    # Compiled exe: $PSCommandPath is empty, use process path instead
-    try { $script:ScriptPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch {}
+# What an update has to replace: 'Script' is one .ps1 with everything in it
+$script:ProgramForm = 'Script'
+if ($script:ScriptPath -like '*\Modules\00-Initialization.ps1') {
+    # The separate modules, started by the RackStack.ps1 in the folder above
+    $script:ScriptPath = Join-Path (Split-Path (Split-Path $PSCommandPath)) 'RackStack.ps1'
+    $script:ProgramForm = 'Modules'
+}
+elseif (-not $script:ScriptPath) {
+    # RackStack.exe: $PSCommandPath is empty, use process path instead
+    $script:ProgramForm = ''
+    try {
+        $script:ScriptPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        # Either the script is inside, or this is the one from RackStack.zip with RackStack.ps1 next to it
+        $_program = [System.Reflection.Assembly]::GetEntryAssembly()
+        if ($_program -and $_program.GetName().Name -eq 'RackStack') {
+            $script:ProgramForm = if ($_program.GetManifestResourceNames() -contains 'RackStack.ps1') { 'OneFile' } else { 'TwoFiles' }
+        }
+    } catch {}
 }
 if (-not $script:ModuleRoot) { $script:ModuleRoot = $PSScriptRoot }
 # Compiled exe: $PSScriptRoot is empty or points elsewhere, not at the EXE folder.
@@ -232,16 +247,12 @@ if (-not $script:ModuleRoot -and $script:ScriptPath) {
 $script:ScriptVersion = "1.123.2"
 $script:ScriptStartTime = Get-Date
 
-# Post-update cleanup: UpdateSelf / Rollback leave a `.pending-delete` sibling next to RackStack.exe.
-# Windows couldn't delete the superseded EXE while it was running; now that we're a fresh process
-# from the new EXE, the pending-delete file is free of handles and can be removed.
-# We leave `.old` alone — it's the rollback backup and is retained until the next UpdateSelf.
-if ($script:ScriptPath -and $script:ScriptPath -match '\.exe$') {
-    try {
-        $_exeDir = [System.IO.Path]::GetDirectoryName($script:ScriptPath)
-        $_stale = Join-Path $_exeDir 'RackStack.exe.pending-delete'
-        if (Test-Path -LiteralPath $_stale) { Remove-Item -LiteralPath $_stale -Force -ErrorAction SilentlyContinue }
-    } catch { }
+# An update can't delete a program that's still running, so it only gives it another name (Remove-ProgramFile). Now that
+# one has ended, and this deletes it. The last version stays as RackStack.exe.old: that's the way back.
+if ($script:ProgramForm -in 'OneFile', 'TwoFiles') {
+    Get-ChildItem -LiteralPath $script:ModuleRoot -Filter '*.pending-delete' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name.StartsWith("$([System.IO.Path]::GetFileName($script:ScriptPath)).", 'OrdinalIgnoreCase') -or $_.Name -like 'RackStack.ps1.*' } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 # CLI headless mode parameters (populated from param block in monolithic/exe)
@@ -260,6 +271,11 @@ $script:CLIQuiet    = if ($Quiet -or $OutputFormat -eq 'JSON') { $true } else { 
 $script:CLIStream   = if ($Stream) { [bool]$Stream } else { $false }
 # Which parameters are on the command line: Tier and OutputFormat always have a value
 $script:CLIGiven = @($PSBoundParameters.Keys)
+# Paths in -Config and -OutputFile can be relative to this folder. What comes from .NET goes by the second one.
+if ($StartIn) {
+    Set-Location -LiteralPath $StartIn
+    [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+}
 # No menus after an action or one of the flags, so maybe nobody's there to answer a question
 if ($Action -or $Version -or $ListActions) { $script:NonInteractive = $true }
 
@@ -338,6 +354,32 @@ function Get-RackStackConfigPath {
     if (Test-Path -LiteralPath $legacyPath) { return $legacyPath }
     return $preferredPath
 }
+
+# With winget, the RackStack.exe with everything in one file starts through a link in WinGet\Links, so that's where its
+# settings are. The one from RackStack.zip starts in its own folder, WinGet\Packages\TheAbider.RackStack_<source>. This
+# takes the settings along after the update from one to the other.
+function Move-WinGetSettings {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$Root,
+        # A package for everybody is in this list of Windows. It must not take settings from a folder where the programs
+        # of a single user can put some: RackStack runs as administrator.
+        [string[]]$LinkFolder = @(
+            if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(Split-Path $Root -Leaf)") { "$env:ProgramFiles\WinGet\Links" }
+            else { (Join-Path $Root '..\..\Links'), "$env:LOCALAPPDATA\Microsoft\WinGet\Links" }
+        )
+    )
+    if ((Split-Path $Root -Leaf) -notlike 'TheAbider.RackStack_*') { return }
+    foreach ($folder in $LinkFolder) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(.+\.)?(rackstack\.config|defaults)\.json$' })) {
+            if (-not (Test-Path -LiteralPath (Join-Path $Root $file.Name))) {
+                Move-Item -LiteralPath $file.FullName -Destination $Root -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+if ($script:ProgramForm -eq 'TwoFiles') { Move-WinGetSettings -Root $script:ModuleRoot }
+
 $script:DefaultsPath = Get-RackStackConfigPath -Root $script:ModuleRoot
 $script:CompanyDefaultsName = $null             # e.g., "acme" (loaded from acme.rackstack.config.json, or legacy acme.defaults.json)
 $script:CompanyDefaultsPath = $null             # e.g., "C:\...\acme.rackstack.config.json"

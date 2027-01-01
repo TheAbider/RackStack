@@ -1,27 +1,17 @@
 name: Dependabot auto-merge
 
-# Auto-merges Dependabot PRs that the rest of CI has already cleared.
+# Merges Dependabot's pull requests once the other checks are green.
 #
-# Scope (deliberately narrow):
-#   * Only fires for PRs authored by `dependabot[bot]` — no other bot or
-#     human user can take this path.
-#   * Only patch + minor updates auto-merge. MAJOR bumps stay open with
-#     NO action from this workflow (no approval, no comment). The reason
-#     is email-noise discipline: `pull_request_target` re-fires on every
-#     `synchronize` event (rebase, force-push) and any comment we leave
-#     would re-fire and re-email. Majors stay visible in the PR list and
-#     the operator deals with them at their own cadence.
+#   * Only pull requests by dependabot[bot].
+#   * Only patch and minor updates. A major one stays open, without a comment,
+#     because each comment is one more email.
 #
-# Trigger note: `pull_request_target` is used (NOT `pull_request`) because
-# Dependabot PRs come from a branch on the same repo BUT under the
-# dependabot[bot] author whose `GITHUB_TOKEN` is read-only under
-# `pull_request`. `pull_request_target` runs the workflow from master with
-# write privileges so we can approve + enable auto-merge. We never check
-# out the PR's tree, which keeps the script-injection risk that
-# `pull_request_target` is normally famous for out of scope.
-
+# This used pull_request_target until GitHub began to block that trigger in
+# public repositories, in December 2026. With pull_request, a run that
+# Dependabot started can only read, so the job asks for the two rights it
+# needs. For a pull request from a fork, GitHub never gives more than reading.
 on:
-  pull_request_target:
+  pull_request:
     branches: [master]
 
 permissions: read-all

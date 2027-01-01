@@ -6,8 +6,8 @@ on:
     branches: [master]
   # Manual: rebuild and re-push the Chocolatey package for an EXISTING release, e.g.
   # after a moderator asks for a nuspec change. Uses the published release's own
-  # hash, so the EXE is untouched and no new version (or antivirus resubmission)
-  # is needed. Chocolatey accepts a re-push of a version that is still in moderation.
+  # hash, so its files stay as they are and no new version is needed. Chocolatey
+  # accepts a re-push of a version that is still in moderation.
   workflow_dispatch:
     inputs:
       chocolatey_version:
@@ -163,56 +163,44 @@ jobs:
           "exists=$existsStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           exit 0
 
-      # The EXE is a small native host (dist/launcher/RackStack.Launcher.cs) that
-      # starts Windows PowerShell's own console host and runs the monolithic
-      # script, embedded as a plain-text resource. It is compiled with the C#
-      # compiler that ships inside Windows (.NET Framework 4.x), so nothing is
-      # downloaded or installed to produce the shipped binary. Releases through
-      # v1.122.4 used ps2exe, whose script-host wrapper is widely reused by
-      # malware droppers and drew heuristic antivirus detections on every build
-      # regardless of the script's content.
-      - name: Compile RackStack.exe
-        if: steps.vercheck.outputs.bumped == 'true' && steps.releasecheck.outputs.exists == 'false'
+      # There are two forms of the program, and both run the same script in Windows
+      # PowerShell's own console host (see dist/launcher). In RackStack.zip, the script
+      # is a file that everybody can read, and the RackStack.exe next to it is the same
+      # one in every release (see starter.yml), so antivirus programs get to know it.
+      # The RackStack.exe of the release has the script inside: a new program each time.
+      #
+      # Both are built with the C# compiler that is part of Windows. Up to 1.122.4 that
+      # was ps2exe, and its wrapper is used by so much malware that antivirus programs
+      # flagged every build, whatever the script did.
+      - name: Build RackStack.exe and RackStack.zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $ver = '${{ steps.vercheck.outputs.version }}'
-          $mono = "builds\RackStack v$ver.ps1"
-          if (-not (Test-Path $mono)) { throw "Monolithic not found at $mono" }
-          if (-not (Test-Path 'RackStack.ico')) { throw "RackStack.ico missing — required for compile" }
+          $script = Get-Item 'builds/RackStack v*.ps1'
+          $ver = $script.BaseName -replace '^RackStack v'
+          ./dist/launcher/Build-Launcher.ps1 -Out builds/RackStack.exe -Version "$ver.0" -Script $script.FullName
 
-          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
-          $gac = Join-Path $env:WINDIR 'Microsoft.Net\assembly\GAC_MSIL'
-          $sma  = (Get-ChildItem "$gac\System.Management.Automation"   -Recurse -Filter System.Management.Automation.dll   | Select-Object -First 1).FullName
-          $chst = (Get-ChildItem "$gac\Microsoft.PowerShell.ConsoleHost" -Recurse -Filter Microsoft.PowerShell.ConsoleHost.dll | Select-Object -First 1).FullName
-          if (-not $sma -or -not $chst) { throw "Windows PowerShell 5.1 host assemblies not found in the GAC" }
+          $starter = Get-Content dist/launcher/starter.json -Raw | ConvertFrom-Json
+          New-Item -Path pack -ItemType Directory | Out-Null
+          if ($starter.sha256) {
+            gh release download "starter-$($starter.version)" --repo TheAbider/RackStack --pattern RackStack.exe --dir pack
+            if ($LASTEXITCODE -ne 0) { throw "There's no release starter-$($starter.version) with a RackStack.exe" }
+            $hash = (Get-FileHash pack/RackStack.exe -Algorithm SHA256).Hash
+            if ($hash -ne $starter.sha256) { throw "The starter has the hash $hash, and not the one in dist/launcher/starter.json" }
+          } elseif ('${{ steps.vercheck.outputs.bumped }}' -eq 'true') {
+            throw 'A release needs the hash of the starter in dist/launcher/starter.json. starter.yml says how to get there.'
+          } else {
+            # On the way to a new starter, for the tests only
+            ./dist/launcher/Build-Launcher.ps1 -Out pack/RackStack.exe -Version "$($starter.version).0"
+          }
+          Copy-Item $script.FullName pack/RackStack.ps1
+          Copy-Item rackstack.config.example.json, LICENSE pack
+          Compress-Archive -Path pack/* -DestinationPath builds/RackStack.zip
+          Get-Item builds/RackStack.exe, builds/RackStack.zip, pack/* | Format-Table Name, Length
 
-          # Stamp the release version into the assembly attributes. The version
-          # resource (Company/Product/Description/Copyright) is declared in the
-          # launcher source and must agree with RackStack.psd1 — Run-Tests
-          # Section 209 enforces that.
-          $stamped = Join-Path $env:RUNNER_TEMP 'RackStack.Launcher.cs'
-          $src = Get-Content 'dist\launcher\RackStack.Launcher.cs' -Raw
-          if ($src -notmatch 'Version = "0\.0\.0\.0"') { throw 'Version placeholder missing from launcher source' }
-          [IO.File]::WriteAllText($stamped, $src.Replace('Version = "0.0.0.0"', "Version = `"$ver.0`""))
-
-          # The resource name is fixed; the launcher looks it up by this exact string.
-          $embedded = Join-Path $env:RUNNER_TEMP 'RackStack.ps1'
-          Copy-Item -LiteralPath $mono -Destination $embedded -Force
-
-          & $csc /nologo /target:exe /platform:anycpu /optimize+ /debug- /warnaserror+ `
-            "/r:$sma" "/r:$chst" `
-            "/win32icon:RackStack.ico" `
-            "/win32manifest:dist\launcher\app.manifest" `
-            "/resource:$embedded,RackStack.ps1" `
-            "/out:builds\RackStack.exe" $stamped
-          if ($LASTEXITCODE -ne 0) { throw "csc.exe exited $LASTEXITCODE" }
-
-          $info = Get-Item 'builds\RackStack.exe'
-          $vi = $info.VersionInfo
-          Write-Host "Compiled: $($info.FullName) ($([math]::Round($info.Length / 1MB, 2)) MB)"
-          Write-Host "Version resource: $($vi.CompanyName) / $($vi.ProductName) / $($vi.FileVersion) / $($vi.FileDescription)"
-          if ($vi.FileVersion -ne "$ver.0") { throw "FileVersion '$($vi.FileVersion)' does not match release version $ver" }
-          if ([string]::IsNullOrWhiteSpace($vi.CompanyName)) { throw 'CompanyName is empty in the compiled EXE' }
+      # What people get, started as they start it
+      - name: Start both
+        run: .\Tests\program-check.ps1 -Exe builds\RackStack.exe -Zip builds\RackStack.zip
 
       # Release integrity is provided by SHA-256 hashes, Sigstore cosign
       # keyless signatures, and build provenance (all below).
@@ -226,6 +214,8 @@ jobs:
         run: |
           $ver = '${{ steps.vercheck.outputs.version }}'
           $assets = @(
+            @{ Name = 'RackStack.zip';          Path = 'builds\RackStack.zip' }
+            @{ Name = 'RackStack.zip/RackStack.exe'; Path = 'pack\RackStack.exe' }   # for whoever only has that one
             @{ Name = 'RackStack.exe';          Path = 'builds\RackStack.exe' }
             @{ Name = "RackStack v$ver.ps1";    Path = "builds\RackStack v$ver.ps1" }
             @{ Name = 'rackstack.config.example.json';  Path = 'rackstack.config.example.json' }
@@ -239,15 +229,17 @@ jobs:
 
       # ─────────────────────────────────────────────────────────────────────────
       # Supply-chain attestations: build provenance (SLSA Build Level 2) + SBOM.
-      # The provenance attestation cryptographically links the EXE to this exact
+      # The provenance attestation cryptographically links the files to this exact
       # GitHub Actions workflow run on this exact commit — consumers can verify
-      # via `gh attestation verify RackStack.exe --owner TheAbider`.
+      # via `gh attestation verify RackStack.zip --owner TheAbider`. The RackStack.exe
+      # in the zip has one too, from starter.yml.
       # ─────────────────────────────────────────────────────────────────────────
       - name: Attest build provenance
         if: steps.vercheck.outputs.bumped == 'true' && steps.releasecheck.outputs.exists == 'false'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
+            builds/RackStack.zip
             builds/RackStack.exe
             builds/RackStack v${{ steps.vercheck.outputs.version }}.ps1
 
@@ -275,6 +267,7 @@ jobs:
         run: |
           $ver = '${{ steps.vercheck.outputs.version }}'
           $assets = @(
+            'builds\RackStack.zip'
             'builds\RackStack.exe'
             "builds\RackStack v$ver.ps1"
             'release-hashes.txt'
@@ -333,7 +326,9 @@ jobs:
         if: steps.vercheck.outputs.bumped == 'true' && steps.releasecheck.outputs.exists == 'false' && hashFiles(format('builds/RackStack-{0}-sbom.cyclonedx.json', steps.vercheck.outputs.version)) != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: builds/RackStack.exe
+          subject-path: |
+            builds/RackStack.zip
+            builds/RackStack.exe
           sbom-path: builds/RackStack-${{ steps.vercheck.outputs.version }}-sbom.cyclonedx.json
 
       - name: Build release notes
@@ -354,24 +349,26 @@ jobs:
           $($hashes.TrimEnd())
           ``````
 
-          ``(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()`` has to print the hash of ``RackStack.exe`` above.
+          ``(Get-FileHash RackStack.zip -Algorithm SHA256).Hash.ToLower()`` has to print the hash of ``RackStack.zip`` above.
 
-          Build provenance (SLSA Build Level 2) shows that the EXE came from this repository's workflow:
+          Build provenance (SLSA Build Level 2) shows that the file came from this repository's workflow:
 
           ``````
-          gh attestation verify RackStack.exe --owner TheAbider
+          gh attestation verify RackStack.zip --owner TheAbider
           ``````
 
-          The EXE is also signed with Sigstore. With its ``.pem`` and ``.sig`` files next to it, in PowerShell:
+          It's also signed with Sigstore. With its ``.pem`` and ``.sig`` files next to it, in PowerShell:
 
           ``````powershell
           cosign verify-blob ``
-            --certificate RackStack.exe.pem ``
-            --signature RackStack.exe.sig ``
+            --certificate RackStack.zip.pem ``
+            --signature RackStack.zip.sig ``
             --certificate-identity-regexp "^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$" ``
             --certificate-oidc-issuer https://token.actions.githubusercontent.com ``
-            RackStack.exe
+            RackStack.zip
           ``````
+
+          The same works for ``RackStack.exe``. That's all of RackStack in one file, and ``RackStack.zip`` has the script next to a small EXE that starts it. Antivirus programs take the one in the zip for something bad less often: [Antivirus detections](https://github.com/TheAbider/RackStack/blob/master/docs/Antivirus-Detections.md).
 
           ``RackStack-$ver-sbom.cyclonedx.json`` lists what it was built from (SBOM, CycloneDX).
           "@
@@ -409,6 +406,7 @@ jobs:
             # .sig/.pem) are only attached when they exist. Scorecard's
             # Signed-Releases check looks for .sig files on every release artifact.
             $assetArgs = @(
+              "builds\RackStack.zip"
               "builds\RackStack.exe"
               "builds\RackStack v$ver.ps1"
               "rackstack.config.example.json"
@@ -417,7 +415,7 @@ jobs:
             $sbomPath = "builds\RackStack-$ver-sbom.cyclonedx.json"
             if (Test-Path -LiteralPath $sbomPath) { $assetArgs += $sbomPath }
             # Cosign keyless signatures + certificates (one of each per artifact).
-            foreach ($base in @("builds\RackStack.exe", "builds\RackStack v$ver.ps1", 'release-hashes.txt')) {
+            foreach ($base in @("builds\RackStack.zip", "builds\RackStack.exe", "builds\RackStack v$ver.ps1", 'release-hashes.txt')) {
               foreach ($suffix in @('.sig', '.pem')) {
                 $sigFile = "$base$suffix"
                 if (Test-Path -LiteralPath $sigFile) { $assetArgs += $sigFile }
@@ -513,10 +511,10 @@ jobs:
       # repo's SHA-pinning policy correctly rejects. wingetcreate is a single
       # signed .exe with no nested actions, so it stays inside the policy.
       #
-      # `wingetcreate update` requires the package to already exist in
-      # winget-pkgs. The FIRST submission of TheAbider.RackStack is a one-time
-      # manual step (`wingetcreate new` locally, or a hand-authored manifest
-      # PR — see dist/README.md). Every release after that is automated here.
+      # It takes the last manifest and changes the version, the address, and the
+      # hash. The |x64 is needed: the EXE runs on every processor, and without it
+      # wingetcreate can't tell which entry of the manifest the file belongs to.
+      # 1.124.0 went in by hand, because it's the first one with the zip.
       - name: Submit to winget-pkgs
         if: steps.pubtokens.outputs.winget == 'true'
         continue-on-error: true
@@ -524,23 +522,21 @@ jobs:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
           $ver = '${{ steps.vercheck.outputs.version }}'
-          $exeUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$ver/RackStack.exe"
+          $zipUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$ver/RackStack.zip"
           $wc = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
           Write-Host "Downloading wingetcreate..."
           Invoke-WebRequest -Uri 'https://aka.ms/wingetcreate/latest' -OutFile $wc -UseBasicParsing
           Write-Host "Submitting TheAbider.RackStack v$ver to winget-pkgs..."
-          & $wc update TheAbider.RackStack --version $ver --urls $exeUrl --submit --token $env:WINGET_TOKEN
+          & $wc update TheAbider.RackStack --version $ver --urls "$zipUrl|x64" --submit --token $env:WINGET_TOKEN
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "wingetcreate exit $LASTEXITCODE — if this is the first-ever submission,"
-            Write-Host "the package does not exist in winget-pkgs yet; do the first one manually"
-            Write-Host "(see dist/README.md). Subsequent releases will auto-submit."
+            Write-Host "::warning::winget wasn't updated (wingetcreate ended with $LASTEXITCODE). By hand: dist/winget/README.md"
           }
           $global:LASTEXITCODE = 0
           exit 0
 
       # Publish to the Chocolatey Community Repository. Inlined for the same
-      # reason as winget above. The EXE is already built in builds\ for this
-      # run, so no download is needed.
+      # reason as winget above. The zip is already in builds\ for this run, so
+      # no download is needed.
       - name: Publish to Chocolatey
         if: steps.pubtokens.outputs.choco == 'true'
         continue-on-error: true
@@ -548,12 +544,7 @@ jobs:
           CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
         run: |
           $ver = '${{ steps.vercheck.outputs.version }}'
-          $exe = 'builds\RackStack.exe'
-          if (-not (Test-Path -LiteralPath $exe)) {
-            Write-Host 'RackStack.exe not present — skipping Chocolatey publish.'
-            exit 0
-          }
-          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
+          $hash = (Get-FileHash -LiteralPath 'builds\RackStack.zip' -Algorithm SHA256).Hash.ToLower()
           Push-Location dist/chocolatey
           # Stamp the templated nuspec + install script with this version + hash.
           # The icon URL is pinned to this release's tag (Chocolatey moderation does not
@@ -604,53 +595,45 @@ jobs:
       # points at. Run-Tests section 206 asserts this workflow contains no release deletion.
 
       # ─────────────────────────────────────────────────────────────────────────
-      # Antivirus false-positive submission reminder.
+      # What do antivirus programs say?
       #
-      # Microsoft clears false positives PER HASH. A clearance covers exactly the
-      # binary it was granted for, so every release starts over with the
-      # machine-learning models regardless of how small the change was. v1.122.4
-      # was cleared on 2026-08-12 ("the detection has been removed") — that
-      # clearance does nothing for the next build.
+      # A false alarm is cleared PER HASH: Microsoft's answer for one file says
+      # nothing about the next build. Since 1.124.0, the EXE in RackStack.zip is the
+      # same file in every release, so an answer for that one lasts. The other files
+      # are new each time.
       #
-      # This writes the new hash and the submission link into the run summary so
-      # the obligation shows up exactly where the release is already being
-      # validated, rather than depending on someone remembering.
+      # This puts the hashes and the links into the run summary, where the release
+      # is looked at anyway, so nobody has to remember it.
       # ─────────────────────────────────────────────────────────────────────────
-      - name: Remind — submit this build to Microsoft
+      - name: Remind to look at the antivirus results
         if: steps.vercheck.outputs.bumped == 'true' && steps.releasecheck.outputs.exists == 'false'
-        shell: pwsh
         run: |
           $ver = '${{ steps.vercheck.outputs.version }}'
-          $sha = (Get-FileHash 'builds\RackStack.exe' -Algorithm SHA256).Hash.ToLower()
+          $files = [ordered]@{ 'RackStack.zip' = 'builds/RackStack.zip'; 'The RackStack.exe in it' = 'pack/RackStack.exe'; 'RackStack.exe' = 'builds/RackStack.exe' }
           $lines = @(
-            "## Submit v$ver to Microsoft"
-            ""
-            "False-positive clearances are **per hash**, so this build is not covered by any"
-            "previous determination. Submit it, including for patch releases."
-            ""
-            "| | |"
-            "|---|---|"
-            "| Version | ``$ver`` |"
-            "| SHA-256 | ``$sha`` |"
-            ""
-            "1. https://www.microsoft.com/en-us/wdsi/filesubmission -> **Software developer**"
-            "2. Priority **Medium** — the default is Low, which states it *may never be processed by an analyst*"
-            "3. Upload the release asset verified against ``release-hashes.txt``, never a local ``builds/`` copy"
-            "4. Cite the prior clearance to speed review: submission ``665636df-07e9-4437-9f44-adb3030413ef``"
-            ""
-            "Typical turnaround: about two days."
+            "## Antivirus results of v$ver"
+            ''
+            '| File | SHA-256 | Result |'
+            '|---|---|---|'
+            foreach ($name in $files.Keys) {
+              $sha = (Get-FileHash $files[$name] -Algorithm SHA256).Hash.ToLower()
+              "| $name | ``$sha`` | [VirusTotal](https://www.virustotal.com/gui/file/$sha) |"
+            }
+            ''
+            '1. Upload the files of the release to https://www.virustotal.com, then the links above work.'
+            '2. If Microsoft flags one, submit that one: https://www.microsoft.com/en-us/wdsi/filesubmission, **Software developer**. Choose the priority **Medium**. The default is Low, which *may never be processed by an analyst*. The last clearance was submission `665636df-07e9-4437-9f44-adb3030413ef`. It takes about two days.'
+            '3. An answer is only for that one file, and not for the next build.'
           )
-          $lines -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          Write-Host "Submission reminder written to the run summary (SHA-256 $sha)."
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
   # ───────────────────────────────────────────────────────────────────────────
   # Manual republish of the Chocolatey package for an existing release
   # (workflow_dispatch only). Rebuilds the .nupkg from the CURRENT dist/chocolatey
-  # templates and the published release's own EXE hash, then pushes it. The EXE
-  # is never rebuilt, so the release hash, cosign signature, and any antivirus
-  # clearance for that hash all stay valid. Chocolatey accepts a re-push of a
-  # version that is still in moderation, which is how a moderator's nuspec
-  # request gets answered without cutting a new version.
+  # templates and the published release's own hash, then pushes it. The files of
+  # the release are never rebuilt, so their hashes and signatures stay valid.
+  # Chocolatey accepts a re-push of a version that is still in moderation, which
+  # is how a moderator's nuspec request gets answered without cutting a new version.
+  # Works from 1.124.0 on, the first release with a RackStack.zip.
   # ───────────────────────────────────────────────────────────────────────────
   republish-chocolatey:
     if: github.event_name == 'workflow_dispatch'
@@ -678,10 +661,10 @@ jobs:
           New-Item -ItemType Directory -Force $work | Out-Null
           gh release download "v$ver" --pattern 'release-hashes.txt' --dir $work --clobber
           if ($LASTEXITCODE -ne 0) { throw "release v$ver or its release-hashes.txt not found" }
-          $line = Get-Content (Join-Path $work 'release-hashes.txt') | Where-Object { $_ -match '^\s*([a-f0-9]{64})\s+RackStack\.exe\s*$' } | Select-Object -First 1
-          if (-not $line) { throw 'RackStack.exe hash not present in release-hashes.txt' }
+          $line = Get-Content (Join-Path $work 'release-hashes.txt') | Where-Object { $_ -match '^\s*([a-f0-9]{64})\s+RackStack\.zip\s*$' } | Select-Object -First 1
+          if (-not $line) { throw "release-hashes.txt has no line for RackStack.zip" }
           $hash = ([regex]::Match($line, '^\s*([a-f0-9]{64})')).Groups[1].Value
-          Write-Host "Release v$ver RackStack.exe SHA-256: $hash"
+          Write-Host "Release v$ver RackStack.zip SHA-256: $hash"
 
           Push-Location dist/chocolatey
           (Get-Content 'rackstack.nuspec' -Raw) `

@@ -30,7 +30,7 @@ function Get-RackStackExePath {
     }
     $cmd = Get-Command 'RackStack' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd -and $cmd.Source) { return $cmd.Source }
-    throw "RackStack.exe not found. Install via 'irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1 | iex' -Install, set `$env:RACKSTACK_EXE, or add the EXE's directory to PATH."
+    throw "There's no RackStack.exe here. https://github.com/TheAbider/RackStack#install says how to install it. If you have it in a folder of your own, put its path into `$env:RACKSTACK_EXE or add the folder to PATH."
 }
 
 function Test-RackStackInstalled {

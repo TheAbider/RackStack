@@ -54,7 +54,7 @@ function Exit-Script {
     try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch { }
 
     # Skip the interactive "Press Enter" prompt under non-interactive callers
-    # (Silent / batch / headless / scripted / `irm | iex` pipelines).
+    # (Silent / batch / headless / scripted).
     if (-not $script:CLISilent -and -not $script:NonInteractive -and -not $script:CLIQuiet) {
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  Press Enter to continue to exit..." -color "Info"
@@ -155,6 +155,11 @@ function Exit-Script {
         $currentScriptPath = $script:ScriptPath
         if ($currentScriptPath -and (Test-Path -LiteralPath $currentScriptPath)) {
             $pathsToDelete.Add($currentScriptPath)
+            # What updates leave next to it
+            $ownNames = @((Split-Path $currentScriptPath -Leaf), 'RackStack.ps1' | ForEach-Object { [regex]::Escape($_) }) -join '|'
+            foreach ($older in @(Get-ChildItem -LiteralPath (Split-Path $currentScriptPath) -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($ownNames)\..*\b(old|pending-delete)$" })) {
+                $pathsToDelete.Add($older.FullName)
+            }
         }
         if ($script:ModuleRoot) {
             $modulesDir = Join-Path $script:ModuleRoot "Modules"
@@ -302,13 +307,13 @@ function Exit-Script {
         else {
             Write-OutputColor "  Remember to reboot later to apply all changes!" -color "Warning"
             Start-Sleep -Seconds 3
-            [Environment]::Exit(0)
+            exit 0
         }
     }
     else {
         Write-OutputColor "  No reboot needed. Exiting script..." -color "Success"
         Start-Sleep -Seconds 2
-        [Environment]::Exit(0)
+        exit 0
     }
 }
 #endregion

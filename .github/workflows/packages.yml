@@ -1,0 +1,31 @@
+name: Packages
+
+# Installs RackStack with Chocolatey, Scoop, winget, and Install-RackStack.ps1, and
+# removes it again. Nothing is published. See Tests/package-check.ps1.
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'dist/**'
+      - 'Install-RackStack.ps1'
+      - 'Modules/00-Initialization.ps1'   # where RackStack looks for its settings
+      - 'Tests/package-check.ps1'
+      - '.github/workflows/packages.yml'
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        with: [Chocolatey, Scoop, winget, Installer]
+    name: ${{ matrix.with }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install and remove
+        shell: pwsh
+        run: .\Tests\package-check.ps1 -With ${{ matrix.with }}

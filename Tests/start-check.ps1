@@ -37,6 +37,7 @@ param(
     [switch]$Silent,
     [switch]$Quiet,
     [switch]$Stream,
+    [string]$StartIn,
     [switch]$Version,
     [switch]$ListActions
 )
@@ -86,7 +87,7 @@ function Add-Call {
     param([string]$Name, $With)
     $Name = $Name -replace '^stand-in\.'
     $line = "$Name $With" -replace '\s+', ' '
-    [System.IO.File]::AppendAllText($script:testCalls, $line.Substring(0, [Math]::Min(300, $line.Length)) + "`r`n")
+    [System.IO.File]::AppendAllText($script:testCalls, $line.Substring(0, [Math]::Min(1000, $line.Length)) + "`r`n")
     $script:testDone[$Name] = $true
     $global:LASTEXITCODE = 0
     if ($Name -eq $script:testBroken) { throw "$Name is broken in this test" }
@@ -163,6 +164,8 @@ function Get-RackStackSecureStateDir { Join-Path $script:testFolder 'state' }
 function Get-InstalledExePath { if (Test-Path -LiteralPath $script:ScriptPath) { $script:ScriptPath } }
 function Get-ProtectedDirectory { $script:testFolder }
 function New-ProtectedFilePath { Join-Path $script:testFolder 'protected' }
+# Not the lock of a real installer on this computer, and not the one of the other starts
+$PSDefaultParameterValues = @{ 'Invoke-WithUpdateLock:LockName' = "Local\rackstack-test-$PID" }
 function Install-WindowsUpdates { Add-Call 'Install-WindowsUpdates'; $script:LastWindowsUpdateStatus = 'Success' }
 # Waits, but never long
 function Start-Sleep {
@@ -194,9 +197,20 @@ foreach ($name in $standIns.Keys) {
 $real = @($outside | Where-Object { $ExecutionContext.InvokeCommand.GetCommand($_, 'All').CommandType -ne 'Alias' })
 if ($real -or $outside.Count -lt 200) { throw "These would run for real: $($real -join ', ')" }
 
-# What Assert-Elevation does once it knows whether it runs as administrator
-$elevation = (Get-Command Assert-Elevation).ScriptBlock.Ast
-$question = $elevation.Find({ $args[0] -is [System.Management.Automation.Language.IfStatementAst] -and $args[0].Clauses[0].Item1.Extent.Text -match '-not .*IsInRole' }, $true)
-$part = if ($AsUser) { $question.Clauses[0].Item2 } else { $question.ElseClause }
-. ([scriptblock]::Create($part.Extent.Text.Trim().TrimStart('{').TrimEnd('}')))
+# What Assert-Elevation does, with an answer in place of its question whether this is an administrator
+$elevation = (Get-Command Assert-Elevation).ScriptBlock.Ast.Body
+$question = $elevation.Find({ $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($args[0].Member)" -eq 'IsInRole' }, $true)
+$at = $question.Extent.StartOffset - $elevation.Extent.StartOffset
+$start = $elevation.Extent.Text.Remove($at, $question.Extent.Text.Length).Insert($at, "`$$(-not $AsUser)")
+try { . ([scriptblock]::Create($start.Trim().TrimStart('{').TrimEnd('}'))) }
+finally {
+    # Whoever calls RackStack from a window or from a script goes on in the same PowerShell
+    if ($env:RACKSTACK_ASKED) { Add-Call 'Left-Behind' 'RACKSTACK_ASKED' }
+    $transcript = @((Get-Content -LiteralPath $script:testCalls -ErrorAction SilentlyContinue) -match '^(Start|Stop)-ScriptTranscript')[-1]
+    if ($transcript -like 'Start*') { Add-Call 'Left-Behind' 'a transcript that goes on' }
+    if ($OutputFile -and (Test-Path -LiteralPath $OutputFile)) {
+        try { [System.IO.File]::Open((Resolve-Path -LiteralPath $OutputFile).ProviderPath, 'Open', 'ReadWrite', 'None').Dispose() }
+        catch { Add-Call 'Left-Behind' "$OutputFile, still open" }
+    }
+}
 exit 9

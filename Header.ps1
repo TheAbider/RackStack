@@ -1407,6 +1407,10 @@ param(
     # Save CLI action output to file (works with any -Action)
     [string]$OutputFile,
 
+    # The folder that paths in -Config and -OutputFile start from. RackStack gives itself this one when it starts
+    # again as administrator, because Windows doesn't start it in the same folder.
+    [string]$StartIn,
+
     # Show version and exit
     [switch]$Version,
 
