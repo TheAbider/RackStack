@@ -696,9 +696,8 @@ RackStack gives Windows about 8 seconds for most questions, so that a slow answe
 
 ### Cause
 
-`RackStack.exe` is unsigned and manages Windows Defender
-exclusions as a documented feature. That combination scores as evasion behavior to ML
-classifiers. These are false positives.
+`RackStack.exe` isn't signed, and it starts a script that can manage Windows Defender
+exclusions. Some antivirus programs take that for malware. These are false alarms.
 
 ### Resolution
 
@@ -706,16 +705,15 @@ Verify the binary first. The SHA-256 hash, cosign signature, and SLSA build prov
 the question regardless of what any engine says:
 
 ```powershell
-(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()   # compare to release-hashes.txt
+(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()   # has to be in release-hashes.txt
 gh attestation verify RackStack.exe --owner TheAbider
 ```
 
 If the tool was quarantined **mid-run**, check `%ProgramData%\RackStack\state\` for
 partially-applied configuration before continuing.
 
-To avoid the problem entirely, run the monolithic `.ps1` from the same release instead of the
-EXE: identical code, unpacked, and not scored by the PE classifiers that produce these
-detections.
+Use `RackStack.zip` instead of the single `RackStack.exe`. Fewer programs flag it. If yours still
+does, run the `RackStack.ps1` from the zip in PowerShell. It's the same code, without an EXE.
 
 **Full detail, including how to tell a false positive from a genuinely tampered file and how to
 restore from quarantine:** [Antivirus Detections](Antivirus-Detections.md).

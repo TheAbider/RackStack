@@ -5,9 +5,9 @@
 .DESCRIPTION
     Three modes:
 
-    1. Download + run (default): grab RackStack.exe from the latest GitHub Release,
-       SHA256-verify it against the release body, and execute it with the supplied
-       CLI args. Nothing persisted beyond the staging directory.
+    1. Download + run (default): get the latest release from GitHub, compare its
+       SHA-256 with the one in the release notes, and run RackStack with the given
+       options. It stays in C:\ProgramData\RackStack, and the next run uses it again.
 
     2. -Install: download + verify, then copy to C:\Program Files\RackStack,
        add to the system PATH, create a Start Menu shortcut, and register the
@@ -43,10 +43,10 @@
     Auto-confirm all prompts
 
 .PARAMETER InstallPath
-    Folder for the downloaded EXE. Left out, it's C:\ProgramData\RackStack\program, which only
+    Folder for RackStack. Left out, it's C:\ProgramData\RackStack\program, which only
     administrators can open. RackStack runs with full rights and takes its settings from the
     folder it's in, so if you choose another one, take one that nobody else can write to.
-    With -Install, the EXE is copied from there to C:\Program Files\RackStack.
+    With -Install, it's always C:\Program Files\RackStack.
 
 .PARAMETER NoRun
     Download only, do not execute
@@ -93,14 +93,13 @@ param(
     # Menu shortcut, unregister from Programs and Features. Safe to run repeatedly.
     [switch]$Uninstall,
 
-    # Restore the previous RackStack.exe from RackStack.exe.old. Use this if an UpdateSelf
-    # (or a re-run of -Install) produced a broken binary. Works even when the installed EXE
-    # is too broken to run, no dependency on the tool itself.
+    # Bring back the version from before the last update. Works even if the installed
+    # RackStack is too broken to run its own -Action Rollback.
     [switch]$Rollback,
 
     # Bypass the SHA256 integrity gate. Without this switch the installer refuses to
-    # run RackStack.exe unless the release body publishes a hash AND the downloaded
-    # asset matches it. Only set this when you knowingly accept the network-path risk.
+    # run RackStack unless the release notes have a hash AND the download matches it.
+    # Only set this when you knowingly accept the network-path risk.
     [switch]$AllowUnverified
 )
 
@@ -135,12 +134,8 @@ if (-not $isAdmin) {
     Stop-Installer 1; return
 }
 
-# Refuse to run two installer instances simultaneously. The Install / Update path
-# renames RackStack.exe to .old to make room for the new binary; two concurrent
-# runs both performing that rename would have the second clobber the first's
-# backup (demoting it to .pending-delete via a re-rename) and leave the on-disk
-# state in a half-updated condition that's hard to recover from automatically.
-# Held only while THIS process runs; releases on exit or kill.
+# One installer at a time. Two of them would rename each other's files, and then nobody
+# knows any more which one is the old version.
 $installerMutexAcquired = $false
 try {
     $installerMutex = New-Object System.Threading.Mutex($false, 'Global\TheAbider.RackStack.Installer')
@@ -163,96 +158,8 @@ $startMenuDir     = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Pro
 $startMenuLnk     = Join-Path $startMenuDir 'RackStack.lnk'
 $uninstallRegKey  = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
 
-# -Rollback: swap RackStack.exe.old back to the primary name. No download needed.
-# Works even when the installed tool is too broken to run its own -Action Rollback.
-if ($Rollback) {
-    Write-Host "  Rolling back RackStack..." -ForegroundColor Cyan
-    $backup = "$programExe.old"
-    if (-not (Test-Path -LiteralPath $backup)) {
-        Write-Host "  No backup found at $backup" -ForegroundColor Yellow
-        Write-Host "  Nothing to roll back to. Was UpdateSelf ever run?" -ForegroundColor Yellow
-        Stop-Installer 1; return
-    }
-    $purged = "$programExe.pending-delete"
-    try {
-        if (Test-Path -LiteralPath $purged) { Remove-Item -LiteralPath $purged -Force -ErrorAction SilentlyContinue }
-        if (Test-Path -LiteralPath $programExe) {
-            Rename-Item -LiteralPath $programExe -NewName 'RackStack.exe.pending-delete' -Force -ErrorAction Stop
-        }
-        Rename-Item -LiteralPath $backup -NewName 'RackStack.exe' -Force -ErrorAction Stop
-
-        # Refresh registry DisplayVersion from the rolled-back EXE so Programs and Features is accurate
-        if (Test-Path -LiteralPath $uninstallRegKey) {
-            try {
-                $rolledVer = (Get-Item -LiteralPath $programExe -ErrorAction Stop).VersionInfo.FileVersion
-                if ($rolledVer) { Set-ItemProperty -Path $uninstallRegKey -Name 'DisplayVersion' -Value $rolledVer -ErrorAction SilentlyContinue }
-            } catch { }
-        }
-        Write-Host "  Rolled back. The previous RackStack.exe is now primary." -ForegroundColor Green
-        Write-Host "  The superseded binary will be removed on next launch." -ForegroundColor Gray
-    } catch {
-        Write-Host "  ERROR: Rollback failed: $_" -ForegroundColor Red
-        Stop-Installer 1; return
-    }
-    Stop-Installer 0; return
-}
-
-# -Uninstall: reverse a prior -Install and exit. No GitHub round-trip needed.
-if ($Uninstall) {
-    Write-Host "  Uninstalling RackStack..." -ForegroundColor Cyan
-    $removed = 0
-
-    # Stop any running RackStack process first so the Program Files directory removal
-    # below isn't silently blocked by file locks (Remove-Item -SilentlyContinue would
-    # otherwise report "removed" while leaving the EXE on disk).
-    try {
-        $running = @(Get-Process -Name 'RackStack' -ErrorAction SilentlyContinue)
-        if ($running.Count -gt 0) {
-            Write-Host "  [.] Stopping $($running.Count) running RackStack process(es)..." -ForegroundColor Gray
-            $running | Stop-Process -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 500
-        }
-    } catch { }
-
-    if (Test-Path -LiteralPath $startMenuLnk) {
-        Remove-Item -LiteralPath $startMenuLnk -Force -ErrorAction SilentlyContinue
-        Write-Host "  [x] Start Menu shortcut removed" -ForegroundColor Gray; $removed++
-    }
-    # Case-insensitive PATH compare with trailing-slash + whitespace normalization
-    # so a duplicate that drifted (`...\RackStack\` vs `...\RackStack`) still strips cleanly.
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    $normalize = { param($p) ($p -as [string]).Trim().TrimEnd('\','/').ToLowerInvariant() }
-    $programDirNorm = & $normalize $programDir
-    $pathEntries = @($machinePath -split ';')
-    $kept = @($pathEntries | Where-Object { $_ -and ((& $normalize $_) -ne $programDirNorm) })
-    if ($kept.Count -lt @($pathEntries | Where-Object { $_ }).Count) {
-        [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'Machine')
-        Write-Host "  [x] Removed from system PATH" -ForegroundColor Gray; $removed++
-    }
-    if (Test-Path -LiteralPath $uninstallRegKey) {
-        Remove-Item -LiteralPath $uninstallRegKey -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "  [x] Programs and Features entry removed" -ForegroundColor Gray; $removed++
-    }
-    if (Test-Path -LiteralPath $programDir) {
-        Remove-Item -LiteralPath $programDir -Recurse -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $programDir) {
-            Write-Host "  [!] $programDir could not be fully removed (files may still be in use)" -ForegroundColor Yellow
-        } else {
-            Write-Host "  [x] $programDir removed" -ForegroundColor Gray; $removed++
-        }
-    }
-    Write-Host ""
-    if ($removed -eq 0) {
-        Write-Host "  Nothing to uninstall: RackStack does not appear to be installed." -ForegroundColor Yellow
-    } else {
-        Write-Host "  RackStack uninstalled ($removed item(s) removed)." -ForegroundColor Green
-    }
-    Write-Host ""
-    Stop-Installer 0; return
-}
-
-# What the next function needs. The function itself is the one from Modules/35-Utilities.ps1, word
-# for word: this script has to work alone. Tests/Run-Tests.ps1 compares the two.
+# What the next functions need. They are the ones from Modules/35-Utilities.ps1, word for word:
+# this script has to work alone. Tests/Run-Tests.ps1 compares them.
 $script:ToolName = 'RackStack'
 function Write-OutputColor { param($message, $color) Write-Host $message -ForegroundColor $(if ($color -eq 'Error') { 'Red' } else { 'Yellow' }) }
 
@@ -322,26 +229,164 @@ function Get-ProtectedDirectory {
     }
 }
 
-# The EXE runs as administrator and reads its settings from its own folder. So it's downloaded into
-# one that nobody else can write to.
-if (-not $InstallPath) {
-    $InstallPath = Get-ProtectedDirectory -SubDir 'program'
-    if (-not $InstallPath) {
-        Write-Host "  ERROR: Couldn't prepare a folder that only administrators can open." -ForegroundColor Red
-        Stop-Installer 1; return
-    }
-    $oldConfig = 'C:\Temp\RackStack\rackstack.config.json'      # the default folder up to 1.123.1
-    if ((Test-Path -LiteralPath $oldConfig) -and -not (Test-Path -LiteralPath (Join-Path $InstallPath 'rackstack.config.json'))) {
-        Write-Host "  NOTE: RackStack is in $InstallPath from now on." -ForegroundColor Yellow
-        Write-Host "  Your settings are still in $oldConfig. Anybody could change that file, so look at it before you copy it over." -ForegroundColor Yellow
-    }
-}
-elseif (-not (Test-Path -LiteralPath $InstallPath)) {
-    Write-Host "  Creating directory: $InstallPath" -ForegroundColor Gray
-    New-Item -Path $InstallPath -ItemType Directory -Force | Out-Null
+# Deletes a file that no update needs any more. Windows doesn't delete a program that's still running, so that one only
+# gets another name, and the next start of RackStack deletes it.
+function Remove-ProgramFile {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    catch { Rename-Item -LiteralPath $Path -NewName "$(Split-Path $Path -Leaf).$([guid]::NewGuid().ToString('N').Substring(0, 8)).pending-delete" -Force -ErrorAction Stop }
 }
 
-$exePath = Join-Path $InstallPath "RackStack.exe"
+# Puts new files in the place of old ones: @{ 'C:\Tools\RackStack.exe' = <the new file> }. Windows lets a program that's
+# running be renamed, but not replaced. So the old file becomes RackStack.exe.old, and that's also the way back. If
+# anything goes wrong, the old files are back in their place, and the error goes on to the caller.
+function Update-ProgramFile {
+    param([Parameter(Mandatory = $true)][hashtable]$Files)
+
+    # Only the ones that differ: the RackStack.exe of RackStack.zip is the same in every release
+    $hashes = @{}
+    foreach ($file in $Files.Keys) {
+        $hash = (Get-FileHash -LiteralPath $Files[$file] -Algorithm SHA256 -ErrorAction Stop).Hash
+        if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { $hashes[$file] = $hash }
+    }
+    if ($hashes.Count -eq 0) { return }
+    # The way back is one step long, so nothing may be left of the update before this one
+    foreach ($file in $Files.Keys) { Remove-ProgramFile -Path "$file.old" }
+
+    $changed = @()
+    try {
+        foreach ($file in $hashes.Keys) {
+            if (Test-Path -LiteralPath $file) { Rename-Item -LiteralPath $file -NewName "$(Split-Path $file -Leaf).old" -Force -ErrorAction Stop }
+            $changed += $file
+            # Not moved: a file takes its permissions along, and in the folder it comes from, only administrators have any
+            Copy-Item -LiteralPath $Files[$file] -Destination $file -Force -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hashes[$file]) { throw "$file isn't the new file" }
+        }
+    }
+    catch {
+        $why = $_
+        foreach ($file in $changed) {
+            try {
+                Remove-ProgramFile -Path $file
+                if (Test-Path -LiteralPath "$file.old") { Rename-Item -LiteralPath "$file.old" -NewName (Split-Path $file -Leaf) -Force -ErrorAction Stop }
+            }
+            catch { Write-OutputColor "  The old version is still there as $file.old. Take the .old away to use it again." -color "Warning" }
+        }
+        throw $why
+    }
+}
+
+# The way back after an update: every file that has a .old gets replaced by it. $false if there's none.
+function Restore-ProgramFile {
+    param([Parameter(Mandatory = $true)][string]$Folder)
+
+    $names = @('RackStack.exe', 'RackStack.ps1' | Where-Object { Test-Path -LiteralPath (Join-Path $Folder "$_.old") })
+    foreach ($name in $names) {
+        Remove-ProgramFile -Path (Join-Path $Folder $name)
+        Rename-Item -LiteralPath (Join-Path $Folder "$name.old") -NewName $name -Force -ErrorAction Stop
+    }
+    return $names.Count -gt 0
+}
+
+# The version of the RackStack in a folder. The RackStack.exe of RackStack.zip has a date as its version, because it's the
+# same one in every release. Then it's the script that knows.
+function Get-ProgramVersion {
+    param([Parameter(Mandatory = $true)][string]$Folder)
+
+    $exeVersion = [version](Get-Item -LiteralPath (Join-Path $Folder 'RackStack.exe') -ErrorAction Stop).VersionInfo.FileVersion
+    if ($exeVersion.Major -lt 2000) { return $exeVersion.ToString(3) }
+    $script = Get-Content -LiteralPath (Join-Path $Folder 'RackStack.ps1') -TotalCount 100 -ErrorAction Stop | Out-String
+    if ($script -match '\.VERSION\s+(\d+\.\d+\.\d+)') { return $matches[1] }
+    throw "there's no version in the RackStack.ps1 in $Folder"
+}
+
+# -Rollback: takes back what the last update did. No download needed.
+if ($Rollback) {
+    Write-Host "  Rolling back RackStack..." -ForegroundColor Cyan
+    try {
+        if (-not (Restore-ProgramFile -Folder $programDir)) {
+            Write-Host "  There's no older version in $programDir. An update leaves one there." -ForegroundColor Yellow
+            Stop-Installer 1; return
+        }
+    } catch {
+        Write-Host "  ERROR: Rollback failed: $_" -ForegroundColor Red
+        Stop-Installer 1; return
+    }
+    try { if (Test-Path -LiteralPath $uninstallRegKey) { Set-ItemProperty -Path $uninstallRegKey -Name 'DisplayVersion' -Value (Get-ProgramVersion -Folder $programDir) } }
+    catch { Write-Host "  Windows still shows the other version under Apps: $_" -ForegroundColor Yellow }
+    Write-Host "  The version from before the last update is back." -ForegroundColor Green
+    Stop-Installer 0; return
+}
+
+# -Uninstall: reverse a prior -Install and exit. No GitHub round-trip needed.
+if ($Uninstall) {
+    Write-Host "  Uninstalling RackStack..." -ForegroundColor Cyan
+    $removed = 0
+
+    # Stop any running RackStack process first so the Program Files directory removal
+    # below isn't silently blocked by file locks (Remove-Item -SilentlyContinue would
+    # otherwise report "removed" while leaving the EXE on disk).
+    try {
+        $running = @(Get-Process -Name 'RackStack' -ErrorAction SilentlyContinue)
+        if ($running.Count -gt 0) {
+            Write-Host "  [.] Stopping $($running.Count) running RackStack process(es)..." -ForegroundColor Gray
+            $running | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+        }
+    } catch { }
+
+    if (Test-Path -LiteralPath $startMenuLnk) {
+        Remove-Item -LiteralPath $startMenuLnk -Force -ErrorAction SilentlyContinue
+        Write-Host "  [x] Start Menu shortcut removed" -ForegroundColor Gray; $removed++
+    }
+    # Case-insensitive PATH compare with trailing-slash + whitespace normalization
+    # so a duplicate that drifted (`...\RackStack\` vs `...\RackStack`) still strips cleanly.
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $normalize = { param($p) ($p -as [string]).Trim().TrimEnd('\','/').ToLowerInvariant() }
+    $programDirNorm = & $normalize $programDir
+    $pathEntries = @($machinePath -split ';')
+    $kept = @($pathEntries | Where-Object { $_ -and ((& $normalize $_) -ne $programDirNorm) })
+    if ($kept.Count -lt @($pathEntries | Where-Object { $_ }).Count) {
+        [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'Machine')
+        Write-Host "  [x] Removed from system PATH" -ForegroundColor Gray; $removed++
+    }
+    if (Test-Path -LiteralPath $uninstallRegKey) {
+        Remove-Item -LiteralPath $uninstallRegKey -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "  [x] Programs and Features entry removed" -ForegroundColor Gray; $removed++
+    }
+    if (Test-Path -LiteralPath $programDir) {
+        Remove-Item -LiteralPath $programDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $programDir) {
+            Write-Host "  [!] $programDir could not be fully removed (files may still be in use)" -ForegroundColor Yellow
+        } else {
+            Write-Host "  [x] $programDir removed" -ForegroundColor Gray; $removed++
+        }
+    }
+    Write-Host ""
+    if ($removed -eq 0) {
+        Write-Host "  Nothing to uninstall: RackStack does not appear to be installed." -ForegroundColor Yellow
+    } else {
+        Write-Host "  RackStack uninstalled ($removed item(s) removed)." -ForegroundColor Green
+    }
+    Write-Host ""
+    Stop-Installer 0; return
+}
+
+# Where RackStack goes. It runs as administrator and takes its settings from its own folder, so
+# nobody else should be able to write there.
+$download = Get-ProtectedDirectory -SubDir 'update'
+$folder = if ($Install) { $programDir } elseif ($InstallPath) { $InstallPath } else { Get-ProtectedDirectory -SubDir 'program' }
+if (-not $download -or -not $folder) {
+    Write-Host "  ERROR: Couldn't prepare a folder that only administrators can open." -ForegroundColor Red
+    Stop-Installer 1; return
+}
+$oldConfig = 'C:\Temp\RackStack\rackstack.config.json'      # the default folder up to 1.123.1
+if (-not $InstallPath -and (Test-Path -LiteralPath $oldConfig) -and -not (Test-Path -LiteralPath (Join-Path $folder 'rackstack.config.json'))) {
+    Write-Host "  NOTE: RackStack is in $folder from now on." -ForegroundColor Yellow
+    Write-Host "  Your settings are still in $oldConfig. Anybody could change that file, so look at it before you copy it over." -ForegroundColor Yellow
+}
 
 # Retry a web call with exponential backoff. Handles transient failures and HTTP 429 rate-limit.
 function Invoke-WithRetry {
@@ -384,14 +429,12 @@ try {
         Invoke-RestMethod -Uri "https://api.github.com/repos/TheAbider/RackStack/releases/latest" -UseBasicParsing -TimeoutSec 30
     }
     $latest = $releaseInfo.tag_name        # the name "version" is taken by the switch -Version
-    $exeAsset = $releaseInfo.assets | Where-Object { $_.name -eq "RackStack.exe" } | Select-Object -First 1
-
-    if (-not $exeAsset) {
-        Write-Host "  ERROR: RackStack.exe not found in latest release." -ForegroundColor Red
+    # RackStack.zip has RackStack.exe and RackStack.ps1 in it. Up to 1.123.2, there's only an EXE with everything inside.
+    $asset = @(foreach ($name in 'RackStack.zip', 'RackStack.exe') { $releaseInfo.assets | Where-Object { $_.name -eq $name } })[0]
+    if (-not $asset) {
+        Write-Host "  ERROR: There's no RackStack.zip in the latest release." -ForegroundColor Red
         Stop-Installer 1; return
     }
-
-    $downloadUrl = $exeAsset.browser_download_url
     Write-Host "  Latest version: $latest" -ForegroundColor Green
 }
 catch {
@@ -399,33 +442,30 @@ catch {
     Stop-Installer 1; return
 }
 
-# Extract SHA256 for RackStack.exe from the release body before we download.
-# The release body contains a code-block with lines like:  <64 hex>  RackStack.exe
-# This gives us a second trust root (release body, published by the repo owner)
-# that survives an intermediary tampering with the asset download.
+# The SHA-256 from the release notes. They have a line for each file: <64 hex digits>  RackStack.zip
+# So whoever wants to slip in another file has to change two places.
 $expectedHash = $null
 if ($releaseInfo.body) {
-    $m = [regex]::Match($releaseInfo.body, '(?im)^\s*([a-f0-9]{64})\s+RackStack\.exe\s*$')
+    $m = [regex]::Match($releaseInfo.body, "(?im)^\s*([a-f0-9]{64})\s+$([regex]::Escape($asset.name))\s*$")
     if ($m.Success) { $expectedHash = $m.Groups[1].Value.ToLower() }
 }
 
 # Is this version here already? Only the hash tells: anybody can give a file any version number.
+$filePath = Join-Path $download $asset.name
 $needsDownload = $true
-if ($expectedHash -and (Test-Path -LiteralPath $exePath)) {
-    try { $needsDownload = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHash }
+if ($expectedHash -and (Test-Path -LiteralPath $filePath)) {
+    try { $needsDownload = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHash }
     catch { $needsDownload = $true }
-    if ($needsDownload) { Write-Host "  Replacing the RackStack.exe that's there with $latest" -ForegroundColor Yellow }
-    else { Write-Host "  Already up to date ($latest)" -ForegroundColor Green }
+    if (-not $needsDownload) { Write-Host "  Already downloaded ($latest)" -ForegroundColor Green }
 }
 
 # Download
 if ($needsDownload) {
-    Write-Host "  Downloading RackStack.exe ($([math]::Round($exeAsset.size / 1MB, 1)) MB)..." -ForegroundColor Gray
+    Write-Host "  Downloading $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MB)..." -ForegroundColor Gray
     try {
         Invoke-WithRetry -OperationName "Download" -Script {
-            Invoke-WebRequest -Uri $downloadUrl -OutFile $exePath -UseBasicParsing -TimeoutSec 300
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $filePath -UseBasicParsing -TimeoutSec 300
         } | Out-Null
-        Write-Host "  Downloaded to: $exePath" -ForegroundColor Green
     }
     catch {
         Write-Host "  ERROR: Download failed after retries: $_" -ForegroundColor Red
@@ -437,65 +477,59 @@ if ($needsDownload) {
     # or Get-FileHash exception. Pass -AllowUnverified to opt out (and own the risk).
     if ($expectedHash) {
         try {
-            $actualHash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
+            $actualHash = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
             if ($actualHash -ne $expectedHash) {
-                Write-Host "  ERROR: SHA256 mismatch on downloaded RackStack.exe" -ForegroundColor Red
+                Write-Host "  ERROR: SHA256 mismatch on the downloaded $($asset.name)" -ForegroundColor Red
                 Write-Host "    Expected: $expectedHash" -ForegroundColor Red
                 Write-Host "    Actual:   $actualHash" -ForegroundColor Red
-                Remove-Item -LiteralPath $exePath -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $filePath -Force -ErrorAction SilentlyContinue
                 Stop-Installer 1; return
             }
-            Write-Host "  SHA256 verified against release body." -ForegroundColor Green
+            Write-Host "  Its SHA-256 is the one in the release notes." -ForegroundColor Green
         } catch {
             if ($AllowUnverified) {
                 Write-Host "  WARNING: SHA256 verification raised an error; -AllowUnverified set, continuing: $_" -ForegroundColor Yellow
             } else {
                 Write-Host "  ERROR: SHA256 verification failed to run: $_" -ForegroundColor Red
                 Write-Host "    Pass -AllowUnverified to override (you own the risk)." -ForegroundColor Yellow
-                Remove-Item -LiteralPath $exePath -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $filePath -Force -ErrorAction SilentlyContinue
                 Stop-Installer 1; return
             }
         }
     } elseif ($AllowUnverified) {
         Write-Host "  NOTE: No SHA256 hash published in the release body, going on because of -AllowUnverified." -ForegroundColor Yellow
     } else {
-        Write-Host "  ERROR: No SHA256 hash published in this release body, so RackStack.exe is not started." -ForegroundColor Red
+        Write-Host "  ERROR: No SHA256 hash published in this release body, so RackStack is not started." -ForegroundColor Red
         Write-Host "    Re-run with -AllowUnverified to bypass (only do this if you trust your network path)." -ForegroundColor Yellow
-        Remove-Item -LiteralPath $exePath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $filePath -Force -ErrorAction SilentlyContinue
         Stop-Installer 1; return
     }
 }
 
-# -Install: copy to Program Files, add to PATH, Start Menu shortcut, register in Programs and Features, exit.
+# Put it in its place. What's there already stays if it's the same, and becomes RackStack.exe.old if not.
+try {
+    if ($asset.name -eq 'RackStack.zip') {
+        $unpacked = Get-ProtectedDirectory -SubDir 'update\unpacked'
+        if (-not $unpacked) { throw "couldn't prepare a folder that only administrators can open" }
+        Expand-Archive -LiteralPath $filePath -DestinationPath $unpacked -Force
+        $files = @{ (Join-Path $folder 'RackStack.exe') = Join-Path $unpacked 'RackStack.exe'; (Join-Path $folder 'RackStack.ps1') = Join-Path $unpacked 'RackStack.ps1' }
+    }
+    else { $files = @{ (Join-Path $folder 'RackStack.exe') = $filePath } }
+    $null = New-Item -Path $folder -ItemType Directory -Force
+    Update-ProgramFile -Files $files
+    Write-Host "  RackStack $latest is in $folder" -ForegroundColor Green
+}
+catch {
+    Write-Host "  ERROR: Couldn't put RackStack into ${folder}: $_" -ForegroundColor Red
+    Stop-Installer 1; return
+}
+$exePath = Join-Path $folder 'RackStack.exe'
+
+# -Install: it's in Program Files now. Add that to PATH, make a Start Menu shortcut, register under Programs and Features, exit.
 # The rest of the script (run-with-args) is skipped in install mode, operator will invoke the installed copy.
 if ($Install) {
     Write-Host ""
-    Write-Host "  Installing to $programDir..." -ForegroundColor Cyan
-
-    # 1. Copy EXE into Program Files.
-    # If we're upgrading an existing install, the current RackStack.exe may be running and
-    # therefore locked against overwrite/delete. Windows allows *rename* of a running EXE,
-    # so we rename the old one aside first; this doubles as the backup for -Action Rollback.
-    New-Item -Path $programDir -ItemType Directory -Force | Out-Null
-    if (Test-Path -LiteralPath $programExe) {
-        $backupName = 'RackStack.exe.old'
-        $backup = Join-Path $programDir $backupName
-        if (Test-Path -LiteralPath $backup) {
-            # Previous backup exists, move it to pending-delete so startup cleans it up
-            $pending = Join-Path $programDir 'RackStack.exe.pending-delete'
-            if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
-            try { Rename-Item -LiteralPath $backup -NewName 'RackStack.exe.pending-delete' -Force -ErrorAction Stop } catch { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
-        }
-        try {
-            Rename-Item -LiteralPath $programExe -NewName $backupName -Force -ErrorAction Stop
-        } catch {
-            Write-Host "  ERROR: Could not rename existing RackStack.exe aside: $_" -ForegroundColor Red
-            Write-Host "  Close any running RackStack processes and try again, or use -Rollback." -ForegroundColor Yellow
-            Stop-Installer 1; return
-        }
-    }
-    Copy-Item -LiteralPath $exePath -Destination $programExe -Force
-    Write-Host "  [1/4] Copied RackStack.exe (upgrade-safe rename, prior version saved as .old)" -ForegroundColor Gray
+    Write-Host "  [1/5] Copied to $programDir (a version from before is still there, for -Rollback)" -ForegroundColor Gray
 
     # 2. Add to system PATH so `RackStack` works from any admin terminal.
     # Also update the current process PATH so the operator can test without opening a new shell.
@@ -511,9 +545,9 @@ if ($Install) {
         $newPath = ($machinePath.TrimEnd(';') + ';' + $programDir).TrimStart(';')
         [Environment]::SetEnvironmentVariable('Path', $newPath, 'Machine')
         $env:Path = $env:Path.TrimEnd(';') + ';' + $programDir
-        Write-Host "  [2/4] Added to system PATH" -ForegroundColor Gray
+        Write-Host "  [2/5] Added to system PATH" -ForegroundColor Gray
     } else {
-        Write-Host "  [2/4] Already on system PATH" -ForegroundColor Gray
+        Write-Host "  [2/5] Already on system PATH" -ForegroundColor Gray
     }
 
     # 3. Start Menu shortcut (All Users)
@@ -525,9 +559,9 @@ if ($Install) {
         $shortcut.Description = "RackStack"
         $shortcut.IconLocation = $programExe
         $shortcut.Save()
-        Write-Host "  [3/4] Start Menu shortcut created" -ForegroundColor Gray
+        Write-Host "  [3/5] Start Menu shortcut created" -ForegroundColor Gray
     } catch {
-        Write-Host "  [3/4] WARNING: Start Menu shortcut failed: $_" -ForegroundColor Yellow
+        Write-Host "  [3/5] WARNING: Start Menu shortcut failed: $_" -ForegroundColor Yellow
     }
 
     # 4. Register under Programs and Features, Windows Settings > Apps will now list us.
@@ -561,7 +595,7 @@ if ($Install) {
     Set-ItemProperty -Path $uninstallRegKey -Name 'DisplayIcon'     -Value $programExe
     Set-ItemProperty -Path $uninstallRegKey -Name 'InstallLocation' -Value $programDir
     Set-ItemProperty -Path $uninstallRegKey -Name 'URLInfoAbout'    -Value 'https://github.com/TheAbider/RackStack'
-    Set-ItemProperty -Path $uninstallRegKey -Name 'EstimatedSize'   -Value ([int]((Get-Item -LiteralPath $programExe).Length / 1KB)) -Type DWord
+    Set-ItemProperty -Path $uninstallRegKey -Name 'EstimatedSize'   -Value ([int]((Get-Item -LiteralPath @($files.Keys) | Measure-Object -Property Length -Sum).Sum / 1KB)) -Type DWord
     Set-ItemProperty -Path $uninstallRegKey -Name 'NoModify'        -Value 1 -Type DWord
     Set-ItemProperty -Path $uninstallRegKey -Name 'NoRepair'        -Value 1 -Type DWord
     Set-ItemProperty -Path $uninstallRegKey -Name 'UninstallString' -Value $uninstallCmd

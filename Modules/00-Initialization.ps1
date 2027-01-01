@@ -216,9 +216,24 @@ $script:StorageBackendType = "iSCSI"
 
 # Store script path at startup (MUST be before functions for Exit-Script to work)
 $script:ScriptPath = $PSCommandPath
-if (-not $script:ScriptPath) {
-    # Compiled exe: $PSCommandPath is empty, use process path instead
-    try { $script:ScriptPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch {}
+# What an update has to replace: 'Script' is one .ps1 with everything in it
+$script:ProgramForm = 'Script'
+if ($script:ScriptPath -like '*\Modules\00-Initialization.ps1') {
+    # The separate modules, started by the RackStack.ps1 in the folder above
+    $script:ScriptPath = Join-Path (Split-Path (Split-Path $PSCommandPath)) 'RackStack.ps1'
+    $script:ProgramForm = 'Modules'
+}
+elseif (-not $script:ScriptPath) {
+    # RackStack.exe: $PSCommandPath is empty, use process path instead
+    $script:ProgramForm = ''
+    try {
+        $script:ScriptPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        # Either the script is inside, or this is the one from RackStack.zip with RackStack.ps1 next to it
+        $_program = [System.Reflection.Assembly]::GetEntryAssembly()
+        if ($_program -and $_program.GetName().Name -eq 'RackStack') {
+            $script:ProgramForm = if ($_program.GetManifestResourceNames() -contains 'RackStack.ps1') { 'OneFile' } else { 'TwoFiles' }
+        }
+    } catch {}
 }
 if (-not $script:ModuleRoot) { $script:ModuleRoot = $PSScriptRoot }
 # Compiled exe: $PSScriptRoot is empty or points elsewhere, not at the EXE folder.
@@ -232,16 +247,12 @@ if (-not $script:ModuleRoot -and $script:ScriptPath) {
 $script:ScriptVersion = "1.123.2"
 $script:ScriptStartTime = Get-Date
 
-# Post-update cleanup: UpdateSelf / Rollback leave a `.pending-delete` sibling next to RackStack.exe.
-# Windows couldn't delete the superseded EXE while it was running; now that we're a fresh process
-# from the new EXE, the pending-delete file is free of handles and can be removed.
-# We leave `.old` alone — it's the rollback backup and is retained until the next UpdateSelf.
-if ($script:ScriptPath -and $script:ScriptPath -match '\.exe$') {
-    try {
-        $_exeDir = [System.IO.Path]::GetDirectoryName($script:ScriptPath)
-        $_stale = Join-Path $_exeDir 'RackStack.exe.pending-delete'
-        if (Test-Path -LiteralPath $_stale) { Remove-Item -LiteralPath $_stale -Force -ErrorAction SilentlyContinue }
-    } catch { }
+# An update can't delete a program that's still running, so it only gives it another name (Remove-ProgramFile). Now that
+# one has ended, and this deletes it. The last version stays as RackStack.exe.old: that's the way back.
+if ($script:ProgramForm -in 'OneFile', 'TwoFiles') {
+    Get-ChildItem -LiteralPath $script:ModuleRoot -Filter '*.pending-delete' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name.StartsWith("$([System.IO.Path]::GetFileName($script:ScriptPath)).", 'OrdinalIgnoreCase') -or $_.Name -like 'RackStack.ps1.*' } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 # CLI headless mode parameters (populated from param block in monolithic/exe)

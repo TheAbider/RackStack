@@ -442,18 +442,10 @@ function Get-FileServerFile {
                 try {
                 $downloadJob = Start-Job -ScriptBlock {
                     param($url, $headersJson, $destPath)
-                    # Stream via HttpWebRequest with AllowAutoRedirect DISABLED. The previous
-                    # WebClient.DownloadFile auto-followed 3xx redirects and RESENT caller headers —
-                    # including the Cloudflare Access service token — to the redirect target on ANY
-                    # host, exfiltrating the secret. WebClient exposes no switch for this and
-                    # subclassing needs Add-Type, which can't compile the same source on both hosts
-                    # (WebClient is obsolete under .NET 5+/pwsh7 → warning-as-error, while PS 5.1's
-                    # older compiler rejects the SYSLIB0014 suppression pragma as an invalid number).
-                    # HttpWebRequest is used at RUNTIME only (obsolete = warning, never a compile
-                    # error) so it works on both hosts and lets us refuse redirects outright — a
-                    # CF-protected origin redirecting an authenticated download is anomalous; fail
-                    # closed rather than leak the token. The file grows on disk as CopyTo writes, so
-                    # the parent's size-based progress monitor is unaffected.
+                    # HttpWebRequest, because it can refuse to be sent on to another address. Others follow
+                    # along and send the headers there too, and the Cloudflare Access token is one of them.
+                    # A server that wants the token has no reason to do that, so it counts as an error.
+                    # The file grows while it's written, and the caller's progress display looks at its size.
                     $req = [System.Net.HttpWebRequest]::Create($url)
                     $req.AllowAutoRedirect = $false
                     $req.Timeout = 100000

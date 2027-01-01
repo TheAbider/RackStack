@@ -4,22 +4,26 @@
   "description": "PowerShell menus for setting up Windows servers and Hyper-V hosts",
   "homepage": "https://github.com/TheAbider/RackStack",
   "license": "MIT",
-  "url": "https://github.com/TheAbider/RackStack/releases/download/v0.0.0/RackStack.exe",
+  "url": "https://github.com/TheAbider/RackStack/releases/download/v0.0.0/RackStack.zip",
   "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "pre_install": [
+    "# The settings are next to the EXE, and each version has its own folder",
+    "$last = Get-Item \"$dir\\..\\*\\rackstack.config.json\" | Sort-Object LastWriteTime | Select-Object -Last 1",
+    "if ($last) { Copy-Item \"$($last.DirectoryName)\\*rackstack.config.json\" $dir }"
+  ],
   "bin": "RackStack.exe",
   "notes": [
-    "RackStack requires Administrator privileges and auto-elevates when launched.",
-    "First-run wizard creates rackstack.config.json next to the EXE under the scoop shims dir.",
-    "Releases are cosign-signed (Sigstore). Verify with `gh attestation verify RackStack.exe --owner TheAbider`."
+    "RackStack needs administrator rights, and asks for them when it starts.",
+    "Its settings are in rackstack.config.json, next to RackStack.exe. An update takes them along."
   ],
   "checkver": {
     "github": "https://github.com/TheAbider/RackStack"
   },
   "autoupdate": {
-    "url": "https://github.com/TheAbider/RackStack/releases/download/v$version/RackStack.exe",
+    "url": "https://github.com/TheAbider/RackStack/releases/download/v$version/RackStack.zip",
     "hash": {
       "url": "https://github.com/TheAbider/RackStack/releases/download/v$version/release-hashes.txt",
-      "regex": "(?<hash>[a-fA-F0-9]{64})\\s+RackStack\\.exe"
+      "regex": "(?<hash>[a-fA-F0-9]{64})\\s+RackStack\\.zip\\s"
     }
   }
 }

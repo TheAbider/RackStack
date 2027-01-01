@@ -4,7 +4,7 @@ RackStack ships through multiple Windows package managers in addition to
 the GitHub Releases page. This directory holds the per-channel manifests
 and submission scaffolding. All of these are live:
 
-- [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest): download `RackStack.exe` and run it as administrator
+- [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest): download `RackStack.zip`, unpack it, and start `RackStack.exe`
 - [PowerShell Gallery](https://www.powershellgallery.com/packages/RackStack): `Install-Module RackStack`
 - [Scoop](https://scoop.sh/): `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack`
 - [Chocolatey](https://community.chocolatey.org/packages/rackstack): `choco install rackstack`
@@ -20,11 +20,12 @@ The step uses Microsoft's `wingetcreate` CLI directly, not a winget
 submission Action, because the popular one pulls in an unpinned
 transitive action that the repo's SHA-pinning policy rejects.
 
-`wingetcreate update` only works for a package that already exists in
-`microsoft/winget-pkgs`. The first version, 1.123.1, went in by hand and
-is merged, so every release from here on is submitted by CI. It uses the
-repo secret `WINGET_TOKEN` (a classic Personal Access Token with the
-`public_repo` scope) for its update PRs.
+`wingetcreate update` copies the last manifest in `microsoft/winget-pkgs`
+and changes the version, the address, and the hash. So a release where
+something else changes goes in by hand, such as 1.124.0, the first one
+with `RackStack.zip`. See `winget/README.md`. CI uses the repo secret
+`WINGET_TOKEN` (a classic Personal Access Token with the `public_repo`
+scope) for its pull requests.
 
 ## Scoop
 
@@ -40,25 +41,28 @@ version, so it shows up there later than in the other channels. See
 
 ## Verification (every channel)
 
-The EXE is signed with Sigstore, and GitHub certifies which workflow
-built it (SLSA Build Level 2). Verify both with:
+Scoop, Chocolatey, and winget all download `RackStack.zip` from the
+GitHub release and check its SHA-256 hash. To check more than that after
+installing, ask GitHub which workflow built the EXE you have (SLSA Build
+Level 2):
 
 ```powershell
-# Cosign keyless signature
-$exe = (Get-Command RackStack.exe).Source
-$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
-cosign verify-blob `
-  --certificate "$exe.pem" `
-  --signature "$exe.sig" `
-  --certificate-identity-regexp $who `
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com `
-  $exe
-
-# GitHub-native attestation
-gh attestation verify RackStack.exe --owner TheAbider
+gh attestation verify (Get-Command RackStack.exe).Source --owner TheAbider
 ```
 
-The `.sig` and `.pem` files are always attached to the matching GitHub
-Release. Some package managers (scoop, chocolatey) don't download these
-alongside the binary; download them manually from the release page if
-you want to verify post-install.
+With Scoop and Chocolatey, `Get-Command` finds their small stand-in and not
+RackStack itself. `scoop prefix rackstack` shows the folder of the real
+one. With Chocolatey, it's in `C:\ProgramData\chocolatey\lib\rackstack\tools`.
+
+The zip itself is also signed with Sigstore. Its `.sig` and `.pem` files
+are on the release page:
+
+```powershell
+$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
+cosign verify-blob `
+  --certificate RackStack.zip.pem `
+  --signature RackStack.zip.sig `
+  --certificate-identity-regexp $who `
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com `
+  RackStack.zip
+```

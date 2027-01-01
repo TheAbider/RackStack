@@ -1,21 +1,25 @@
-// RackStack.exe — the native host for the RackStack PowerShell toolkit.
+// RackStack.exe: runs RackStack.ps1 in Windows PowerShell's own console host.
 //
-// This program does one thing: it starts Windows PowerShell's own console host
-// (the same engine and console UI that powershell.exe uses) and runs RackStack
-// in it. It contains no PowerShell of its own, performs no work beyond locating
-// the script and handing over, and writes nothing to disk.
+// This program does one thing: it gives the script to the same engine and the
+// same console that powershell.exe uses. It has no PowerShell of its own, does
+// nothing else, and writes nothing to disk.
 //
-// The script is embedded as a plain-text resource; it is byte-identical to the
-// monolithic .ps1 published (and Sigstore-signed) in the same release, so what
-// the EXE does can be read there.
+// There are two forms of it, both built from this file:
 //
-// Build: csc.exe from the .NET Framework 4.x that ships inside Windows — no
-// third-party compiler, wrapper, or packer. See ci.yml "Compile RackStack.exe".
+//   - In RackStack.zip it's the starter, and the script is the RackStack.ps1
+//     next to it. The starter is the same file in every release. Only the
+//     script changes, and everybody can read that.
+//   - RackStack.exe on its own has the script inside, as plain text in a
+//     resource. It's the same script as the .ps1 in the same release.
+//
+// Build: csc.exe from the .NET Framework 4 that is part of Windows. There's no
+// other compiler, wrapper, or packer. See README.md next to this file.
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Management.Automation.Runspaces;
 using Microsoft.PowerShell;
 
@@ -32,56 +36,67 @@ namespace RackStack
 {
     internal static class Launcher
     {
-        // Stamped by the build from Header.ps1's .VERSION; the placeholder never ships.
+        // The build puts the real one here. The starter has a date, because it
+        // belongs to no release.
         internal const string Version = "0.0.0.0";
 
-        // Name of the embedded resource AND of the optional sibling file used when
-        // the resource is absent (development builds).
+        // The name of the resource, and of the file next to the starter
         private const string ScriptName = "RackStack.ps1";
 
         private static int Main(string[] args)
         {
+            string script;
+            try
+            {
+                script = ReadEmbeddedScript() ?? File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ScriptName));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("RackStack can't start: " + ex.Message);
+                Console.Error.WriteLine();
+                Console.Error.WriteLine("This program needs the file " + ScriptName + " in the same folder. Both are in RackStack.zip.");
+                Console.Error.WriteLine("If you opened it right from the zip file, unpack that first.");
+                Console.Error.WriteLine("https://github.com/TheAbider/RackStack/releases/latest");
+                if (args.Length == 0)
+                {
+                    // Probably a double-click, and the window would be gone before anybody can read it
+                    Console.Error.WriteLine();
+                    Console.Error.WriteLine("Press Enter to close this window.");
+                    Console.ReadLine();
+                }
+                return 2;
+            }
+
+            // The host joins everything after -Command with spaces, so the script
+            // becomes one script block, and the arguments follow it as they would
+            // after "& { ... }" at a PowerShell prompt.
             var psArgs = new List<string>
             {
                 "-NoLogo",
                 "-NoProfile",
-                "-ExecutionPolicy", "Bypass"
+                "-ExecutionPolicy", "Bypass",
+                "-Command", "& {" + Environment.NewLine + script + Environment.NewLine + "}"
             };
-
-            string script = ReadEmbeddedScript();
-            if (script != null)
-            {
-                // The host joins everything after -Command with spaces, so the script
-                // becomes one anonymous script block and the user's arguments follow it
-                // exactly as they would after "& { ... }" at a PowerShell prompt.
-                psArgs.Add("-Command");
-                psArgs.Add("& {" + Environment.NewLine + script + Environment.NewLine + "}");
-                foreach (string a in args) psArgs.Add(QuoteForCommand(a));
-            }
-            else
-            {
-                string scriptPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ScriptName);
-                if (!File.Exists(scriptPath))
-                {
-                    Console.Error.WriteLine("RackStack: this executable carries no embedded script and no " + ScriptName + " sits next to it.");
-                    Console.Error.WriteLine("Re-download it from https://github.com/TheAbider/RackStack/releases");
-                    return 2;
-                }
-                psArgs.Add("-File");
-                psArgs.Add(scriptPath);
-                psArgs.AddRange(args);
-            }
+            foreach (string a in args) psArgs.Add(QuoteForCommand(a));
 
             try
             {
-                return ConsoleShell.Start(RunspaceConfiguration.Create(), string.Empty, string.Empty, psArgs.ToArray());
+                return Start(psArgs.ToArray());
             }
             catch (FileNotFoundException ex)
             {
-                Console.Error.WriteLine("RackStack: Windows PowerShell 5.1 (Windows Management Framework 5.1) is required but was not found.");
+                Console.Error.WriteLine("RackStack needs Windows PowerShell 5.1 (Windows Management Framework 5.1), and it isn't here.");
                 Console.Error.WriteLine(ex.Message);
                 return 3;
             }
+        }
+
+        // On its own, because Windows looks for PowerShell when this method starts.
+        // In Main, that would be too early to catch the error.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Start(string[] psArgs)
+        {
+            return ConsoleShell.Start(RunspaceConfiguration.Create(), string.Empty, string.Empty, psArgs);
         }
 
         private static string ReadEmbeddedScript()
@@ -93,8 +108,9 @@ namespace RackStack
             }
         }
 
-        // Parameter names (-Action, -Silent) must stay bare so PowerShell binds them;
-        // everything else is single-quoted so spaces and special characters survive.
+        // Parameter names (-Action, -Silent) have to stay bare so PowerShell
+        // recognizes them. Everything else goes into single quotes, so spaces and
+        // special characters survive.
         private static string QuoteForCommand(string a)
         {
             bool looksLikeParameter = a.Length > 1 && a[0] == '-'

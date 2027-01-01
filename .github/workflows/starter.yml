@@ -1,0 +1,65 @@
+name: Starter
+
+# Builds the RackStack.exe that goes into RackStack.zip. It only starts the
+# RackStack.ps1 next to it, and it's the same file in every release. So this runs
+# by hand, and only after dist/launcher has changed:
+#
+#   1. Put a new version (the date) into dist/launcher/starter.json and run this.
+#      It makes a draft release with the EXE.
+#   2. Look at the EXE, put its hash into starter.json, and publish the draft,
+#      but not as the latest release: gh release edit starter-<version>
+#      --draft=false --latest=false
+#
+# The release job in ci.yml takes the EXE from there and checks its hash.
+on:
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write          # create the draft release
+      id-token: write          # build provenance
+      attestations: write      # build provenance
+      artifact-metadata: write # build provenance
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        id: build
+        run: |
+          $ver = (Get-Content dist/launcher/starter.json -Raw | ConvertFrom-Json).version
+          New-Item -Path out -ItemType Directory | Out-Null
+          ./dist/launcher/Build-Launcher.ps1 -Out out/RackStack.exe -Version "$ver.0"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/RackStack.exe
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = '${{ steps.build.outputs.version }}'
+          $hash = (Get-FileHash out/RackStack.exe -Algorithm SHA256).Hash.ToLower()
+          $notes = @"
+          This is the small program in ``RackStack.zip`` that starts ``RackStack.ps1``. It's the same file in every release, so it's built once and kept here.
+
+          To use RackStack, take the [latest release](https://github.com/$env:GITHUB_REPOSITORY/releases/latest).
+
+          ``````
+          $hash  RackStack.exe
+          ``````
+          "@
+          gh release create "starter-$ver" out/RackStack.exe --draft --latest=false --target $env:GITHUB_SHA --title "Starter $ver" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw "gh ended with $LASTEXITCODE" }
+          "Starter $ver, SHA-256 ``$hash``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -327,16 +327,11 @@ function Get-InstalledExePath {
     return $null
 }
 
-# Resolve the published SHA-256 for a release asset from the hash manifest in the release body.
+# The SHA-256 of a release file, from the list in the release notes, or $null if it isn't in there. Callers treat
+# $null as "don't install": the file would run as administrator.
 #
-# The manifest lines carry the ORIGINAL filename ("RackStack v1.2.3.ps1"), while GitHub serves
-# the asset under a rewritten name with whitespace collapsed to dots ("RackStack.v1.2.3.ps1").
-# Matching the raw asset name against the manifest therefore never hit on the .ps1 path, which
-# silently disabled integrity verification for script self-updates. Both sides are normalized to
-# one space/dot spelling so either form resolves to the other.
-#
-# Returns the uppercase hash, or $null when the asset has no manifest entry. Callers MUST treat
-# $null as "refuse to install" — the payload this guards is executed with elevation.
+# The list has the names as they were, and GitHub puts dots where a file name has spaces: "RackStack v1.2.3.ps1" is
+# served as "RackStack.v1.2.3.ps1". So both are compared with dots.
 function Get-ReleaseAssetHash {
     param (
         [Parameter(Mandatory = $true)]
@@ -348,22 +343,163 @@ function Get-ReleaseAssetHash {
         [string]$AssetName
     )
 
-    if ([string]::IsNullOrWhiteSpace($ReleaseBody)) { return $null }
-
-    $assetHashKey = $AssetName -replace '[\s.]', '.'
-    foreach ($manifestLine in ($ReleaseBody -split "`n")) {
-        if ($manifestLine -match '([0-9a-fA-F]{64})\s+(\S.*?)\s*$') {
-            $regexMatches = $matches
-            if (($regexMatches[2] -replace '[\s.]', '.') -ieq $assetHashKey) {
-                return $regexMatches[1].ToUpper()
-            }
-        }
+    $wanted = $AssetName -replace '\s', '.'
+    foreach ($line in ($ReleaseBody -split "`n")) {
+        if ($line -match '(?<![0-9a-fA-F])([0-9a-fA-F]{64})\s+(\S.*?)\s*$' -and ($matches[2] -replace '\s', '.') -eq $wanted) { return $matches[1].ToUpper() }
     }
-
     return $null
 }
 
-# Function to download and install an update from a GitHub release
+# Downloads a file of a release into a folder that only administrators can open, and compares its SHA-256 with the one
+# in the release notes. Returns the path, or nothing after saying why.
+function Get-ReleaseFile {
+    param (
+        [Parameter(Mandatory = $true)][object]$Release,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+
+    $path = $null
+    try {
+        $asset = @($Release.assets | Where-Object { ($_.name -replace '\s', '.') -eq ($Name -replace '\s', '.') })[0]
+        if (-not $asset) { throw "this release has no $Name" }
+        $expected = Get-ReleaseAssetHash -ReleaseBody "$($Release.body)" -AssetName $Name
+        if (-not $expected) { throw "the release notes have no SHA-256 for $Name, so nobody can tell if the file is right" }
+
+        # This one says itself what's wrong
+        $path = New-ProtectedFilePath -SubDir 'update' -FileName $Name
+        if (-not $path) { return }
+        Write-OutputColor "  Downloading $Name ($([math]::Round($asset.size / 1MB, 1)) MB)..." -color "Info"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $path -UseBasicParsing -TimeoutSec 300 -ErrorAction Stop
+        $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actual -ne $expected) { throw "the SHA-256 of the download is $actual, but the release notes say $expected" }
+        Write-OutputColor "  Its SHA-256 is the one in the release notes." -color "Success"
+        return $path
+    }
+    catch {
+        if ($path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        Write-OutputColor "  Not updated: $($_.Exception.Message)" -color "Error"
+        if ($Release.html_url) { Write-OutputColor "  The release: $($Release.html_url)" -color "Info" }
+    }
+}
+
+# Deletes a file that no update needs any more. Windows doesn't delete a program that's still running, so that one only
+# gets another name, and the next start of RackStack deletes it.
+function Remove-ProgramFile {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    catch { Rename-Item -LiteralPath $Path -NewName "$(Split-Path $Path -Leaf).$([guid]::NewGuid().ToString('N').Substring(0, 8)).pending-delete" -Force -ErrorAction Stop }
+}
+
+# Puts new files in the place of old ones: @{ 'C:\Tools\RackStack.exe' = <the new file> }. Windows lets a program that's
+# running be renamed, but not replaced. So the old file becomes RackStack.exe.old, and that's also the way back. If
+# anything goes wrong, the old files are back in their place, and the error goes on to the caller.
+function Update-ProgramFile {
+    param([Parameter(Mandatory = $true)][hashtable]$Files)
+
+    # Only the ones that differ: the RackStack.exe of RackStack.zip is the same in every release
+    $hashes = @{}
+    foreach ($file in $Files.Keys) {
+        $hash = (Get-FileHash -LiteralPath $Files[$file] -Algorithm SHA256 -ErrorAction Stop).Hash
+        if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { $hashes[$file] = $hash }
+    }
+    if ($hashes.Count -eq 0) { return }
+    # The way back is one step long, so nothing may be left of the update before this one
+    foreach ($file in $Files.Keys) { Remove-ProgramFile -Path "$file.old" }
+
+    $changed = @()
+    try {
+        foreach ($file in $hashes.Keys) {
+            if (Test-Path -LiteralPath $file) { Rename-Item -LiteralPath $file -NewName "$(Split-Path $file -Leaf).old" -Force -ErrorAction Stop }
+            $changed += $file
+            # Not moved: a file takes its permissions along, and in the folder it comes from, only administrators have any
+            Copy-Item -LiteralPath $Files[$file] -Destination $file -Force -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hashes[$file]) { throw "$file isn't the new file" }
+        }
+    }
+    catch {
+        $why = $_
+        foreach ($file in $changed) {
+            try {
+                Remove-ProgramFile -Path $file
+                if (Test-Path -LiteralPath "$file.old") { Rename-Item -LiteralPath "$file.old" -NewName (Split-Path $file -Leaf) -Force -ErrorAction Stop }
+            }
+            catch { Write-OutputColor "  The old version is still there as $file.old. Take the .old away to use it again." -color "Warning" }
+        }
+        throw $why
+    }
+}
+
+# The way back after an update: every file that has a .old gets replaced by it. $false if there's none.
+function Restore-ProgramFile {
+    param([Parameter(Mandatory = $true)][string]$Folder)
+
+    $names = @('RackStack.exe', 'RackStack.ps1' | Where-Object { Test-Path -LiteralPath (Join-Path $Folder "$_.old") })
+    foreach ($name in $names) {
+        Remove-ProgramFile -Path (Join-Path $Folder $name)
+        Rename-Item -LiteralPath (Join-Path $Folder "$name.old") -NewName $name -Force -ErrorAction Stop
+    }
+    return $names.Count -gt 0
+}
+
+# The version of the RackStack in a folder. The RackStack.exe of RackStack.zip has a date as its version, because it's the
+# same one in every release. Then it's the script that knows.
+function Get-ProgramVersion {
+    param([Parameter(Mandatory = $true)][string]$Folder)
+
+    $exeVersion = [version](Get-Item -LiteralPath (Join-Path $Folder 'RackStack.exe') -ErrorAction Stop).VersionInfo.FileVersion
+    if ($exeVersion.Major -lt 2000) { return $exeVersion.ToString(3) }
+    $script = Get-Content -LiteralPath (Join-Path $Folder 'RackStack.ps1') -TotalCount 100 -ErrorAction Stop | Out-String
+    if ($script -match '\.VERSION\s+(\d+\.\d+\.\d+)') { return $matches[1] }
+    throw "there's no version in the RackStack.ps1 in $Folder"
+}
+
+# The two files of RackStack.zip and where they go, for Update-ProgramFile. Nothing if the download isn't right.
+function Get-ReleasePackage {
+    param (
+        [Parameter(Mandatory = $true)][object]$Release,
+        # The RackStack.exe to update
+        [Parameter(Mandatory = $true)][string]$Exe
+    )
+
+    $zip = Get-ReleaseFile -Release $Release -Name 'RackStack.zip'
+    if (-not $zip) { return }
+    $folder = Get-ProtectedDirectory -SubDir 'update\unpacked'
+    if (-not $folder) { throw "couldn't prepare a folder that only administrators can open" }
+    Expand-Archive -LiteralPath $zip -DestinationPath $folder -Force -ErrorAction Stop
+    return @{
+        $Exe = Join-Path $folder 'RackStack.exe'
+        (Join-Path (Split-Path $Exe) 'RackStack.ps1') = Join-Path $folder 'RackStack.ps1'
+    }
+}
+
+# What Windows shows under Apps about the copy in Program Files
+function Set-InstalledVersion {
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
+    try {
+        $folder = Split-Path (Get-InstalledExePath)
+        $size = (Get-Item -Path (Join-Path $folder '*') -Include 'RackStack.exe', 'RackStack.ps1' -ErrorAction Stop | Measure-Object -Property Length -Sum).Sum
+        Set-ItemProperty -Path $key -Name 'DisplayVersion' -Value (Get-ProgramVersion -Folder $folder) -ErrorAction Stop
+        Set-ItemProperty -Path $key -Name 'EstimatedSize' -Value ([int]($size / 1KB)) -Type DWord -ErrorAction Stop
+    }
+    catch { Write-OutputColor "  Windows still shows the other version under Apps: $($_.Exception.Message)" -color "Warning" }
+}
+
+# Updates the copy in Program Files. It gets the two files of RackStack.zip, also if it was one EXE with the script inside.
+# $false if the download isn't right.
+function Update-InstalledProgram {
+    param([Parameter(Mandatory = $true)][object]$Release)
+
+    $files = Get-ReleasePackage -Release $Release -Exe (Get-InstalledExePath)
+    if (-not $files) { return $false }
+    Update-ProgramFile -Files $files
+    Set-InstalledVersion
+    return $true
+}
+
+# The menus' update: downloads the new version, puts it in the place of this one, and starts it
 function Install-ScriptUpdate {
     param (
         [Parameter(Mandatory)]
@@ -373,243 +509,68 @@ function Install-ScriptUpdate {
 
     if (Test-DryRunStop 'installing an update') { return }
 
-    $remoteVersion = $Release.tag_name -replace '^v', ''
-    $isExe = $script:ScriptPath -like "*.exe"
-    $scriptDir = Split-Path $script:ScriptPath
-    $scriptName = Split-Path $script:ScriptPath -Leaf
-
-    # Find the right asset to download.
-    #
-    # GitHub rewrites whitespace to dots in release asset names: the artifact published as
-    # "RackStack v1.2.3.ps1" is stored and served as "RackStack.v1.2.3.ps1". An exact-string
-    # match on the spaced name therefore NEVER hit for the .ps1 path — it always fell through
-    # to the wildcard below, which in turn left $asset.name in the dotted form and broke the
-    # SHA256 manifest lookup further down. Compare on a space/dot-normalized key instead.
-    $assetName = if ($isExe) { "RackStack.exe" } else { "RackStack v$remoteVersion.ps1" }
-    $assetKey = $assetName -replace '[\s.]', '.'
-    $asset = $Release.assets | Where-Object { ($_.name -replace '[\s.]', '.') -ieq $assetKey }
-
-    # Fallback: try wildcard match if exact name not found
-    if (-not $asset) {
-        if ($isExe) {
-            Write-OutputColor "  No .exe found in release assets." -color "Warning"
-            Write-OutputColor "  Looking for .ps1 alternative..." -color "Info"
-        }
-        $asset = $Release.assets | Where-Object { $_.name -like "RackStack*.ps1" } | Select-Object -First 1
-    }
-
-    if (-not $asset) {
-        Write-OutputColor "  No downloadable asset found in this release." -color "Error"
-        Write-OutputColor "  Visit: $($Release.html_url)" -color "Info"
-        return
-    }
-
-    Write-OutputColor "  Downloading $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MB)..." -color "Info"
-
-    # Sanitize the asset name before composing the temp file path. Even though GitHub
-    # asset names go through the release UI, a forged response or a name containing
-    # `..\` / `/` / null byte could write outside its folder. Strip path separators
-    # and reject obviously malformed names.
-    $safeAssetName = [string]$asset.name
-    if ($safeAssetName -match '[\\/]|\.\.|`0' -or [string]::IsNullOrWhiteSpace($safeAssetName)) {
-        Write-OutputColor "  Refusing to download asset with suspicious name: '$safeAssetName'" -color "Error"
-        return
-    }
-    $safeAssetName = $safeAssetName -replace '[^\w\.\-]', '_'
-    # It replaces the running program, so it's downloaded, checked and kept where only administrators can write.
-    $tempPath = New-ProtectedFilePath -SubDir 'update' -FileName "RackStack_update_$safeAssetName"
-    if (-not $tempPath) { return }
-
+    $version = $Release.tag_name -replace '^v'
     try {
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tempPath -UseBasicParsing -ErrorAction Stop
-        Write-OutputColor "  Download complete." -color "Success"
-    }
-    catch {
-        Write-OutputColor "  Download failed: $($_.Exception.Message)" -color "Error"
-        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-        return
-    }
-
-    # Verify the download is not empty
-    if (-not (Test-Path -LiteralPath $tempPath) -or (Get-Item -LiteralPath $tempPath).Length -lt 1000) {
-        Write-OutputColor "  Downloaded file appears invalid." -color "Error"
-        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-        return
-    }
-
-    # SHA256 integrity verification. $null means the asset has no manifest entry, which is
-    # treated as a hard refusal below — never as "skip the check".
-    $expectedHash = Get-ReleaseAssetHash -ReleaseBody ([string]$Release.body) -AssetName $asset.name
-
-    if ($expectedHash) {
-        Write-OutputColor "  Verifying SHA256 integrity..." -color "Info"
-        # Initialize so a fallback-path failure can't leave a stale $actualHash from an outer
-        # scope (or pre-loop iteration) that spuriously compares equal to $expectedHash.
-        $actualHash = $null
-        try {
-            $actualHash = (Get-FileHash -Path $tempPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToUpper()
-        }
-        catch {
-            # Fallback for environments where Get-FileHash is unavailable
-            $sha256 = $null
-            $stream = $null
-            try {
-                $sha256 = [System.Security.Cryptography.SHA256]::Create()
-                $stream = [System.IO.File]::OpenRead($tempPath)
-                $hashBytes = $sha256.ComputeHash($stream)
-                $actualHash = ($hashBytes | ForEach-Object { $_.ToString("X2") }) -join ""
-            }
-            catch {
-                # Both paths failed (file locked by AV, no read permission, etc) — refuse to run.
-                Write-OutputColor "  SHA256 hash could not be computed: $($_.Exception.Message)" -color "Error"
-                Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-                return
-            }
-            finally {
-                if ($stream) { $stream.Close() }
-                if ($sha256) { $sha256.Dispose() }
-            }
-        }
-
-        if ($null -eq $actualHash -or [string]::IsNullOrWhiteSpace($actualHash)) {
-            Write-OutputColor "  SHA256 hash compute returned empty — refusing unverified install." -color "Error"
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-            return
-        }
-
-        if ($actualHash -eq $expectedHash) {
-            $hashDisplay = if ($actualHash.Length -ge 16) { $actualHash.Substring(0,16) + "..." } else { $actualHash }
-            Write-OutputColor "  SHA256 verified: $hashDisplay" -color "Success"
+        $installed = Get-InstalledExePath
+        if ($installed -and $script:ScriptPath -eq $installed) {
+            if (-not (Update-InstalledProgram -Release $Release)) { return }
         }
         else {
-            Write-OutputColor "  SHA256 MISMATCH - download may be corrupted or tampered with!" -color "Error"
-            Write-OutputColor "  Expected: $expectedHash" -color "Error"
-            Write-OutputColor "  Actual:   $actualHash" -color "Error"
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-            return
+            $name = switch ($script:ProgramForm) { 'OneFile' { 'RackStack.exe' } 'Script' { "RackStack v$version.ps1" } }
+            if ($script:ProgramForm -eq 'TwoFiles') { $files = Get-ReleasePackage -Release $Release -Exe $script:ScriptPath }
+            elseif ($name) {
+                $new = Get-ReleaseFile -Release $Release -Name $name
+                $files = if ($new) { @{ $script:ScriptPath = $new } }
+            }
+            else { throw 'this copy runs from its separate modules. Get the new ones with "git pull", or download a release' }
+            if (-not $files) { return }
+            Update-ProgramFile -Files $files
         }
     }
-    else {
-        # Fail closed. This function copies the payload over the running script (or stages it for
-        # the EXE replace) and relaunches with elevation, so an update whose integrity cannot be
-        # established must not be installed. Previously this warned and continued, which meant a
-        # manifest-lookup failure degraded silently into an unverified self-update.
-        Write-OutputColor "  SHA256 hash not found in release notes — refusing to install an unverified update." -color "Error"
-        Write-OutputColor "  Download and verify manually from: $($Release.html_url)" -color "Info"
-        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+    catch {
+        Write-OutputColor "  Not updated: $($_.Exception.Message)" -color "Error"
+        Write-OutputColor "  The release: $($Release.html_url)" -color "Info"
         return
     }
 
-    if ($isExe) {
-        # EXE self-update: write a helper batch script that replaces the exe after we exit.
-        $targetPath = $script:ScriptPath
-
-        # Sanitize paths for batch file injection prevention:
-        # Remove characters that could escape quoting in cmd.exe (& | < > ^ " %)
-        $safeTempPath = $tempPath -replace '[&|<>^"%]', '_'
-        $safeTargetPath = $targetPath -replace '[&|<>^"%]', '_'
-        # If sanitization changed the paths, abort — don't create a broken batch
-        if ($safeTempPath -ne $tempPath -or $safeTargetPath -ne $targetPath) {
-            Write-OutputColor "  ERROR: File paths contain characters unsafe for batch update." -color "Error"
-            Write-OutputColor "  Move RackStack to a path without special characters (& | < > ^ `" %)." -color "Error"
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-            return
-        }
-        # Embed the expected hash in the batch so the post-sleep move only proceeds if the
-        # file STILL matches, as a second safeguard beside the protected folder. Uses certutil,
-        # which ships on every supported Windows. The batch runs as administrator too, so it's
-        # kept in the same folder.
-        $batchPath = Join-Path (Split-Path -Parent $tempPath) "RackStack_update_$([System.IO.Path]::GetRandomFileName()).cmd"
-        $batchContent = @"
-@echo off
-echo Updating $($script:ToolName)...
-timeout /t 5 /nobreak >nul
-rem Re-verify SHA256 right before the move — TOCTOU defense.
-rem certutil prints 3 lines; the header and footer both contain ':' so findstr /v ":"
-rem removes them, leaving ONLY the hex hash line. Do NOT skip it (the old "skip=1" skipped
-rem the hash itself, leaving ACTUAL empty so the compare always failed and the EXE never
-rem got replaced — i.e. the update silently refused and never restarted). for /f also
-rem skips blank lines, so the first iteration is the hash regardless of stray blank lines.
-for /f "tokens=*" %%H in ('certutil -hashfile "$tempPath" SHA256 ^| findstr /v ":"') do (
-    set "ACTUAL=%%H"
-    goto :hashed
-)
-:hashed
-set "ACTUAL=%ACTUAL: =%"
-if /i not "%ACTUAL%"=="$expectedHash" (
-    echo SHA256 mismatch after stage — refusing to replace EXE.
-    del "$tempPath" >nul 2>&1
-    timeout /t 5 /nobreak >nul
-    del "%~f0"
-    goto :eof
-)
-move /y "$tempPath" "$targetPath" >nul 2>&1
-if errorlevel 1 (
-    echo Retry 1 - waiting for file lock to release...
-    timeout /t 5 /nobreak >nul
-    move /y "$tempPath" "$targetPath" >nul 2>&1
-)
-if errorlevel 1 (
-    echo Retry 2 - final attempt...
-    timeout /t 10 /nobreak >nul
-    move /y "$tempPath" "$targetPath" >nul 2>&1
-)
-if errorlevel 1 (
-    echo Update failed - could not replace file.
-    del "$tempPath" >nul 2>&1
-    timeout /t 5 /nobreak >nul
-    goto :eof
-)
-echo Update complete. Restarting...
-start "" "$targetPath"
-del "%~f0"
-"@
-        [System.IO.File]::WriteAllText($batchPath, $batchContent)
-
-        Write-OutputColor "" -color "Info"
-        Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
-        Write-OutputColor "  │$("  Update ready! RackStack will restart automatically.".PadRight(72))│" -color "Success"
-        Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
-        Write-OutputColor "" -color "Info"
-        if (-not $Auto) {
-            Write-OutputColor "  Press Enter to apply update and restart..." -color "Info"
-            Read-Host
-        }
-
-        try {
-            Start-Process cmd.exe -ArgumentList "/c `"$batchPath`"" -WindowStyle Hidden -ErrorAction Stop
-        }
-        catch {
-            Remove-Item -LiteralPath $batchPath -Force -ErrorAction SilentlyContinue
-            Write-OutputColor "  Failed to launch update process: $_" -color "Error"
-            Write-PressEnter
-            return
-        }
-        [Environment]::Exit(0)
+    Write-OutputColor "" -color "Info"
+    Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
+    Write-OutputColor "  │$("  Updated to v$version. RackStack starts again now.".PadRight(72))│" -color "Success"
+    Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
+    Write-OutputColor "" -color "Info"
+    if ($Auto) { Start-Sleep -Seconds 2 } else { Write-PressEnter }
+    try {
+        $again = Get-RestartCommand
+        Start-Process @again -ErrorAction Stop
     }
-    else {
-        # PS1 self-update: replace the script file directly
-        $targetPath = $script:ScriptPath
-        try {
-            Copy-Item -LiteralPath $tempPath -Destination $targetPath -Force -ErrorAction Stop
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-            Write-OutputColor "" -color "Info"
-            Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
-            Write-OutputColor "  │$("  Updated to v$remoteVersion! Restarting...".PadRight(72))│" -color "Success"
-            Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
-            Start-Sleep -Seconds 2
-            Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$targetPath`"" -Verb RunAs
-            [Environment]::Exit(0)
-        }
-        catch {
-            # If the running script is locked, save alongside it
-            $newPath = Join-Path $scriptDir "RackStack v$remoteVersion.ps1"
-            Copy-Item -LiteralPath $tempPath -Destination $newPath -Force
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-            Write-OutputColor "  Could not replace running script." -color "Warning"
-            Write-OutputColor "  New version saved as: $newPath" -color "Info"
-        }
+    catch {
+        Write-OutputColor "  Couldn't start it: $($_.Exception.Message)" -color "Error"
+        Write-OutputColor "  Close RackStack and start it again to use the new version." -color "Info"
+        return
     }
+    exit 0
+}
+
+# The updater of 1.123.2 moved the new RackStack.exe here from a folder that only administrators can open, and a file takes
+# its permissions along. So nobody else could start it any more, not even to be asked for administrator rights. This gives
+# it the permissions of its folder again. A file that somebody set permissions for stays as it is.
+function Repair-ProgramPermission {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        # Administrators and SYSTEM. Only the tests pass this one.
+        [string[]]$TrustedSid = @('S-1-5-32-544', 'S-1-5-18')
+    )
+
+    try {
+        $rules = @((Get-Acl -LiteralPath $Path -ErrorAction Stop).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+        $others = @($rules | Where-Object { -not $_.IsInherited -or $_.IdentityReference.Value -notin $TrustedSid })
+        if ($rules.Count -eq 0 -or $others.Count -gt 0) { return }
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($false, $false)
+        $file = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($PSVersionTable.PSVersion.Major -lt 6) { $file.SetAccessControl($acl) } else { [System.IO.FileSystemAclExtensions]::SetAccessControl($file, $acl) }
+    }
+    catch { Write-OutputColor "  Couldn't repair the permissions of ${Path}: $($_.Exception.Message)" -color "Debug" }
 }
 
 # Function to check if computer name exists in Active Directory

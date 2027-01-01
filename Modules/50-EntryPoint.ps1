@@ -158,14 +158,17 @@ function Get-RestartCommand {
 }
 
 function Assert-Elevation {
-    if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")) {
+    # These two only tell something about RackStack, so anybody may ask
+    $onlyTells = $script:CLIVersion -or $script:CLIListActions
+    if (-not $onlyTells -and -not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")) {
         if ($script:NonInteractive -and $script:CLIOutputFormat -eq 'JSON' -and -not $script:CLIOutputFile) {
             [Console]::Error.WriteLine("ERROR: -OutputFormat JSON needs a console that runs as administrator. The result of a second one can't come back to this one.")
-            [Environment]::Exit(1)
+            exit 1
         }
-        Write-RackStackError -Code "RS-1001"
-        $elevationFailed = $false
+        $exitCode = 1
         try {
+            # With UAC turned off, Windows doesn't ask and starts it without these rights again, and that one would do the same
+            if ($env:RACKSTACK_ASKED) { throw "Windows started RackStack without administrator rights, although it asked for them" }
             # No way in for a second command through -Config: Get-RestartCommand refuses quotes, and these
             # characters have no business in there either.
             if ($script:CLIConfig -and ($script:CLIConfig -match '["`;&|]')) {
@@ -179,28 +182,30 @@ function Assert-Elevation {
             if ($script:CLISilent)  { $cliArgs += '-Silent' }
             if ($script:CLIQuiet)   { $cliArgs += '-Quiet' }
             if ($script:CLIStream)  { $cliArgs += '-Stream' }
-            if ($script:CLIVersion) { $cliArgs += '-Version' }
-            if ($script:CLIListActions) { $cliArgs += '-ListActions' }
             if ('OutputFormat' -in $script:CLIGiven) { $cliArgs += @('-OutputFormat', $script:CLIOutputFormat) }
             # The new one starts in another folder
             if ($script:CLIOutputFile) { $cliArgs += @('-OutputFile', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($script:CLIOutputFile)) }
 
-            # The EXE asks for administrator rights by itself, so it only gets here when UAC is off or
-            # something started it around its manifest.
+            # The EXE doesn't ask by itself. Antivirus programs don't trust one that does and then runs a script.
+            Write-OutputColor "  RackStack needs administrator rights. Windows asks you for them now." -color "Info"
+            $env:RACKSTACK_ASKED = '1'
             $again = Get-RestartCommand -Arguments $cliArgs
-            Start-Process @again -Verb RunAs -ErrorAction Stop
+            # Whoever starts an action from a script wants to know how it went. The menus are in the new window.
+            $started = Start-Process @again -Verb RunAs -PassThru -Wait:([bool]$script:NonInteractive) -ErrorAction Stop
+            $exitCode = if ($script:NonInteractive) { [int]$started.ExitCode } else { 0 }
         }
         catch {
-            Write-OutputColor "  Failed to elevate: $_" -color "Error"
-            Write-OutputColor "  Please right-click and 'Run as Administrator'." -color "Warning"
+            Write-RackStackError -Code "RS-1001" -Detail "$_"
+            Write-OutputColor "  Right-click RackStack and choose 'Run as administrator', or sign in as an administrator." -color "Warning"
             if (-not $script:NonInteractive) { Read-Host "  Press Enter to exit" }
-            $elevationFailed = $true
         }
-        [Environment]::Exit($(if ($elevationFailed) { 1 } else { 0 }))
+        exit $exitCode
     }
     else {
-        # Size and maximize console window before any output
-        Initialize-ConsoleWindow
+        if (-not $onlyTells) {
+            # Size and maximize console window before any output
+            Initialize-ConsoleWindow
+        }
 
         # A plain start with batch_config.json next to the tool sets up the server from that, without the
         # menus. Not any earlier: batch mode needs functions from modules that load after this one.
@@ -248,7 +253,7 @@ function Write-CLIOutput {
                 $why = $_.Exception
                 while ($why.InnerException) { $why = $why.InnerException }
                 [Console]::Error.WriteLine("ERROR: Can't write to $($script:CLIOutputFile): $($why.Message)")
-                [Environment]::Exit(1)
+                exit 1
             }
         }
     }
@@ -315,7 +320,7 @@ function Exit-CLIAction {
                 Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Success = $ok
             } | ConvertTo-Json)
         }
-        [Environment]::Exit([int](-not $ok))
+        exit ([int](-not $ok))
     }
 }
 
@@ -326,46 +331,11 @@ function Start-Tool {
     # This ends the program
     if ($BatchFile) { Start-BatchFile -Path $BatchFile -Pause:(-not $script:CLISilent) }
 
-    # Start transcript logging
-    $transcriptStarted = Start-ScriptTranscript
-    if ($transcriptStarted -and $script:TranscriptPath) {
-        Write-OutputColor "Transcript logging to: $($script:TranscriptPath)" -color "Debug"
-    }
-
-    # Clean up old transcripts (older than 30 days)
-    Remove-OldTranscripts -DaysToKeep 30
-
-    Write-OutputColor "  Script is running with elevated privileges." -color "Success"
-
-    # Only for the menus: an action has its settings already, somebody else's saved session is none of its
-    # business, and an update would start RackStack again without it.
-    if (-not $script:NonInteractive) {
-        # Check for session to restore (v2.8.0)
-        $null = Restore-SessionState
-
-        # Load environment defaults and custom licenses from rackstack.config.json
-        Import-Defaults
-
-        # Silent update check (non-blocking, 5s timeout)
-        Test-StartupUpdateCheck
-
-        # Auto-update: if enabled and update available, install without prompting
-        if ($script:AutoUpdate -and $script:UpdateAvailable -and $script:LatestRelease) {
-            Write-OutputColor "  Auto-update enabled. Installing v$($script:LatestVersion)..." -color "Info"
-            try {
-                Install-ScriptUpdate -Release $script:LatestRelease -Auto
-            }
-            catch {
-                Write-OutputColor "  Auto-update failed: $($_.Exception.Message)" -color "Warning"
-            }
-        }
-    }
-
-    # CLI quick flags: -Version and -ListActions exit immediately
+    # These two end it too, and there's nothing about the server to log
     if ($script:CLIVersion) {
         if ($script:CLIOutputFormat -eq 'JSON') { Write-Output (@{ Tool = $script:ToolFullName; Version = $script:ScriptVersion } | ConvertTo-Json) }
         else { Write-Output "$($script:ToolFullName) v$($script:ScriptVersion)" }
-        [Environment]::Exit(0)
+        exit 0
     }
     if ($script:CLIListActions) {
         $actionList = @(
@@ -537,8 +507,8 @@ function Start-Tool {
             @{ Action = 'RotateExports';    Description = 'Delete old exports: -Config <folder>,<how many to keep of each server>' }
             @{ Action = 'SelfTest';         Description = 'Tool self-diagnostic (modules, version, defaults, FileServer)' }
             @{ Action = 'CheckForUpdate';   Description = 'Compare running version to latest GitHub release (exit 2 if newer)' }
-            @{ Action = 'UpdateSelf';       Description = 'In-place upgrade of the installed EXE (SHA256-verified, atomic swap)' }
-            @{ Action = 'Rollback';         Description = 'Restore the previous version from the .old backup after UpdateSelf' }
+            @{ Action = 'UpdateSelf';       Description = 'Update the installed RackStack to the latest release, after checking its SHA-256' }
+            @{ Action = 'Rollback';         Description = 'Bring back the version from before the last update' }
             @{ Action = 'ScheduleUpdateCheck'; Description = 'Register a weekly scheduled task that runs CheckForUpdate and writes JSON to disk' }
             @{ Action = 'ExportLogs';       Description = 'Bundle transcripts + session state + env snapshot into a support zip' }
             @{ Action = 'Dashboard';        Description = 'Serve HealthDashboard as HTML + JSON via HttpListener (default 127.0.0.1:8080)' }
@@ -580,7 +550,42 @@ function Start-Tool {
                 Write-OutputColor "  $($a.Action.PadRight(22)) $($a.Description)" -color "Info"
             }
         }
-        [Environment]::Exit(0)
+        exit 0
+    }
+    # Start transcript logging
+    $transcriptStarted = Start-ScriptTranscript
+    if ($transcriptStarted -and $script:TranscriptPath) {
+        Write-OutputColor "Transcript logging to: $($script:TranscriptPath)" -color "Debug"
+    }
+
+    # Clean up old transcripts (older than 30 days)
+    Remove-OldTranscripts -DaysToKeep 30
+
+    Write-OutputColor "  Script is running with elevated privileges." -color "Success"
+    if ($script:ProgramForm -in 'OneFile', 'TwoFiles') { Repair-ProgramPermission -Path $script:ScriptPath }
+
+    # Only for the menus: an action has its settings already, somebody else's saved session is none of its
+    # business, and an update would start RackStack again without it.
+    if (-not $script:NonInteractive) {
+        # Check for session to restore (v2.8.0)
+        $null = Restore-SessionState
+
+        # Load environment defaults and custom licenses from rackstack.config.json
+        Import-Defaults
+
+        # Silent update check (non-blocking, 5s timeout)
+        Test-StartupUpdateCheck
+
+        # Auto-update: if enabled and update available, install without prompting
+        if ($script:AutoUpdate -and $script:UpdateAvailable -and $script:LatestRelease) {
+            Write-OutputColor "  Auto-update enabled. Installing v$($script:LatestVersion)..." -color "Info"
+            try {
+                Install-ScriptUpdate -Release $script:LatestRelease -Auto
+            }
+            catch {
+                Write-OutputColor "  Auto-update failed: $($_.Exception.Message)" -color "Warning"
+            }
+        }
     }
 
     # CLI headless mode: dispatch action instead of interactive menu
@@ -673,7 +678,7 @@ function Invoke-CLIAction {
             $validProfiles = @('Light', 'Standard', 'Aggressive')
             if ($script:CLIProfile -notin $validProfiles) {
                 Write-OutputColor "  ERROR: Invalid cleanup profile '$($script:CLIProfile)'. Valid: $($validProfiles -join ', ')" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             switch ($script:CLIProfile) {
                 'Light'      { Invoke-QuickClean }
@@ -867,14 +872,14 @@ function Invoke-CLIAction {
                 }
             } catch {
                 Write-OutputColor "  Network dependency map failed: $_" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'SLAReport' {
             $periodDays = if ($script:CLIConfig) { $script:CLIConfig -as [int] } else { 30 }
             if ($periodDays -lt 1) {
                 Write-OutputColor "  ERROR: -Config has to be a number of days, such as 90." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             Write-OutputColor "  Calculating SLA report for last $periodDays days..." -color "Info"
             Write-OutputColor "" -color "Info"
@@ -950,7 +955,7 @@ function Invoke-CLIAction {
                 }
             } catch {
                 Write-OutputColor "  SLA report failed: $_" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'Validate' {
@@ -960,7 +965,7 @@ function Invoke-CLIAction {
                 Write-OutputColor "    Step 1: RackStack.exe -Action Validate -Config pre" -color "Info"
                 Write-OutputColor "    Step 2: (make your changes)" -color "Info"
                 Write-OutputColor "    Step 3: RackStack.exe -Action Validate -Config post" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
             $validateMode = $script:CLIConfig.Trim().ToLower()
             $validateDir = Join-Path $script:AppConfigDir "validate"
@@ -985,13 +990,13 @@ function Invoke-CLIAction {
                         }
                     } catch {
                         Write-OutputColor "  Failed to save pre-change baseline: $_" -color "Error"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
                 }
                 'post' {
                     if (-not (Test-Path -LiteralPath $preFile)) {
                         Write-OutputColor "  ERROR: No pre-change baseline found. Run -Action Validate -Config pre first." -color "Error"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
                     Write-OutputColor "  Capturing post-change baseline..." -color "Info"
                     try {
@@ -1029,12 +1034,12 @@ function Invoke-CLIAction {
                         }
                     } catch {
                         Write-OutputColor "  Validation failed: $_" -color "Error"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
                 }
                 default {
                     Write-OutputColor "  ERROR: Invalid mode '$validateMode'. Use 'pre' or 'post'." -color "Error"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
         }
@@ -1065,26 +1070,26 @@ function Invoke-CLIAction {
                     }
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                 }
-                if ($failCount -gt 0) { [Environment]::Exit(1) }
+                if ($failCount -gt 0) { exit 1 }
             } catch {
                 Write-OutputColor "  Readiness check failed: $_" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'BaselineDiff' {
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Action BaselineDiff requires -Config 'path1,path2'" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             $paths = $script:CLIConfig -split ','
             if ($paths.Count -ne 2) {
                 Write-OutputColor "  ERROR: Provide two baseline paths separated by comma." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             $path1 = $paths[0].Trim().Trim('"')
             $path2 = $paths[1].Trim().Trim('"')
-            if (-not (Test-Path -LiteralPath $path1)) { Write-OutputColor "  ERROR: File not found: $path1" -color "Error"; [Environment]::Exit(1) }
-            if (-not (Test-Path -LiteralPath $path2)) { Write-OutputColor "  ERROR: File not found: $path2" -color "Error"; [Environment]::Exit(1) }
+            if (-not (Test-Path -LiteralPath $path1)) { Write-OutputColor "  ERROR: File not found: $path1" -color "Error"; exit 1 }
+            if (-not (Test-Path -LiteralPath $path2)) { Write-OutputColor "  ERROR: File not found: $path2" -color "Error"; exit 1 }
             try {
                 $diffResult = Compare-DriftHistory -Baseline1Path $path1 -Baseline2Path $path2
                 if ($null -eq $diffResult) { throw "the two files could not be compared" }
@@ -1106,22 +1111,22 @@ function Invoke-CLIAction {
                     }
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                 }
-                if ($diffResult.HasChanges) { [Environment]::Exit(1) }
+                if ($diffResult.HasChanges) { exit 1 }
             } catch {
                 Write-OutputColor "  BaselineDiff failed: $_" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'RotateExports' {
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Action RotateExports requires -Config 'directory,keepCount'" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             $parts = $script:CLIConfig -split ','
             $exportDir = $parts[0].Trim().Trim('"')
             $keepCount = if ($parts.Count -ge 2) { $parts[1].Trim() -as [int] } else { 30 }
-            if ($keepCount -lt 1) { Write-OutputColor "  ERROR: How many to keep has to be a number from 1 up, not '$($parts[1].Trim())'." -color "Error"; [Environment]::Exit(1) }
-            if (-not (Test-Path -LiteralPath $exportDir)) { Write-OutputColor "  ERROR: Directory not found: $exportDir" -color "Error"; [Environment]::Exit(1) }
+            if ($keepCount -lt 1) { Write-OutputColor "  ERROR: How many to keep has to be a number from 1 up, not '$($parts[1].Trim())'." -color "Error"; exit 1 }
+            if (-not (Test-Path -LiteralPath $exportDir)) { Write-OutputColor "  ERROR: Directory not found: $exportDir" -color "Error"; exit 1 }
             try {
                 $rotResult = Invoke-ExportRotation -OutputDir $exportDir -KeepCount $keepCount
                 Write-OutputColor "  Export rotation complete: $($rotResult.Removed) removed, $($rotResult.Kept) kept" -color "Success"
@@ -1136,180 +1141,67 @@ function Invoke-CLIAction {
                 }
             } catch {
                 Write-OutputColor "  RotateExports failed: $_" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'UpdateSelf' {
-            # In-place update of the installed RackStack.exe. Uses the fact that Windows allows
-            # renaming a running EXE (even though it forbids deletion) to atomically swap in the
-            # new binary while the current process keeps running from the renamed handle.
-            #
-            # Steps:
-            #   1. Require the install registry entry — UpdateSelf only makes sense for -Install'd copies
-            #   2. Query GitHub Releases for the latest tag; abort if already latest
-            #   3. Download latest RackStack.exe to a staging dir
-            #   4. Verify SHA256 against the release body
-            #   5. If a .old exists from a previous update, move it to .pending-delete (startup cleans it)
-            #   6. Rename primary RackStack.exe -> RackStack.exe.old (backup for -Action Rollback)
-            #   7. Copy the staging EXE to the primary name
-            #   8. Update the Programs and Features DisplayVersion + EstimatedSize
-            $installedRegKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
-            if (-not (Test-Path -LiteralPath $installedRegKey)) {
-                Write-OutputColor "  UpdateSelf requires a prior -Install. Current version is not registered under Programs and Features." -color "Error"
-                Write-OutputColor "  Install with:  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1) -replace '^\uFEFF')) -Install" -color "Info"
-                [Environment]::Exit(1)
+            # Updates the copy that -Install put into Program Files. It can be this one: see Update-ProgramFile.
+            $exe = Get-InstalledExePath
+            if (-not $exe) {
+                Write-OutputColor "  There's no installed RackStack on this server to update." -color "Error"
+                Write-OutputColor "  How to install it: https://github.com/TheAbider/RackStack#install" -color "Info"
+                exit 1
             }
-            $installProps = Get-ItemProperty -Path $installedRegKey -ErrorAction SilentlyContinue
-            $installLoc = $installProps.InstallLocation
-            if (-not $installLoc -or -not (Test-Path -LiteralPath $installLoc)) {
-                Write-OutputColor "  InstallLocation from registry is missing or not present: $installLoc" -color "Error"
-                [Environment]::Exit(1)
-            }
-            $targetExe   = Join-Path $installLoc 'RackStack.exe'
-            $backupExe   = "$targetExe.old"
-            $purgedExe   = "$targetExe.pending-delete"
-
-            Write-OutputColor "  Checking for updates..." -color "Info"
+            $result = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'UpdateSelf'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Success = $false }
             try {
+                Write-OutputColor "  Looking for a new version..." -color "Info"
                 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-                $api = 'https://api.github.com/repos/TheAbider/RackStack/releases/latest'
-                $hdrs = @{ 'User-Agent' = "$($script:ToolName)/$($script:ScriptVersion)" }
-                $release = Invoke-RestMethod -Uri $api -Headers $hdrs -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop
-                $latestTag = [string]$release.tag_name
-                $latestVer = $latestTag -replace '^v', ''
-
-                # Bail out if already on latest (or ahead)
-                try {
-                    $cur = [version]($script:ScriptVersion -replace '[^\d.]')
-                    $lat = [version]($latestVer -replace '[^\d.]')
-                    if ($lat -le $cur) {
-                        Write-OutputColor "  Already on latest version ($($script:ScriptVersion))." -color "Success"
-                        if ($script:CLIOutputFormat -eq 'JSON') {
-                            Write-Output (@{ Tool=$script:ToolFullName; Version=$script:ScriptVersion; Action='UpdateSelf'; Timestamp=(Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname=$env:COMPUTERNAME; Success=$true; UpdateApplied=$false; Reason='already-latest' } | ConvertTo-Json -Depth 10 -Compress)
-                        }
-                        [Environment]::Exit(0)
-                    }
-                } catch { }
-
-                $exeAsset = $release.assets | Where-Object { $_.name -eq 'RackStack.exe' } | Select-Object -First 1
-                if (-not $exeAsset) {
-                    Write-OutputColor "  No RackStack.exe asset in release $latestTag." -color "Error"
-                    [Environment]::Exit(1)
+                $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/TheAbider/RackStack/releases/latest' -Headers @{ 'User-Agent' = "$($script:ToolName)/$($script:ScriptVersion)" } -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop
+                $latest = [version]($release.tag_name -replace '^v')
+                $installedVersion = Get-ProgramVersion -Folder (Split-Path $exe)
+                if ($latest -le [version]$installedVersion) {
+                    Write-OutputColor "  The installed $installedVersion is the latest version." -color "Success"
+                    $result.Success = $true
+                    $result += @{ UpdateApplied = $false; Reason = 'already-latest' }
                 }
-
-                # Parse SHA256 from release body (same trust root as Install-RackStack.ps1 bootstrap)
-                $expectedHash = $null
-                if ($release.body) {
-                    $m = [regex]::Match($release.body, '(?im)^\s*([a-f0-9]{64})\s+RackStack\.exe\s*$')
-                    if ($m.Success) { $expectedHash = $m.Groups[1].Value.ToLower() }
+                else {
+                    # It says itself what's wrong with a download
+                    if (-not (Update-InstalledProgram -Release $release)) { exit 1 }
+                    Write-OutputColor "" -color "Info"
+                    Write-OutputColor "  Updated $installedVersion -> $latest. The next start is the new version." -color "Success"
+                    Write-OutputColor "  Back to the old one: RackStack -Action Rollback" -color "Debug"
+                    $result.Success = $true
+                    $result += @{ PreviousVersion = $installedVersion; NewVersion = "$latest"; InstallLocation = (Split-Path $exe); UpdatedExe = $exe; UpdateApplied = $true }
                 }
-
-                # Downloaded and checked where only administrators can write, so nobody can swap it in between.
-                $stageExe = New-ProtectedFilePath -SubDir 'update' -FileName 'RackStack.exe'
-                if (-not $stageExe) { [Environment]::Exit(1) }
-                Write-OutputColor "  Downloading $latestTag ($([math]::Round($exeAsset.size / 1MB, 1)) MB)..." -color "Info"
-                Invoke-WebRequest -Uri $exeAsset.browser_download_url -OutFile $stageExe -UseBasicParsing -TimeoutSec 300 -ErrorAction Stop
-
-                if ($expectedHash) {
-                    $actual = (Get-FileHash -LiteralPath $stageExe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
-                    if ($actual -ne $expectedHash) {
-                        Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
-                        Write-OutputColor "  SHA256 mismatch — aborting update (expected $expectedHash, got $actual)" -color "Error"
-                        [Environment]::Exit(1)
-                    }
-                    Write-OutputColor "  SHA256 verified." -color "Success"
-                } else {
-                    # Fail closed, matching Install-RackStack.ps1's bootstrap policy: refusal is the
-                    # default outcome of any verification failure, including a missing manifest entry.
-                    # This replaces the running EXE, so an update whose integrity cannot be
-                    # established must not be installed. (The interactive updater in 35-Utilities
-                    # had the same fail-open shape and was fixed in v1.122.1.)
-                    Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
-                    Write-OutputColor "  No SHA256 for RackStack.exe in the release body — refusing to install an unverified update." -color "Error"
-                    Write-OutputColor "  Download and verify manually from: https://github.com/TheAbider/RackStack/releases/tag/$latestTag" -color "Info"
-                    [Environment]::Exit(1)
-                }
-
-                # If a previous .old still exists (user ran UpdateSelf twice without launching in between),
-                # rename it out of the way so the startup cleanup can purge it next boot
-                if (Test-Path -LiteralPath $backupExe) {
-                    if (Test-Path -LiteralPath $purgedExe) { Remove-Item -LiteralPath $purgedExe -Force -ErrorAction SilentlyContinue }
-                    try { Rename-Item -LiteralPath $backupExe -NewName ([System.IO.Path]::GetFileName($purgedExe)) -Force -ErrorAction Stop } catch { }
-                }
-                # Rename current EXE to .old (Windows allows this even though the EXE is running)
-                Rename-Item -LiteralPath $targetExe -NewName 'RackStack.exe.old' -Force -ErrorAction Stop
-                # Copy new EXE into place
-                Copy-Item -LiteralPath $stageExe -Destination $targetExe -Force -ErrorAction Stop
-                Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
-
-                # Update registry DisplayVersion + EstimatedSize so Programs and Features reflects the new state
-                try {
-                    Set-ItemProperty -Path $installedRegKey -Name 'DisplayVersion' -Value $latestVer -ErrorAction Stop
-                    Set-ItemProperty -Path $installedRegKey -Name 'EstimatedSize'  -Value ([int]((Get-Item -LiteralPath $targetExe).Length / 1KB)) -Type DWord -ErrorAction Stop
-                } catch {
-                    Write-OutputColor "  Update applied but registry refresh failed: $($_.Exception.Message)" -color "Warning"
-                }
-
-                Write-OutputColor "" -color "Info"
-                Write-OutputColor "  Updated $($script:ScriptVersion) -> $latestVer" -color "Success"
-                Write-OutputColor "  Relaunch to pick up the new version." -color "Info"
-                Write-OutputColor "  Rollback if needed: RackStack -Action Rollback" -color "Debug"
-
-                if ($script:CLIOutputFormat -eq 'JSON') {
-                    $jsonResult = @{
-                        Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'UpdateSelf'
-                        Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME
-                        PreviousVersion = $script:ScriptVersion; NewVersion = $latestVer
-                        InstallLocation = $installLoc; UpdatedExe = $targetExe
-                        Success = $true; UpdateApplied = $true
-                    }
-                    Write-Output ($jsonResult | ConvertTo-Json -Depth 10 -Compress)
-                }
-            } catch {
-                Write-OutputColor "  UpdateSelf failed: $($_.Exception.Message)" -color "Error"
-                if ($script:CLIOutputFormat -eq 'JSON') {
-                    Write-Output (@{ Tool=$script:ToolFullName; Version=$script:ScriptVersion; Action='UpdateSelf'; Timestamp=(Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname=$env:COMPUTERNAME; Success=$false; Error=$_.Exception.Message } | ConvertTo-Json -Depth 10 -Compress)
-                }
-                [Environment]::Exit(1)
             }
+            catch {
+                Write-OutputColor "  Not updated: $($_.Exception.Message)" -color "Error"
+                $result += @{ Error = $_.Exception.Message }
+            }
+            if ($script:CLIOutputFormat -eq 'JSON') { Write-Output ($result | ConvertTo-Json -Depth 10 -Compress) }
+            if (-not $result.Success) { exit 1 }
         }
         'Rollback' {
-            # Restore the previous version from RackStack.exe.old.
-            # Strategy: rename current EXE to .pending-delete (startup cleanup will purge it next boot),
-            # then rename .old back to the primary name. Windows allows both renames on a running EXE.
-            $installedRegKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
-            if (-not (Test-Path -LiteralPath $installedRegKey)) {
-                Write-OutputColor "  Rollback requires a prior -Install." -color "Error"
-                [Environment]::Exit(1)
+            # Takes back what the last update did to the installed copy
+            $installedExe = Get-InstalledExePath
+            if (-not $installedExe) {
+                Write-OutputColor "  There's no installed RackStack on this server." -color "Error"
+                exit 1
             }
-            $installLoc = (Get-ItemProperty -Path $installedRegKey -ErrorAction SilentlyContinue).InstallLocation
-            $targetExe = Join-Path $installLoc 'RackStack.exe'
-            $backupExe = "$targetExe.old"
-            $purgedExe = "$targetExe.pending-delete"
-            if (-not (Test-Path -LiteralPath $backupExe)) {
-                Write-OutputColor "  No backup found ($backupExe). Run -Action UpdateSelf first to create a backup." -color "Error"
-                [Environment]::Exit(1)
-            }
+            $installLoc = Split-Path $installedExe
             try {
-                if (Test-Path -LiteralPath $purgedExe) { Remove-Item -LiteralPath $purgedExe -Force -ErrorAction SilentlyContinue }
-                Rename-Item -LiteralPath $targetExe -NewName 'RackStack.exe.pending-delete' -Force -ErrorAction Stop
-                Rename-Item -LiteralPath $backupExe -NewName 'RackStack.exe' -Force -ErrorAction Stop
-
-                # Try to refresh the registry version from the rolled-back EXE
-                try {
-                    $rolledBackVer = (Get-Item -LiteralPath $targetExe -ErrorAction Stop).VersionInfo.FileVersion
-                    if ($rolledBackVer) {
-                        Set-ItemProperty -Path $installedRegKey -Name 'DisplayVersion' -Value $rolledBackVer -ErrorAction SilentlyContinue
-                    }
-                } catch { }
-
-                Write-OutputColor "  Rolled back. Relaunch to run the previous version." -color "Success"
+                if (-not (Restore-ProgramFile -Folder $installLoc)) {
+                    Write-OutputColor "  There's no older version in $installLoc. An update leaves one there." -color "Error"
+                    exit 1
+                }
+                Set-InstalledVersion
+                Write-OutputColor "  The version from before the last update is back. The next start uses it." -color "Success"
                 if ($script:CLIOutputFormat -eq 'JSON') {
                     Write-Output (@{ Tool=$script:ToolFullName; Version=$script:ScriptVersion; Action='Rollback'; Timestamp=(Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname=$env:COMPUTERNAME; Success=$true; InstallLocation=$installLoc } | ConvertTo-Json -Depth 10 -Compress)
                 }
             } catch {
                 Write-OutputColor "  Rollback failed: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'ScheduleUpdateCheck' {
@@ -1319,13 +1211,13 @@ function Invoke-CLIAction {
             $installedRegKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
             if (-not (Test-Path -LiteralPath $installedRegKey)) {
                 Write-OutputColor "  ScheduleUpdateCheck requires a prior -Install (needs a stable EXE path)." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             $installLoc = (Get-ItemProperty -Path $installedRegKey -ErrorAction SilentlyContinue).InstallLocation
             $installedExe = Get-InstalledExePath
             if (-not $installedExe) {
                 Write-OutputColor "  ERROR: There's no RackStack.exe in $installLoc" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             # Validate $installLoc against shell metacharacters before embedding in any command
             # string. HKLM\...\Uninstall\RackStack\InstallLocation is admin-only by default DACL,
@@ -1339,7 +1231,7 @@ function Invoke-CLIAction {
             if ($installLoc -match '["`&|<>^%()]' -or $installLoc -match '\.\.[\\/]' -or $installLoc -match '[\x00-\x1F]') {
                 Write-OutputColor "  ScheduleUpdateCheck: InstallLocation '$installLoc' contains unsafe characters." -color "Error"
                 Write-OutputColor "  Refusing to register scheduled task. Re-install via Install-RackStack to a clean path." -color "Warning"
-                [Environment]::Exit(1)
+                exit 1
             }
             $taskName = "$($script:ToolName)_UpdateCheck"
             $outputJsonPath = Join-Path $script:TempPath "$($script:ToolName)_UpdateCheck.json"
@@ -1349,7 +1241,7 @@ function Invoke-CLIAction {
             # poison this path with quote characters to break out of the cmd arg).
             if ($outputJsonPath -match '["`&|<>^%()]' -or $outputJsonPath -match '[\x00-\x1F]') {
                 Write-OutputColor "  ScheduleUpdateCheck: output path '$outputJsonPath' contains unsafe characters." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             # Use cmd.exe redirection so the EXE's stdout JSON lands on disk. Both paths
             # validated above; cmd embedding is safe with the guard.
@@ -1374,7 +1266,7 @@ function Invoke-CLIAction {
                 }
             } catch {
                 Write-OutputColor "  ScheduleUpdateCheck failed: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'History' {
@@ -1391,13 +1283,13 @@ function Invoke-CLIAction {
                 if ($script:CLIOutputFormat -eq 'JSON') {
                     Write-Output (@{ Tool=$script:ToolFullName; Version=$script:ScriptVersion; Action='History'; Timestamp=(Get-Date -Format 'o'); Hostname=$env:COMPUTERNAME; Success=$true; Count=0; Entries=@() } | ConvertTo-Json -Compress -Depth 10)
                 }
-                [Environment]::Exit(0)
+                exit 0
             }
             # ACL safety: refuse to display history that a non-admin could have tampered with.
             if (-not (Test-RackStackStateFileAcl -Path $historyPath)) {
                 Write-OutputColor "  REFUSING to read history: $historyPath has been written by a non-admin principal." -color "Error"
                 Write-OutputColor "  Delete the file and re-run to start fresh." -color "Warning"
-                [Environment]::Exit(1)
+                exit 1
             }
             $entries = @()
             try {
@@ -1405,7 +1297,7 @@ function Invoke-CLIAction {
                 if ($raw) { $entries = @((ConvertFrom-Json -InputObject $raw -ErrorAction Stop)) }
             } catch {
                 Write-OutputColor "  Could not parse history file: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             # Show newest first, limit to N
             $entries = @($entries)
@@ -1441,14 +1333,14 @@ function Invoke-CLIAction {
             # flows back correctly instead of being swallowed by this dispatcher.
             if (-not $script:CLIConfig -or $script:CLIConfig -notmatch '^\d+$') {
                 Write-OutputColor "  ERROR: -Action Replay requires -Config <index>  (1 = most recent; see -Action History)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             $idx = [int]$script:CLIConfig
             $stateDir = Get-RackStackSecureStateDir
             $historyPath = if ($stateDir) { Join-Path $stateDir "$($script:ToolName)-ActionHistory.json" } else { $null }
             if (-not $historyPath -or -not (Test-Path -LiteralPath $historyPath)) {
                 Write-OutputColor "  No history at $historyPath — nothing to replay." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             # ACL safety: a non-admin who can write to the history file could plant entries
             # that influence which Action / Tier / Config the next admin Replay invocation
@@ -1456,18 +1348,18 @@ function Invoke-CLIAction {
             if (-not (Test-RackStackStateFileAcl -Path $historyPath)) {
                 Write-OutputColor "  REFUSING to replay: $historyPath has been written by a non-admin principal." -color "Error"
                 Write-OutputColor "  This is a privilege-escalation guard. Delete the file and re-run if you trust its origin." -color "Warning"
-                [Environment]::Exit(1)
+                exit 1
             }
             try {
                 $entries = @((ConvertFrom-Json -InputObject (Get-Content -LiteralPath $historyPath -Raw)))
             } catch {
                 Write-OutputColor "  History file unreadable: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
-            if ($entries.Count -eq 0) { Write-OutputColor "  History is empty." -color "Error"; [Environment]::Exit(1) }
+            if ($entries.Count -eq 0) { Write-OutputColor "  History is empty." -color "Error"; exit 1 }
             if ($idx -lt 1 -or $idx -gt $entries.Count) {
                 Write-OutputColor "  Index out of range: $idx (have 1-$($entries.Count))" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             # Newest is last element; 1-based index from newest means count - idx
             $target = $entries[$entries.Count - $idx]
@@ -1484,10 +1376,10 @@ function Invoke-CLIAction {
             try {
                 $again = Get-RestartCommand -Arguments $argList
                 $p = Start-Process @again -Wait -PassThru -NoNewWindow -ErrorAction Stop
-                [Environment]::Exit($p.ExitCode)
+                exit $p.ExitCode
             } catch {
                 Write-OutputColor "  Replay failed: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'Dashboard' {
@@ -1514,12 +1406,12 @@ function Invoke-CLIAction {
                     $port = [int]$cfg
                 } else {
                     Write-OutputColor "  ERROR: -Config must be 'port' or 'host:port' (got '$cfg')" -color "Error"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
             if ($port -lt 1 -or $port -gt 65535) {
                 Write-OutputColor "  ERROR: port out of range: $port" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $prefix = if ($bindHost -in @('*', '0.0.0.0')) { "http://+:$port/" } else { "http://${bindHost}:$port/" }
@@ -1530,7 +1422,7 @@ function Invoke-CLIAction {
             } catch {
                 Write-OutputColor "  Failed to bind $prefix - $($_.Exception.Message)" -color "Error"
                 Write-OutputColor "  If this is a wildcard/external bind, run: netsh http add urlacl url=$prefix user=Everyone" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             # Defense-in-depth timeouts so a slow/half-open client can't stall the loop.
@@ -1773,7 +1665,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10 -Compress)
                 }
 
-                if ($updateAvailable) { [Environment]::Exit(2) }
+                if ($updateAvailable) { exit 2 }
             } catch {
                 Write-OutputColor "  CheckForUpdate failed: $($_.Exception.Message)" -color "Error"
                 if ($script:CLIOutputFormat -eq 'JSON') {
@@ -1784,7 +1676,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     Write-Output ($errJson | ConvertTo-Json -Depth 10 -Compress)
                 }
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'ExportLogs' {
@@ -1796,7 +1688,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 try { New-Item -Path $exportDir -ItemType Directory -Force -ErrorAction Stop | Out-Null }
                 catch {
                     Write-OutputColor "  ERROR: Export directory not creatable: $exportDir" -color "Error"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
             $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -1881,7 +1773,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ExportLogs failed: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             } finally {
                 if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
             }
@@ -2009,7 +1901,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10 -Compress)
             }
 
-            if ($failed -gt 0) { [Environment]::Exit(1) }
+            if ($failed -gt 0) { exit 1 }
         }
         'AzureArcEnroll' {
             # Onboard this server to Azure Arc. Config (tenant, subscription,
@@ -2033,7 +1925,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            [Environment]::Exit([int](-not $arcOk))
+            exit ([int](-not $arcOk))
         }
         'DefenderEndpointOnboard' {
             # Onboard this server to Microsoft Defender for Endpoint by running
@@ -2055,7 +1947,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            [Environment]::Exit([int](-not $mdeOk))
+            exit ([int](-not $mdeOk))
         }
         'WSUSSetup' {
             # Stand up a WSUS update server end-to-end: install the role, run
@@ -2088,7 +1980,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            [Environment]::Exit([int](-not $wsusOk))
+            exit ([int](-not $wsusOk))
         }
         'ADCSSetup' {
             # Headless AD CS setup installs the role only. Configuring the
@@ -2116,7 +2008,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            [Environment]::Exit([int](-not $adcsRole))
+            exit ([int](-not $adcsRole))
         }
         'StorageMigrationSetup' {
             # Install the Storage Migration Service orchestrator role, and the
@@ -2146,7 +2038,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            [Environment]::Exit([int](-not $smsRole))
+            exit ([int](-not $smsRole))
         }
         'GPOBackup' {
             # Back up all GPOs (+per-GPO reports +manifest) to -Config <folder>,
@@ -2174,7 +2066,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             # Read-only CIS L1 (subset) compliance scan; exit 1 when grade < C (pct < 70).
             $cisPct = 0
             Start-CISScan | ForEach-Object { if ($_ -is [string]) { $_ } else { $cisPct = $_ } }
-            [Environment]::Exit([int]($cisPct -lt 70))
+            exit ([int]($cisPct -lt 70))
         }
         'SIEMStatus' {
             # Read-only SIEM forwarder readiness (JSON-aware).
@@ -2235,11 +2127,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
         'Batch' {
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Action Batch requires -Config <path>" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Config file not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             Start-BatchFile -Path $script:CLIConfig
         }
@@ -2398,7 +2290,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } else {
                 Write-OutputColor "  Failed to capture performance snapshot." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'DriftCheck' {
@@ -2408,7 +2300,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $driftResults = Compare-ConfigurationDrift -ProfilePath $script:CLIConfig
                 if ($null -eq $driftResults) {
                     Write-OutputColor "  Failed to load baseline." -color "Error"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
                 Show-DriftReport -DriftResults $driftResults
                 $driftCount = @($driftResults.Keys | Where-Object { -not $driftResults[$_].Match }).Count
@@ -2437,7 +2329,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                 }
-                if ($driftCount -gt 0) { [Environment]::Exit(1) }
+                if ($driftCount -gt 0) { exit 1 }
             } else {
                 # No baseline — capture current state
                 Write-OutputColor "  Capturing server baseline..." -color "Info"
@@ -2460,7 +2352,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                 } else {
                     Write-OutputColor "  Failed to capture baseline." -color "Error"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
         }
@@ -2498,11 +2390,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config <baseline.json> is required for Remediate." -color "Error"
                 Write-OutputColor "  Usage: RackStack.exe -Action Remediate -Config <path>" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Config file not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  Remediating drift against: $($script:CLIConfig)" -color "Info"
@@ -2511,7 +2403,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             if ($null -eq $remediationResult) {
                 Write-OutputColor "  Remediation failed." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Show-RemediationReport -Result $remediationResult
@@ -2548,17 +2440,17 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if ($remediationResult.RebootRequired) {
                 $script:RebootNeeded = $true
             }
-            if ($remediationResult.Failed -gt 0) { [Environment]::Exit(1) }
+            if ($remediationResult.Failed -gt 0) { exit 1 }
         }
         'Aggregate' {
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config <path> is required for Aggregate." -color "Error"
                 Write-OutputColor "  Provide a directory of JSON files or a single JSON array file." -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Path not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  Aggregating fleet reports from: $($script:CLIConfig)" -color "Info"
@@ -2567,7 +2459,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             if ($null -eq $aggResult) {
                 Write-OutputColor "  Aggregation failed — no valid reports found." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Show-FleetAggregateReport -Result $aggResult
@@ -2591,14 +2483,14 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config is required for Compare." -color "Error"
                 Write-OutputColor "  Usage: RackStack.exe -Action Compare -Config `"fileA.json,fileB.json`"" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $comparePaths = @($script:CLIConfig -split ',', 2)
             if ($comparePaths.Count -lt 2) {
                 Write-OutputColor "  ERROR: Compare requires two file paths separated by comma." -color "Error"
                 Write-OutputColor "  Usage: -Config `"path\fileA.json,path\fileB.json`"" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $pathA = $comparePaths[0].Trim()
@@ -2606,11 +2498,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             if (-not (Test-Path -LiteralPath $pathA)) {
                 Write-OutputColor "  ERROR: File not found: $pathA" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $pathB)) {
                 Write-OutputColor "  ERROR: File not found: $pathB" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  Comparing: $(Split-Path $pathA -Leaf) vs $(Split-Path $pathB -Leaf)" -color "Info"
@@ -2620,7 +2512,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             if ($null -eq $compareResult) {
                 Write-OutputColor "  Comparison failed." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Show-FleetCompareReport -Result $compareResult
@@ -2657,7 +2549,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($invalid.Count -gt 0) {
                     Write-OutputColor "  ERROR: Unknown Export section(s): $($invalid -join ', ')" -color "Error"
                     Write-OutputColor "  Valid sections: $($exportAllSections -join ', ')" -color "Info"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
                 $exportSections = $requested
             }
@@ -2979,18 +2871,18 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($exportSections -contains 'Events') { $jsonResult.Events = @{ TimeWindowHours = 24; Critical = $exportEvtCritical; Error = $exportEvtError; TopSources = $exportEvtSources; Items = $exportEvtItems } }
                 if ($exportSections -contains 'Network') { $jsonResult.Network = @{ Total = $exportNetItems.Count; Up = $exportNetUp; Down = $exportNetDown; NICErrors = $exportNetNicErrors; Adapters = $exportNetItems } }
                 if ($script:CLIOutputFormat -eq 'JSON') { Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-                if ($exportDir -and -not (Save-Export -OutputDir $exportDir -ExportData $jsonResult)) { [Environment]::Exit(1) }
+                if ($exportDir -and -not (Save-Export -OutputDir $exportDir -ExportData $jsonResult)) { exit 1 }
             }
         }
         'Trend' {
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config <path> is required for Trend." -color "Error"
                 Write-OutputColor "  Provide a directory containing snapshot JSON files." -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Path not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  Analyzing performance trends from: $($script:CLIConfig)" -color "Info"
@@ -2999,7 +2891,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             if ($null -eq $trendResult) {
                 Write-OutputColor "  Trend analysis failed." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Show-FleetTrendReport -Result $trendResult
@@ -3121,7 +3013,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  ERROR: Invalid report type '$reportType'." -color "Error"
                 Write-OutputColor "  Valid types: $($validTypes -join ', ')" -color "Info"
                 Write-OutputColor "  Usage: -Action ReportHTML -Config Health|Readiness|Trend" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -3173,7 +3065,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Sort-Object LocalPort)
             } catch {
                 Write-OutputColor "  Could not query TCP connections: $_" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $portList = [System.Collections.Generic.List[object]]::new()
@@ -3514,7 +3406,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             }
 
             if ($svcMisconfigured -gt 0) {
-                [Environment]::Exit(1)
+                exit 1
             }
         }
         'EventAudit' {
@@ -3736,14 +3628,14 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         Write-OutputColor "  Format: -Config ""C:\ExportDir,Daily""" -color "Info"
                         Write-OutputColor "  Frequencies: Hourly, Daily, Weekly" -color "Info"
                         Write-OutputColor "  Optional sections: -Config ""C:\ExportDir,Daily,Health,Inventory""" -color "Info"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
 
                     $parts = @($script:CLIConfig -split ',' | ForEach-Object { $_.Trim() })
                     if ($parts.Count -lt 2) {
                         Write-OutputColor "  ERROR: -Config must include output directory and frequency." -color "Error"
                         Write-OutputColor "  Example: -Config ""C:\Exports,Daily""" -color "Info"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
 
                     $exportDir = $parts[0]
@@ -3751,7 +3643,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     $validFreqs = @('Hourly', 'Daily', 'Weekly')
                     if ($freq -notin $validFreqs) {
                         Write-OutputColor "  ERROR: Invalid frequency '$freq'. Must be: $($validFreqs -join ', ')" -color "Error"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
 
                     $sectionFilter = $null
@@ -3762,7 +3654,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         if ($invalidSec.Count -gt 0) {
                             Write-OutputColor "  ERROR: Unknown section(s): $($invalidSec -join ', ')" -color "Error"
                             Write-OutputColor "  Valid: $($exportAllSections -join ', ')" -color "Info"
-                            [Environment]::Exit(1)
+                            exit 1
                         }
                         $sectionFilter = $reqSections -join ','
                     }
@@ -3791,7 +3683,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                     }
 
-                    if (-not $regResult) { [Environment]::Exit(1) }
+                    if (-not $regResult) { exit 1 }
                 }
                 'Unregister' {
                     Write-OutputColor "  Removing scheduled export task..." -color "Info"
@@ -3812,7 +3704,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                     }
 
-                    if (-not $unregResult) { [Environment]::Exit(1) }
+                    if (-not $unregResult) { exit 1 }
                 }
                 'Status' {
                     Write-OutputColor "  Checking scheduled export status..." -color "Info"
@@ -3858,7 +3750,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     Write-OutputColor "  ERROR: Unknown ScheduledExport sub-command: $subCommand" -color "Error"
                     Write-OutputColor "  Valid: Register, Unregister, Status" -color "Info"
                     Write-OutputColor "  Usage: -Action ScheduledExport -Tier Register -Config ""C:\Exports,Daily""" -color "Info"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
         }
@@ -3867,13 +3759,13 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config required. Provide path to batch_config.json." -color "Error"
                 Write-OutputColor "  Usage: -Action ValidateConfig -Config ""C:\path\to\batch_config.json""" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $configPath = $script:CLIConfig
             if (-not (Test-Path -LiteralPath $configPath)) {
                 Write-OutputColor "  ERROR: File not found: $configPath" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  Validating batch config: $configPath" -color "Info"
@@ -3899,7 +3791,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                 }
-                [Environment]::Exit(1)
+                exit 1
             }
 
             # Convert PSCustomObject to hashtable for Test-BatchConfig
@@ -3987,7 +3879,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if (-not $validation.IsValid) { [Environment]::Exit(1) }
+            if (-not $validation.IsValid) { exit 1 }
         }
         'Watch' {
             # -Config: optional path to thresholds JSON file
@@ -4062,7 +3954,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($alertCount -gt 0) { [Environment]::Exit(1) }
+            if ($alertCount -gt 0) { exit 1 }
         }
         'Query' {
             # -Config: "C:\exports,section.field=value"
@@ -4074,13 +3966,13 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "    -Config ""C:\exports,ListeningPorts.LocalPort=3389""" -color "Info"
                 Write-OutputColor "    -Config ""C:\exports,Software.Name~SQL""" -color "Info"
                 Write-OutputColor "    -Config ""C:\exports,Hardening.Score<60""" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $commaIdx = $script:CLIConfig.IndexOf(',')
             if ($commaIdx -lt 1) {
                 Write-OutputColor "  ERROR: -Config must be ""directory,query"" format." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $queryDir = $script:CLIConfig.Substring(0, $commaIdx)
@@ -4091,7 +3983,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "" -color "Info"
 
             $queryResult = Invoke-FleetQuery -ReportDir $queryDir -QueryExpr $queryExpr
-            if ($null -eq $queryResult) { [Environment]::Exit(1) }
+            if ($null -eq $queryResult) { exit 1 }
 
             # Console output
             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -4132,13 +4024,13 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config required. Provide two Export JSON paths." -color "Error"
                 Write-OutputColor "  Format: -Config ""old_export.json,new_export.json""" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $commaIdx = $script:CLIConfig.IndexOf(',')
             if ($commaIdx -lt 1) {
                 Write-OutputColor "  ERROR: -Config must contain two comma-separated file paths." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $oldPath = $script:CLIConfig.Substring(0, $commaIdx).Trim()
@@ -4146,11 +4038,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             if (-not (Test-Path -LiteralPath $oldPath)) {
                 Write-OutputColor "  ERROR: Old file not found: $oldPath" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $newPath)) {
                 Write-OutputColor "  ERROR: New file not found: $newPath" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  Comparing export profiles..." -color "Info"
@@ -4159,7 +4051,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "" -color "Info"
 
             $diffResult = Invoke-ExportDiff -OldPath $oldPath -NewPath $newPath
-            if ($null -eq $diffResult) { [Environment]::Exit(1) }
+            if ($null -eq $diffResult) { exit 1 }
 
             # Console output
             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -4214,7 +4106,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($diffResult.TotalChanges -gt 0) { [Environment]::Exit(1) }
+            if ($diffResult.TotalChanges -gt 0) { exit 1 }
         }
         'Baseline' {
             # -Config: directory to save baseline (or directory to check for latest)
@@ -4262,7 +4154,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         Write-OutputColor "  Baseline saved: $savedPath" -color "Success"
                     } else {
                         Write-OutputColor "  ERROR: Failed to save baseline." -color "Error"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
 
                     if ($script:CLIOutputFormat -eq 'JSON') {
@@ -4318,7 +4210,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 default {
                     Write-OutputColor "  ERROR: Unknown Baseline sub-command: $subCommand" -color "Error"
                     Write-OutputColor "  Valid: Save, Status" -color "Info"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
         }
@@ -4329,12 +4221,12 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  ERROR: -Config required. Provide path to alert config JSON." -color "Error"
                 Write-OutputColor "  Format: -Config ""C:\alert-config.json""" -color "Info"
                 Write-OutputColor "  Sub-commands via -Tier: Watch (default), Diff, Test" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Alert config not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             try {
@@ -4343,7 +4235,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $alertHashConfig = @{ Channels = $alertConfig.Channels }
             } catch {
                 Write-OutputColor "  ERROR: Failed to parse alert config: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $alertMode = if ($script:CLIProfile -and $script:CLIProfile -ne 'Standard') { $script:CLIProfile } else { 'Watch' }
@@ -4365,11 +4257,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 'Diff' {
                     if (-not $alertConfig.DiffPaths -or -not $alertConfig.DiffPaths.Old -or -not $alertConfig.DiffPaths.New) {
                         Write-OutputColor "  ERROR: Alert config must include DiffPaths.Old and DiffPaths.New for Diff mode." -color "Error"
-                        [Environment]::Exit(1)
+                        exit 1
                     }
                     Write-OutputColor "  Running Diff detection..." -color "Info"
                     $diffResult = Invoke-ExportDiff -OldPath $alertConfig.DiffPaths.Old -NewPath $alertConfig.DiffPaths.New
-                    if ($null -eq $diffResult) { [Environment]::Exit(1) }
+                    if ($null -eq $diffResult) { exit 1 }
                     if ($diffResult.TotalChanges -gt 0) {
                         $alertData = @{
                             Action          = 'Alert'
@@ -4449,7 +4341,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($null -ne $dispatchResult -and $dispatchResult.Failed -gt 0) { [Environment]::Exit(1) }
+            if ($null -ne $dispatchResult -and $dispatchResult.Failed -gt 0) { exit 1 }
         }
         'FleetScan' {
             # -Config: path to fleet scan configuration JSON
@@ -4457,30 +4349,30 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  ERROR: -Config required. Provide path to fleet scan config JSON." -color "Error"
                 Write-OutputColor "  Format: -Config ""C:\fleet-config.json""" -color "Info"
                 Write-OutputColor "  Config: { ""Targets"": [...], ""Action"": ""Watch"", ""Parallel"": 5, ""TimeoutSeconds"": 300 }" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Fleet config not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             try {
                 $fleetConfig = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-JsonText
             } catch {
                 Write-OutputColor "  ERROR: Failed to parse fleet config: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             if (-not $fleetConfig.Targets -or -not $fleetConfig.Action) {
                 Write-OutputColor "  ERROR: Fleet config must include Targets and Action fields." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $targets = @(Get-FleetTargets -Targets $fleetConfig.Targets)
             if ($null -eq $targets -or $targets.Count -eq 0) {
                 Write-OutputColor "  ERROR: No valid targets found." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $parallel = if ($null -ne $fleetConfig.Parallel) { $fleetConfig.Parallel } else { 5 }
@@ -4543,7 +4435,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($failCount -gt 0 -or $timeoutCount -gt 0) { [Environment]::Exit(1) }
+            if ($failCount -gt 0 -or $timeoutCount -gt 0) { exit 1 }
         }
         'PatchStatus' {
             # -Config: optional, max number of recent updates to return (default 15)
@@ -4681,7 +4573,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($patchCurrency -eq 'Critical' -or $pendingReboot) { [Environment]::Exit(1) }
+            if ($patchCurrency -eq 'Critical' -or $pendingReboot) { exit 1 }
         }
         'UserAudit' {
             # -Config: optional "passwordAgeDays,staleLoginDays" thresholds (default: 365,90)
@@ -4753,7 +4645,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query local users: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $enabledCount = @($accounts | Where-Object { $_.Enabled }).Count
@@ -4796,7 +4688,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($issueCount -gt 0) { [Environment]::Exit(1) }
+            if ($issueCount -gt 0) { exit 1 }
         }
         'FirewallAudit' {
             Write-OutputColor "  Auditing firewall configuration..." -color "Info"
@@ -4825,7 +4717,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query firewall profiles: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             # Count firewall rules
@@ -4895,7 +4787,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($fwIssues -gt 0) { [Environment]::Exit(1) }
+            if ($fwIssues -gt 0) { exit 1 }
         }
         'TaskAudit' {
             Write-OutputColor "  Auditing scheduled tasks..." -color "Info"
@@ -4952,7 +4844,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query scheduled tasks: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $healthyCount = @($tasks | Where-Object { $_.Health -eq 'OK' }).Count
@@ -4996,7 +4888,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($failedCount -gt 0) { [Environment]::Exit(1) }
+            if ($failedCount -gt 0) { exit 1 }
         }
         'DiskAudit' {
             Write-OutputColor "  Auditing disk health and utilization..." -color "Info"
@@ -5052,7 +4944,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query volumes: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             # Console output
@@ -5104,7 +4996,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($diskIssues -gt 0) { [Environment]::Exit(1) }
+            if ($diskIssues -gt 0) { exit 1 }
         }
         'TLSAudit' {
             Write-OutputColor "  Auditing TLS/SSL configuration..." -color "Info"
@@ -5243,7 +5135,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($tlsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($tlsIssues -gt 0) { exit 1 }
         }
         'SMBAudit' {
             Write-OutputColor "  Auditing SMB configuration..." -color "Info"
@@ -5352,7 +5244,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($smbIssues -gt 0) { [Environment]::Exit(1) }
+            if ($smbIssues -gt 0) { exit 1 }
         }
         'DriverAudit' {
             Write-OutputColor "  Auditing system drivers..." -color "Info"
@@ -5383,7 +5275,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query drivers: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $totalDrivers = @($drivers).Count
@@ -5428,7 +5320,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($driverIssues -gt 0) { [Environment]::Exit(1) }
+            if ($driverIssues -gt 0) { exit 1 }
         }
         'TimeAudit' {
             Write-OutputColor "  Auditing time configuration..." -color "Info"
@@ -5541,7 +5433,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($timeIssues -gt 0) { [Environment]::Exit(1) }
+            if ($timeIssues -gt 0) { exit 1 }
         }
         'BootAudit' {
             Write-OutputColor "  Auditing boot configuration..." -color "Info"
@@ -5640,7 +5532,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($bootIssues -gt 0) { [Environment]::Exit(1) }
+            if ($bootIssues -gt 0) { exit 1 }
         }
         'GPOAudit' {
             Write-OutputColor "  Auditing Group Policy configuration..." -color "Info"
@@ -5762,7 +5654,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($gpoIssues -gt 0) { [Environment]::Exit(1) }
+            if ($gpoIssues -gt 0) { exit 1 }
         }
         'MemoryAudit' {
             Write-OutputColor "  Auditing memory configuration..." -color "Info"
@@ -5784,7 +5676,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($pctUsed -gt 90) { $memIssues++ }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query memory: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             # Memory DIMMs
@@ -5878,7 +5770,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($memIssues -gt 0) { [Environment]::Exit(1) }
+            if ($memIssues -gt 0) { exit 1 }
         }
         'ProcessAudit' {
             Write-OutputColor "  Auditing running processes..." -color "Info"
@@ -5932,7 +5824,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if (@($unsignedProcs).Count -gt 0) { $procIssues = @($unsignedProcs).Count }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query processes: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $totalProcs = @($processes).Count
@@ -5990,7 +5882,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($procIssues -gt 0) { [Environment]::Exit(1) }
+            if ($procIssues -gt 0) { exit 1 }
         }
         'BackupAudit' {
             Write-OutputColor "  Auditing backup configuration..." -color "Info"
@@ -6106,7 +5998,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($backupIssues -gt 0) { [Environment]::Exit(1) }
+            if ($backupIssues -gt 0) { exit 1 }
         }
         'ShareAudit' {
             Write-OutputColor "  Auditing file share permissions..." -color "Info"
@@ -6194,7 +6086,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($shareIssues -gt 0) { [Environment]::Exit(1) }
+            if ($shareIssues -gt 0) { exit 1 }
         }
         'DNSAudit' {
             Write-OutputColor "  Auditing DNS configuration..." -color "Info"
@@ -6278,7 +6170,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($dnsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($dnsIssues -gt 0) { exit 1 }
         }
         'PowerAudit' {
             Write-OutputColor "  Auditing power configuration..." -color "Info"
@@ -6341,7 +6233,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($powerIssues -gt 0) { [Environment]::Exit(1) }
+            if ($powerIssues -gt 0) { exit 1 }
         }
         'RegistryAudit' {
             Write-OutputColor "  Auditing security registry settings..." -color "Info"
@@ -6418,7 +6310,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($regIssues -gt 0) { [Environment]::Exit(1) }
+            if ($regIssues -gt 0) { exit 1 }
         }
         'ProfileAudit' {
             Write-OutputColor "  Auditing user profiles..." -color "Info"
@@ -6464,7 +6356,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query profiles: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $totalSizeMB = ($profileResults | ForEach-Object { $_.SizeMB } | Measure-Object -Sum).Sum
@@ -6498,7 +6390,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($profileIssues -gt 0) { [Environment]::Exit(1) }
+            if ($profileIssues -gt 0) { exit 1 }
         }
         'HyperVAudit' {
             Write-OutputColor "  Auditing Hyper-V configuration..." -color "Info"
@@ -6552,7 +6444,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                 } catch {
                     Write-OutputColor "  ERROR: Failed to query VMs: $($_.Exception.Message)" -color "Error"
-                    [Environment]::Exit(1)
+                    exit 1
                 }
             }
 
@@ -6592,7 +6484,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($hvIssues -gt 0) { [Environment]::Exit(1) }
+            if ($hvIssues -gt 0) { exit 1 }
         }
         'NetworkAudit' {
             Write-OutputColor "  Auditing network configuration..." -color "Info"
@@ -6633,7 +6525,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query adapters: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             # Default route
@@ -6674,7 +6566,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($netIssues -gt 0) { [Environment]::Exit(1) }
+            if ($netIssues -gt 0) { exit 1 }
         }
         'StorageAudit' {
             Write-OutputColor "  Auditing storage configuration..." -color "Info"
@@ -6768,7 +6660,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($storIssues -gt 0) { [Environment]::Exit(1) }
+            if ($storIssues -gt 0) { exit 1 }
         }
         'FeatureAudit' {
             Write-OutputColor "  Auditing installed Windows features..." -color "Info"
@@ -6835,7 +6727,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($featureIssues -gt 0) { [Environment]::Exit(1) }
+            if ($featureIssues -gt 0) { exit 1 }
         }
         'AutoStartAudit' {
             Write-OutputColor "  Auditing auto-start entries..." -color "Info"
@@ -6929,7 +6821,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($autoIssues -gt 0) { [Environment]::Exit(1) }
+            if ($autoIssues -gt 0) { exit 1 }
         }
         'BIOSAudit' {
             Write-OutputColor "  Auditing BIOS/firmware information..." -color "Info"
@@ -7001,7 +6893,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($biosIssues -gt 0) { [Environment]::Exit(1) }
+            if ($biosIssues -gt 0) { exit 1 }
         }
         'ClusterAudit' {
             Write-OutputColor "  Auditing failover cluster..." -color "Info"
@@ -7072,7 +6964,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($clusterIssues -gt 0) { [Environment]::Exit(1) }
+            if ($clusterIssues -gt 0) { exit 1 }
         }
         'AuditPolicyAudit' {
             Write-OutputColor "  Auditing Windows audit policies..." -color "Info"
@@ -7145,7 +7037,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($apIssues -gt 0) { [Environment]::Exit(1) }
+            if ($apIssues -gt 0) { exit 1 }
         }
         'EnvAudit' {
             Write-OutputColor "  Auditing environment variables..." -color "Info"
@@ -7212,7 +7104,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($envIssues -gt 0) { [Environment]::Exit(1) }
+            if ($envIssues -gt 0) { exit 1 }
         }
         'CrashAudit' {
             Write-OutputColor "  Auditing crash/BSOD history..." -color "Info"
@@ -7290,7 +7182,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($crashIssues -gt 0) { [Environment]::Exit(1) }
+            if ($crashIssues -gt 0) { exit 1 }
         }
         'LocalGroupAudit' {
             Write-OutputColor "  Auditing local groups..." -color "Info"
@@ -7319,7 +7211,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query groups: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $adminGroup = $groupResults | Where-Object { $_.Name -eq 'Administrators' } | Select-Object -First 1
@@ -7348,7 +7240,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($groupIssues -gt 0) { [Environment]::Exit(1) }
+            if ($groupIssues -gt 0) { exit 1 }
         }
         'WMIAudit' {
             Write-OutputColor "  Auditing WMI repository..." -color "Info"
@@ -7430,7 +7322,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($wmiIssues -gt 0) { [Environment]::Exit(1) }
+            if ($wmiIssues -gt 0) { exit 1 }
         }
         'TempAudit' {
             Write-OutputColor "  Auditing temporary files..." -color "Info"
@@ -7494,7 +7386,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($tempIssues -gt 0) { [Environment]::Exit(1) }
+            if ($tempIssues -gt 0) { exit 1 }
         }
         'UpdatePolicyAudit' {
             Write-OutputColor "  Auditing Windows Update policy..." -color "Info"
@@ -7564,7 +7456,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($upIssues -gt 0) { [Environment]::Exit(1) }
+            if ($upIssues -gt 0) { exit 1 }
         }
         'IISAudit' {
             Write-OutputColor "  Auditing IIS configuration..." -color "Info"
@@ -7651,7 +7543,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($iisIssues -gt 0) { [Environment]::Exit(1) }
+            if ($iisIssues -gt 0) { exit 1 }
         }
         'SSHAudit' {
             Write-OutputColor "  Auditing OpenSSH configuration..." -color "Info"
@@ -7738,7 +7630,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($sshIssues -gt 0) { [Environment]::Exit(1) }
+            if ($sshIssues -gt 0) { exit 1 }
         }
         'BitLockerAudit' {
             Write-OutputColor "  Auditing BitLocker encryption..." -color "Info"
@@ -7804,7 +7696,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($blIssues -gt 0) { [Environment]::Exit(1) }
+            if ($blIssues -gt 0) { exit 1 }
         }
         'PrintAudit' {
             Write-OutputColor "  Auditing print configuration..." -color "Info"
@@ -7869,7 +7761,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($printIssues -gt 0) { [Environment]::Exit(1) }
+            if ($printIssues -gt 0) { exit 1 }
         }
         'CredGuardAudit' {
             Write-OutputColor "  Auditing credential protection..." -color "Info"
@@ -7952,7 +7844,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($cgIssues -gt 0) { [Environment]::Exit(1) }
+            if ($cgIssues -gt 0) { exit 1 }
         }
         'PortAudit' {
             Write-OutputColor "  Testing outbound connectivity..." -color "Info"
@@ -8025,7 +7917,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($portIssues -gt 0) { [Environment]::Exit(1) }
+            if ($portIssues -gt 0) { exit 1 }
         }
         'AntivirusAudit' {
             Write-OutputColor "  Auditing antivirus status..." -color "Info"
@@ -8097,7 +7989,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($avIssues -gt 0) { [Environment]::Exit(1) }
+            if ($avIssues -gt 0) { exit 1 }
         }
         'DotNetAudit' {
             Write-OutputColor "  Auditing .NET installations..." -color "Info"
@@ -8174,7 +8066,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($dnIssues -gt 0) { [Environment]::Exit(1) }
+            if ($dnIssues -gt 0) { exit 1 }
         }
         'RDPAudit' {
             Write-OutputColor "  Auditing RDP configuration..." -color "Info"
@@ -8238,7 +8130,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($rdpIssues -gt 0) { [Environment]::Exit(1) }
+            if ($rdpIssues -gt 0) { exit 1 }
         }
         'VPNAudit' {
             Write-OutputColor "  Auditing VPN connections..." -color "Info"
@@ -8313,7 +8205,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($vpnIssues -gt 0) { [Environment]::Exit(1) }
+            if ($vpnIssues -gt 0) { exit 1 }
         }
         'HostsFileAudit' {
             Write-OutputColor "  Auditing hosts file..." -color "Info"
@@ -8370,7 +8262,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($hostsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($hostsIssues -gt 0) { exit 1 }
         }
         'NetStatAudit' {
             Write-OutputColor "  Auditing TCP connections..." -color "Info"
@@ -8422,7 +8314,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($nsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($nsIssues -gt 0) { exit 1 }
         }
         'LicenseAudit' {
             Write-OutputColor "  Auditing Windows licensing..." -color "Info"
@@ -8503,7 +8395,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($licIssues -gt 0) { [Environment]::Exit(1) }
+            if ($licIssues -gt 0) { exit 1 }
         }
         'USBDeviceAudit' {
             Write-OutputColor "  Auditing USB devices..." -color "Info"
@@ -8575,7 +8467,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($usbIssues -gt 0) { [Environment]::Exit(1) }
+            if ($usbIssues -gt 0) { exit 1 }
         }
         'AppLockerAudit' {
             Write-OutputColor "  Auditing AppLocker policies..." -color "Info"
@@ -8645,7 +8537,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($alIssues -gt 0) { [Environment]::Exit(1) }
+            if ($alIssues -gt 0) { exit 1 }
         }
         'EventSubAudit' {
             Write-OutputColor "  Auditing WMI event subscriptions..." -color "Info"
@@ -8714,7 +8606,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($esIssues -gt 0) { [Environment]::Exit(1) }
+            if ($esIssues -gt 0) { exit 1 }
         }
         'HotfixAudit' {
             Write-OutputColor "  Auditing installed hotfixes..." -color "Info"
@@ -8766,7 +8658,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($hfIssues -gt 0) { [Environment]::Exit(1) }
+            if ($hfIssues -gt 0) { exit 1 }
         }
         'SysInfoAudit' {
             Write-OutputColor "  Collecting system information..." -color "Info"
@@ -8802,7 +8694,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query system info: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -8830,7 +8722,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($siIssues -gt 0) { [Environment]::Exit(1) }
+            if ($siIssues -gt 0) { exit 1 }
         }
         'LogonAudit' {
             Write-OutputColor "  Auditing logon events..." -color "Info"
@@ -8905,7 +8797,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($logonIssues -gt 0) { [Environment]::Exit(1) }
+            if ($logonIssues -gt 0) { exit 1 }
         }
         'ACLAudit' {
             Write-OutputColor "  Auditing critical folder permissions..." -color "Info"
@@ -8960,7 +8852,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($aclIssues -gt 0) { [Environment]::Exit(1) }
+            if ($aclIssues -gt 0) { exit 1 }
         }
         'RecoveryAudit' {
             Write-OutputColor "  Auditing recovery configuration..." -color "Info"
@@ -9016,7 +8908,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($recIssues -gt 0) { [Environment]::Exit(1) }
+            if ($recIssues -gt 0) { exit 1 }
         }
         'ServiceAccountAudit' {
             Write-OutputColor "  Auditing service accounts..." -color "Info"
@@ -9073,7 +8965,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($saIssues -gt 0) { [Environment]::Exit(1) }
+            if ($saIssues -gt 0) { exit 1 }
         }
         'ProxyAudit' {
             Write-OutputColor "  Auditing proxy configuration..." -color "Info"
@@ -9161,7 +9053,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($proxyIssues -gt 0) { [Environment]::Exit(1) }
+            if ($proxyIssues -gt 0) { exit 1 }
         }
         'PendingRebootAudit' {
             Write-OutputColor "  Checking pending reboot status..." -color "Info"
@@ -9227,7 +9119,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($rebootRequired) { [Environment]::Exit(1) }
+            if ($rebootRequired) { exit 1 }
         }
         'PageFileAudit' {
             Write-OutputColor "  Auditing page file configuration..." -color "Info"
@@ -9282,7 +9174,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($pfIssues -gt 0) { [Environment]::Exit(1) }
+            if ($pfIssues -gt 0) { exit 1 }
         }
         'CPUAudit' {
             Write-OutputColor "  Auditing CPU configuration..." -color "Info"
@@ -9312,7 +9204,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             } catch {
                 Write-OutputColor "  ERROR: Failed to query CPU: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $totalCores = ($cpuResults | ForEach-Object { $_.Cores } | Measure-Object -Sum).Sum
@@ -9342,7 +9234,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($cpuIssues -gt 0) { [Environment]::Exit(1) }
+            if ($cpuIssues -gt 0) { exit 1 }
         }
         'DefenderExclusionAudit' {
             Write-OutputColor "  Auditing Defender exclusions..." -color "Info"
@@ -9364,7 +9256,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Exclusions: $(@($exclusions).Count)   (review for abuse)".PadRight(72))│" -color $(if ($deIssues -gt 0) { "Warning" } else { "Success" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DefenderExclusionAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Exclusions = @($exclusions).Count; Issues = $deIssues }; Exclusions = $exclusions }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($deIssues -gt 0) { [Environment]::Exit(1) }
+            if ($deIssues -gt 0) { exit 1 }
         }
         'KerberosAudit' {
             Write-OutputColor "  Auditing Kerberos configuration..." -color "Info"
@@ -9380,7 +9272,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $kbIssues".PadRight(72))│" -color $(if ($kbIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'KerberosAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $kbIssues }; Config = $kerbConfig }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($kbIssues -gt 0) { [Environment]::Exit(1) }
+            if ($kbIssues -gt 0) { exit 1 }
         }
         'DHCPAudit' {
             Write-OutputColor "  Auditing DHCP client configuration..." -color "Info"
@@ -9397,7 +9289,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  DHCP Adapters: $(@($leases).Count)   Issues: $dhcpIssues".PadRight(72))│" -color $(if ($dhcpIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DHCPAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ DHCPAdapters = @($leases).Count; Issues = $dhcpIssues }; Leases = $leases }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($dhcpIssues -gt 0) { [Environment]::Exit(1) }
+            if ($dhcpIssues -gt 0) { exit 1 }
         }
         'NUMAAudit' {
             Write-OutputColor "  Auditing NUMA topology..." -color "Info"
@@ -9413,7 +9305,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  NUMA Nodes: $(@($numaNodes).Count)   Issues: $numaIssues".PadRight(72))│" -color $(if ($numaIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'NUMAAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Nodes = @($numaNodes).Count; Issues = $numaIssues }; Nodes = $numaNodes }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($numaIssues -gt 0) { [Environment]::Exit(1) }
+            if ($numaIssues -gt 0) { exit 1 }
         }
         'SymlinkAudit' {
             Write-OutputColor "  Auditing symbolic links in system directories..." -color "Info"
@@ -9429,7 +9321,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Symlinks: $(@($symlinks).Count)".PadRight(72))│" -color "Info"
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SymlinkAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Symlinks = @($symlinks).Count; Issues = $slIssues }; Symlinks = $symlinks }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($slIssues -gt 0) { [Environment]::Exit(1) }
+            if ($slIssues -gt 0) { exit 1 }
         }
         'StartupScriptAudit' {
             Write-OutputColor "  Auditing GPO startup/logon scripts..." -color "Info"
@@ -9445,7 +9337,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Scripts: $(@($scripts).Count)   Issues: $ssIssues".PadRight(72))│" -color $(if ($ssIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'StartupScriptAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Scripts = @($scripts).Count; Issues = $ssIssues }; Scripts = $scripts }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($ssIssues -gt 0) { [Environment]::Exit(1) }
+            if ($ssIssues -gt 0) { exit 1 }
         }
         'SecureChannelAudit' {
             Write-OutputColor "  Auditing domain secure channel..." -color "Info"
@@ -9478,7 +9370,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $scIssues".PadRight(72))│" -color $(if ($scIssues -gt 0) { "Error" } else { "Success" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SecureChannelAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $scIssues }; Status = $scStatus }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($scIssues -gt 0) { [Environment]::Exit(1) }
+            if ($scIssues -gt 0) { exit 1 }
         }
         'ComObjectAudit' {
             Write-OutputColor "  Auditing COM object persistence..." -color "Info"
@@ -9494,7 +9386,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Non-system COM: $(@($comObjects).Count)".PadRight(72))│" -color "Info"
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ComObjectAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ NonSystemCOM = @($comObjects).Count; Issues = $coIssues }; COMObjects = $comObjects }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($coIssues -gt 0) { [Environment]::Exit(1) }
+            if ($coIssues -gt 0) { exit 1 }
         }
         'FirewallLogAudit' {
             Write-OutputColor "  Auditing firewall logs..." -color "Info"
@@ -9518,7 +9410,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $flIssues".PadRight(72))│" -color $(if ($flIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'FirewallLogAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ LogExists = $logStats['LogExists']; Drops = $logStats['Drops']; Allows = $logStats['Allows']; Issues = $flIssues }; RecentDrops = $recentDrops }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($flIssues -gt 0) { [Environment]::Exit(1) }
+            if ($flIssues -gt 0) { exit 1 }
         }
         'ScheduledRebootAudit' {
             Write-OutputColor "  Auditing scheduled reboots..." -color "Info"
@@ -9537,7 +9429,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $srIssues".PadRight(72))│" -color $(if ($srIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ScheduledRebootAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ RebootTasks = @($rebootTasks).Count; RebootEvents = @($rebootEvents).Count; Issues = $srIssues }; Tasks = $rebootTasks; Events = $rebootEvents }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($srIssues -gt 0) { [Environment]::Exit(1) }
+            if ($srIssues -gt 0) { exit 1 }
         }
         'PowerShellAudit' {
             Write-OutputColor "  Auditing PowerShell configuration..." -color "Info"
@@ -9569,7 +9461,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $psIssues".PadRight(72))│" -color $(if ($psIssues -gt 0) { "Warning" } else { "Success" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'PowerShellAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $psIssues }; Config = $psConfig }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($psIssues -gt 0) { [Environment]::Exit(1) }
+            if ($psIssues -gt 0) { exit 1 }
         }
         'RouteTableAudit' {
             Write-OutputColor "  Auditing routing table..." -color "Info"
@@ -9589,7 +9481,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $rtIssues".PadRight(72))│" -color $(if ($rtIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'RouteTableAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ TotalRoutes = @($routes).Count; IPv4Routes = @($ipv4Routes).Count; DefaultGateways = @($defaultRoutes).Count; Issues = $rtIssues }; Routes = $routes }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($rtIssues -gt 0) { [Environment]::Exit(1) }
+            if ($rtIssues -gt 0) { exit 1 }
         }
         'TokenPrivilegeAudit' {
             Write-OutputColor "  Auditing token privileges..." -color "Info"
@@ -9607,7 +9499,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Total: $(@($privileges).Count)   Enabled: $enabledCount   Issues: $tpIssues".PadRight(72))│" -color $(if ($tpIssues -gt 0) { "Warning" } else { "Success" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'TokenPrivilegeAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Total = @($privileges).Count; Enabled = $enabledCount; Issues = $tpIssues }; Privileges = $privileges }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($tpIssues -gt 0) { [Environment]::Exit(1) }
+            if ($tpIssues -gt 0) { exit 1 }
         }
         'WindowsCapabilityAudit' {
             Write-OutputColor "  Auditing Windows capabilities..." -color "Info"
@@ -9627,7 +9519,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $wcIssues".PadRight(72))│" -color $(if ($wcIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'WindowsCapabilityAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Installed = @($capabilities).Count; RSAT = @($rsatCaps).Count; Issues = $wcIssues }; Capabilities = $capabilities }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($wcIssues -gt 0) { [Environment]::Exit(1) }
+            if ($wcIssues -gt 0) { exit 1 }
         }
         'ARPTableAudit' {
             Write-OutputColor "  Auditing ARP table..." -color "Info"
@@ -9645,7 +9537,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Entries: $(@($arpEntries).Count)   Reachable: $reachable   Stale: $staleCount".PadRight(72))│" -color "Success"
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ARPTableAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Entries = @($arpEntries).Count; Reachable = $reachable; Stale = $staleCount; Issues = $arpIssues }; Neighbors = $arpEntries }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($arpIssues -gt 0) { [Environment]::Exit(1) }
+            if ($arpIssues -gt 0) { exit 1 }
         }
         'LocaleAudit' {
             Write-OutputColor "  Auditing locale configuration..." -color "Info"
@@ -9671,7 +9563,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Issues: $lcIssues".PadRight(72))│" -color $(if ($lcIssues -gt 0) { "Warning" } else { "Info" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'LocaleAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $lcIssues }; Locale = $localeConfig }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($lcIssues -gt 0) { [Environment]::Exit(1) }
+            if ($lcIssues -gt 0) { exit 1 }
         }
         'TaskHistoryAudit' {
             Write-OutputColor "  Auditing scheduled task history..." -color "Info"
@@ -9696,7 +9588,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  Recent: $(@($taskHistory).Count)   Failed: $(@($failedTasks).Count)".PadRight(72))│" -color $(if ($thIssues -gt 0) { "Warning" } else { "Success" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'TaskHistoryAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ RecentTasks = @($taskHistory).Count; Failed = @($failedTasks).Count; Issues = $thIssues }; History = $taskHistory }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($thIssues -gt 0) { [Environment]::Exit(1) }
+            if ($thIssues -gt 0) { exit 1 }
         }
         'NTFSAudit' {
             Write-OutputColor "  Auditing NTFS features..." -color "Info"
@@ -9725,7 +9617,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  │$("  NTFS Volumes: $(@($volumeInfo).Count)   Issues: $ntfsIssues".PadRight(72))│" -color $(if ($ntfsIssues -gt 0) { "Warning" } else { "Success" })
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             if ($script:CLIOutputFormat -eq 'JSON') { $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'NTFSAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Volumes = @($volumeInfo).Count; Issues = $ntfsIssues }; Volumes = $volumeInfo }; Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
-            if ($ntfsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($ntfsIssues -gt 0) { exit 1 }
         }
         'Win11Cleanup' {
             $build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
@@ -9782,7 +9674,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                 }
                 Add-SessionChange -Category "Debloat" -Description "Win11Cleanup CLI: $applied tweaks applied"
-                if ($w11failed -gt 0) { [Environment]::Exit(1) }
+                if ($w11failed -gt 0) { exit 1 }
             }
         }
         'DarkMode' {
@@ -9794,7 +9686,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  Dark Mode applied." -color "Success"
                 if ($script:CLIOutputFormat -eq 'JSON') { Write-Output (@{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DarkMode'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Status = 'Applied' } | ConvertTo-Json -Depth 10) }
             }
-            catch { Write-OutputColor "  Failed: $($_.Exception.Message)" -color "Error"; [Environment]::Exit(1) }
+            catch { Write-OutputColor "  Failed: $($_.Exception.Message)" -color "Error"; exit 1 }
         }
         'LightMode' {
             $themeKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
@@ -9805,7 +9697,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  Light Mode applied." -color "Success"
                 if ($script:CLIOutputFormat -eq 'JSON') { Write-Output (@{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'LightMode'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Status = 'Applied' } | ConvertTo-Json -Depth 10) }
             }
-            catch { Write-OutputColor "  Failed: $($_.Exception.Message)" -color "Error"; [Environment]::Exit(1) }
+            catch { Write-OutputColor "  Failed: $($_.Exception.Message)" -color "Error"; exit 1 }
         }
         'iSCSIAudit' {
             Write-OutputColor "  Auditing iSCSI configuration..." -color "Info"
@@ -9846,7 +9738,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'iSCSIAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ InitiatorIQN = $iqn; Sessions = $sessions.Count; Targets = $targets.Count; Connections = $connections.Count; MPIODevices = $mpioDevices.Count; Issues = $iscsiIssues }; Sessions = @($sessions | ForEach-Object { @{ Target = $_.TargetNodeAddress; Connected = $_.IsConnected; Persistent = $_.IsPersistent } }) }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($iscsiIssues -gt 0) { [Environment]::Exit(1) }
+            if ($iscsiIssues -gt 0) { exit 1 }
         }
         'NICTeamAudit' {
             Write-OutputColor "  Auditing NIC teaming..." -color "Info"
@@ -9890,7 +9782,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'NICTeamAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ SETTeams = $setTeams.Count; LBFOTeams = $lbfoTeams.Count; Issues = $teamIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($teamIssues -gt 0) { [Environment]::Exit(1) }
+            if ($teamIssues -gt 0) { exit 1 }
         }
         'SMBSessionAudit' {
             Write-OutputColor "  Auditing SMB sessions..." -color "Info"
@@ -9919,7 +9811,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SMBSessionAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ActiveSessions = $sessions.Count; OpenFiles = $openFiles.Count; Issues = $smbIssues }; SessionsByClient = @($sessions | Group-Object ClientComputerName | ForEach-Object { @{ Client = $_.Name; Sessions = $_.Count } }) }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($smbIssues -gt 0) { [Environment]::Exit(1) }
+            if ($smbIssues -gt 0) { exit 1 }
         }
         'WindowsUpdateAudit' {
             Write-OutputColor "  Checking for pending Windows updates..." -color "Info"
@@ -9969,7 +9861,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'WindowsUpdateAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ PendingUpdates = $pendingUpdates.Count; Critical = $critical; Issues = $wuIssues }; Updates = $pendingUpdates }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($wuIssues -gt 0) { [Environment]::Exit(1) }
+            if ($wuIssues -gt 0) { exit 1 }
         }
         'ClusterQuorumAudit' {
             Write-OutputColor "  Auditing cluster quorum configuration..." -color "Info"
@@ -10023,7 +9915,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ClusterQuorumAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $cqIssues }; Quorum = $quorumInfo }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($cqIssues -gt 0) { [Environment]::Exit(1) }
+            if ($cqIssues -gt 0) { exit 1 }
         }
         'S2DAudit' {
             Write-OutputColor "  Auditing Storage Spaces Direct..." -color "Info"
@@ -10088,7 +9980,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'S2DAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $s2dIssues }; S2D = $s2dInfo }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($s2dIssues -gt 0) { [Environment]::Exit(1) }
+            if ($s2dIssues -gt 0) { exit 1 }
         }
         'VirtualSwitchAudit' {
             Write-OutputColor "  Auditing Hyper-V virtual switches..." -color "Info"
@@ -10124,7 +10016,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'VirtualSwitchAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Switches = $switches.Count; Issues = $vsIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($vsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($vsIssues -gt 0) { exit 1 }
         }
         'MPIOPathAudit' {
             Write-OutputColor "  Auditing MPIO paths..." -color "Info"
@@ -10158,7 +10050,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'MPIOPathAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ClaimedHW = $supportedHW.Count; Devices = $mpioDevices.Count; Issues = $mpioIssues; LBPolicy = "$lbPolicy" }; Disks = @($mpioDevices | ForEach-Object { @{ Name = $_.Name; Paths = $_.Paths } }) }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($mpioIssues -gt 0) { [Environment]::Exit(1) }
+            if ($mpioIssues -gt 0) { exit 1 }
         }
         'ServiceRecoveryAudit' {
             Write-OutputColor "  Auditing service recovery actions..." -color "Info"
@@ -10193,7 +10085,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ServiceRecoveryAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ TotalAutoServices = $services.Count; NoRecovery = $noRecovery.Count; Issues = $svcIssues }; ServicesWithoutRecovery = @($noRecovery | Select-Object -First 50) }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($svcIssues -gt 5) { [Environment]::Exit(1) }
+            if ($svcIssues -gt 5) { exit 1 }
         }
         'VMOvercommitAudit' {
             Write-OutputColor "  Auditing Hyper-V resource overcommit..." -color "Info"
@@ -10235,7 +10127,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($failed) { $jsonResult.Error = $failed }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($ocIssues -gt 0) { [Environment]::Exit(1) }
+            if ($ocIssues -gt 0) { exit 1 }
         }
         'DedupAudit' {
             Write-OutputColor "  Auditing Data Deduplication..." -color "Info"
@@ -10277,7 +10169,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($failed) { $jsonResult.Error = $failed }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($ddIssues -gt 0) { [Environment]::Exit(1) }
+            if ($ddIssues -gt 0) { exit 1 }
         }
         'ClusterNetworkAudit' {
             Write-OutputColor "  Auditing cluster networks..." -color "Info"
@@ -10332,7 +10224,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($failed) { $jsonResult.Error = $failed }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($cnIssues -gt 0) { [Environment]::Exit(1) }
+            if ($cnIssues -gt 0) { exit 1 }
         }
         'ReplicaLagAudit' {
             Write-OutputColor "  Auditing Hyper-V Replica lag..." -color "Info"
@@ -10376,7 +10268,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($failed) { $jsonResult.Error = $failed }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($rlIssues -gt 0) { [Environment]::Exit(1) }
+            if ($rlIssues -gt 0) { exit 1 }
         }
         'HandleLeakAudit' {
             Write-OutputColor "  Auditing process handle/thread counts..." -color "Info"
@@ -10416,7 +10308,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'HandleLeakAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ TotalProcesses = $procs.Count; HighHandles = $highHandles.Count; HighThreads = $highThreads.Count; HighMemory = $highMem.Count; Issues = $hlIssues }; HighHandleProcesses = @($highHandles | Select-Object -First 10 | ForEach-Object { @{ Name = $_.ProcessName; PID = $_.Id; Handles = $_.HandleCount } }); HighThreadProcesses = @($highThreads | Select-Object -First 10 | ForEach-Object { @{ Name = $_.ProcessName; PID = $_.Id; Threads = $_.Threads.Count } }) }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($hlIssues -gt 0) { [Environment]::Exit(1) }
+            if ($hlIssues -gt 0) { exit 1 }
         }
         'ShadowCopyAudit' {
             Write-OutputColor "  Auditing VSS shadow copies..." -color "Info"
@@ -10465,7 +10357,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ShadowCopyAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ShadowCopies = $shadows.Count; StorageEntries = $storage.Count; Issues = $scIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($scIssues -gt 0) { [Environment]::Exit(1) }
+            if ($scIssues -gt 0) { exit 1 }
         }
         'QoSPolicyAudit' {
             Write-OutputColor "  Auditing network QoS policies..." -color "Info"
@@ -10511,7 +10403,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'QoSPolicyAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Policies = $policies.Count; TrafficClasses = $trafficClasses.Count; SMBLimits = $smbLimits.Count; QoSAdapters = $adapterQos.Count; Issues = $qosIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($qosIssues -gt 0) { [Environment]::Exit(1) }
+            if ($qosIssues -gt 0) { exit 1 }
         }
         'LiveMigrationAudit' {
             Write-OutputColor "  Auditing Hyper-V live migration..." -color "Info"
@@ -10555,7 +10447,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'LiveMigrationAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $lmIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($lmIssues -gt 0) { [Environment]::Exit(1) }
+            if ($lmIssues -gt 0) { exit 1 }
         }
         'DomainTrustAudit' {
             Write-OutputColor "  Auditing domain trust relationships..." -color "Info"
@@ -10602,7 +10494,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DomainTrustAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $dtIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($dtIssues -gt 0) { [Environment]::Exit(1) }
+            if ($dtIssues -gt 0) { exit 1 }
         }
         'DiskLatencyAudit' {
             Write-OutputColor "  Auditing physical disk latency..." -color "Info"
@@ -10665,7 +10557,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DiskLatencyAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Disks = $diskPerf.Count; Issues = $dlIssues }; Disks = $jsonDisks }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($dlIssues -gt 0) { [Environment]::Exit(1) }
+            if ($dlIssues -gt 0) { exit 1 }
         }
         'NICOffloadAudit' {
             Write-OutputColor "  Auditing NIC offload settings..." -color "Info"
@@ -10738,7 +10630,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'NICOffloadAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Adapters = $adapters.Count; Issues = $noIssues }; Adapters = $jsonAdapters }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($noIssues -gt 0) { [Environment]::Exit(1) }
+            if ($noIssues -gt 0) { exit 1 }
         }
         'StorageTimeoutAudit' {
             Write-OutputColor "  Auditing storage timeout settings..." -color "Info"
@@ -10852,7 +10744,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($stIssues -gt 0) { [Environment]::Exit(1) }
+            if ($stIssues -gt 0) { exit 1 }
         }
         'EventLogCapacityAudit' {
             Write-OutputColor "  Auditing event log capacity..." -color "Info"
@@ -10930,7 +10822,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'EventLogCapacityAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ TotalLogs = $logs.Count; NearCapacity = $nearFull.Count; Issues = $elIssues }; CriticalLogs = $jsonLogs }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($elIssues -gt 0) { [Environment]::Exit(1) }
+            if ($elIssues -gt 0) { exit 1 }
         }
         'TcpSettingsAudit' {
             Write-OutputColor "  Auditing TCP/IP stack settings..." -color "Info"
@@ -11007,7 +10899,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'TcpSettingsAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $tcpIssues; RSSAdapters = $rssCount }; AutoTuning = "$($tuningLevel)".Trim(); DynamicPortStart = "$($startPort)".Trim(); DynamicPortCount = "$($numPorts)".Trim() }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($tcpIssues -gt 0) { [Environment]::Exit(1) }
+            if ($tcpIssues -gt 0) { exit 1 }
         }
         'WinRMAudit' {
             Write-OutputColor "  Auditing WinRM configuration..." -color "Info"
@@ -11073,7 +10965,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'WinRMAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $wrIssues; ServiceStatus = $svcStatus; Listeners = $listeners.Count }; Auth = @{ Basic = "$authBasic"; Kerberos = "$authKerberos"; Negotiate = "$authNegotiate"; CredSSP = "$authCredSSP" }; TrustedHosts = "$trustedHosts" }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($wrIssues -gt 0) { [Environment]::Exit(1) }
+            if ($wrIssues -gt 0) { exit 1 }
         }
         'ClusterHealthScore' {
             Write-OutputColor "  Computing cluster health score..." -color "Info"
@@ -11136,7 +11028,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ClusterHealthScore'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; ClusterName = "$clusterName"; Score = $score; Grade = "$grade"; Checks = $checks }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($score -lt 70) { [Environment]::Exit(1) }
+            if ($score -lt 70) { exit 1 }
         }
         'VMInventoryExport' {
             Write-OutputColor "  Exporting VM inventory..." -color "Info"
@@ -11331,7 +11223,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'VMSnapshotAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ VMsWithSnapshots = $vmSnapData.Count; TotalSnapshots = $totalSnapCount; TotalSizeGB = [math]::Round($totalSnapSizeGB, 1); Issues = $snapIssues }; VMs = $vmSnapData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($snapIssues -gt 0) { [Environment]::Exit(1) }
+            if ($snapIssues -gt 0) { exit 1 }
         }
         'StorageHealthScore' {
             Write-OutputColor "  Computing storage health score..." -color "Info"
@@ -11414,7 +11306,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'StorageHealthScore'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Score = $sScore; Grade = $sGrade; Checks = $sChecks }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($sScore -lt 70) { [Environment]::Exit(1) }
+            if ($sScore -lt 70) { exit 1 }
         }
         'CSVSpaceAudit' {
             Write-OutputColor "  Auditing Cluster Shared Volumes..." -color "Info"
@@ -11477,7 +11369,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'CSVSpaceAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ CSVCount = $csvs.Count; TotalGB = [math]::Round($totalGB, 0); FreeGB = [math]::Round($totalFreeGB, 0); UsedPercent = $totalUsedPct; Issues = $csvIssues }; CSVs = $csvData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($csvIssues -gt 0) { [Environment]::Exit(1) }
+            if ($csvIssues -gt 0) { exit 1 }
         }
         'SMBConnectionAudit' {
             Write-OutputColor "  Auditing SMB connections..." -color "Info"
@@ -11516,7 +11408,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SMBConnectionAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Sessions = $sessions.Count; OpenFiles = $openFiles.Count; Shares = $shares.Count; Issues = $smbcIssues } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($smbcIssues -gt 0) { [Environment]::Exit(1) }
+            if ($smbcIssues -gt 0) { exit 1 }
         }
         'VolumeLabelAudit' {
             Write-OutputColor "  Auditing volume labels..." -color "Info"
@@ -11550,7 +11442,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'VolumeLabelAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Total = $volumes.Count; Labeled = $labeled; Unlabeled = $vlIssues; Issues = $vlIssues }; Volumes = $volData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($vlIssues -gt 0) { [Environment]::Exit(1) }
+            if ($vlIssues -gt 0) { exit 1 }
         }
         'NICErrorAudit' {
             Write-OutputColor "  Auditing network adapter errors..." -color "Info"
@@ -11580,7 +11472,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'NICErrorAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Adapters = $nicData.Count; TotalErrors = $totalAllErrors; Issues = $neIssues }; Adapters = $nicData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($neIssues -gt 0) { [Environment]::Exit(1) }
+            if ($neIssues -gt 0) { exit 1 }
         }
         'VMResourceWaste' {
             Write-OutputColor "  Analyzing VM resource utilization..." -color "Info"
@@ -11634,7 +11526,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'VMResourceWaste'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ RunningVMs = $vms.Count; WasteDetected = $rwIssues }; WasteVMs = $wasteData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($rwIssues -gt 0) { [Environment]::Exit(1) }
+            if ($rwIssues -gt 0) { exit 1 }
         }
         'HealthDashboard' {
             Write-OutputColor "  Collecting health dashboard metrics..." -color "Info"
@@ -11735,7 +11627,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if ($script:CLIOutputFormat -eq 'JSON') {
                 Write-Output ($dashboard | ConvertTo-Json -Depth 10)
             }
-            if ($hdIssues -gt 2) { [Environment]::Exit(1) }
+            if ($hdIssues -gt 2) { exit 1 }
         }
         'SCCMClientAudit' {
             Write-OutputColor "  Auditing SCCM/MECM client..." -color "Info"
@@ -11793,7 +11685,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SCCMClientAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $sccmIssues }; Client = $sccmData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($sccmIssues -gt 0) { [Environment]::Exit(1) }
+            if ($sccmIssues -gt 0) { exit 1 }
         }
         'SCOMAgentAudit' {
             Write-OutputColor "  Auditing SCOM agent..." -color "Info"
@@ -11838,7 +11730,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SCOMAgentAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $scomIssues }; Agent = $scomData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($scomIssues -gt 0) { [Environment]::Exit(1) }
+            if ($scomIssues -gt 0) { exit 1 }
         }
         'WACConnectivityAudit' {
             Write-OutputColor "  Checking Windows Admin Center readiness..." -color "Info"
@@ -11885,7 +11777,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'WACConnectivityAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $wacIssues; WinRM = $winrmOk; WACGateway = ($null -ne $wacService) } }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($wacIssues -gt 0) { [Environment]::Exit(1) }
+            if ($wacIssues -gt 0) { exit 1 }
         }
         'AzureADAudit' {
             Write-OutputColor "  Auditing Azure AD / Entra ID status..." -color "Info"
@@ -11942,7 +11834,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'AzureADAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Issues = $aadIssues; JoinType = "$joinType" }; Device = $aadData }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($aadIssues -gt 0) { [Environment]::Exit(1) }
+            if ($aadIssues -gt 0) { exit 1 }
         }
         'ServerScore' {
             Write-OutputColor "  Computing unified server score..." -color "Info"
@@ -12031,18 +11923,18 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ServerScore'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Score = $totalScore; MaxScore = $maxScore; Percent = $pct; Grade = $grade; Categories = $categories }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($pct -lt 70) { [Environment]::Exit(1) }
+            if ($pct -lt 70) { exit 1 }
         }
         'FleetReport' {
             # Reads HealthDashboard/ServerScore JSON files from a directory and produces aggregate summary
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config required. Provide path to directory containing JSON health reports." -color "Error"
                 Write-OutputColor "  Usage: RackStack.exe -Action FleetReport -Config ""C:\health-reports""" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $script:CLIConfig -PathType Container)) {
                 Write-OutputColor "  ERROR: Directory not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
             Write-OutputColor "  Generating fleet health report..." -color "Info"
             Write-OutputColor "  Source: $($script:CLIConfig)" -color "Info"
@@ -12050,7 +11942,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $jsonFiles = @(Get-ChildItem -LiteralPath $script:CLIConfig -Filter "*.json" -File -ErrorAction SilentlyContinue)
             if ($jsonFiles.Count -eq 0) {
                 Write-OutputColor "  No JSON files found in directory." -color "Warning"
-                [Environment]::Exit(1)
+                exit 1
             }
             $servers = @()
             $healthy = 0; $warning = 0; $critical = 0; $parseErrors = 0
@@ -12088,7 +11980,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'FleetReport'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Total = $servers.Count; Healthy = $healthy; Warning = $warning; Critical = $critical; ParseErrors = $parseErrors }; Servers = $servers }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($critical -gt 0) { [Environment]::Exit(1) }
+            if ($critical -gt 0) { exit 1 }
         }
         'PasswordPolicy' {
             Write-OutputColor "  Auditing local password policy..." -color "Info"
@@ -12165,7 +12057,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'PasswordPolicy'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $ppIssues; Policy = $ppResults }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($ppIssues -gt 0) { [Environment]::Exit(1) }
+            if ($ppIssues -gt 0) { exit 1 }
         }
         'FirewallRuleAudit' {
             Write-OutputColor "  Auditing firewall rules..." -color "Info"
@@ -12234,7 +12126,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'FirewallRuleAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $fwIssues; Summary = $fwSummary }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($fwIssues -gt 0) { [Environment]::Exit(1) }
+            if ($fwIssues -gt 0) { exit 1 }
         }
         'GPResultAudit' {
             Write-OutputColor "  Auditing applied Group Policy..." -color "Info"
@@ -12305,7 +12197,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'GPResultAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $gpIssues; GPO = $gpResults }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($gpIssues -gt 0) { [Environment]::Exit(1) }
+            if ($gpIssues -gt 0) { exit 1 }
         }
         'DNSCacheAudit' {
             Write-OutputColor "  Auditing DNS client cache..." -color "Info"
@@ -12360,7 +12252,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DNSCacheAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $dnsIssues; Cache = $dnsResults }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($dnsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($dnsIssues -gt 0) { exit 1 }
         }
         'InsecureServiceAudit' {
             Write-OutputColor "  Auditing service security..." -color "Info"
@@ -12415,7 +12307,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'InsecureServiceAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $svcIssues; UnquotedPaths = $unquoted; NonDefaultLocalSystem = $localSystemNonDefault }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($svcIssues -gt 0) { [Environment]::Exit(1) }
+            if ($svcIssues -gt 0) { exit 1 }
         }
         'TPMAudit' {
             Write-OutputColor "  Auditing TPM status..." -color "Info"
@@ -12461,7 +12353,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'TPMAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $tpmIssues; TPM = $tpmInfo }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($tpmIssues -gt 0) { [Environment]::Exit(1) }
+            if ($tpmIssues -gt 0) { exit 1 }
         }
         'SecureBootAudit' {
             Write-OutputColor "  Auditing Secure Boot and boot mode..." -color "Info"
@@ -12503,7 +12395,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SecureBootAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $sbIssues; Boot = $sbInfo }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($sbIssues -gt 0) { [Environment]::Exit(1) }
+            if ($sbIssues -gt 0) { exit 1 }
         }
         'TimeSkewAudit' {
             Write-OutputColor "  Auditing time synchronization..." -color "Info"
@@ -12552,7 +12444,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'TimeSkewAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $tsIssues; TimeSyncStatus = $tsInfo }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($tsIssues -gt 0) { [Environment]::Exit(1) }
+            if ($tsIssues -gt 0) { exit 1 }
         }
         'NetworkProfileAudit' {
             Write-OutputColor "  Auditing network profiles..." -color "Info"
@@ -12592,17 +12484,17 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'NetworkProfileAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Issues = $npIssues; Profiles = $npResults }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
-            if ($npIssues -gt 0) { [Environment]::Exit(1) }
+            if ($npIssues -gt 0) { exit 1 }
         }
         'PolicyCheck' {
             if (-not $script:CLIConfig) {
                 Write-OutputColor "  ERROR: -Config <policy.json> is required for PolicyCheck." -color "Error"
                 Write-OutputColor "  Usage: RackStack.exe -Action PolicyCheck -Config <path>" -color "Info"
-                [Environment]::Exit(1)
+                exit 1
             }
             if (-not (Test-Path -LiteralPath $script:CLIConfig)) {
                 Write-OutputColor "  ERROR: Policy file not found: $($script:CLIConfig)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             try {
@@ -12610,12 +12502,12 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 $policy = $policyRaw | ConvertFrom-JsonText
             } catch {
                 Write-OutputColor "  ERROR: Invalid JSON in policy file: $($_.Exception.Message)" -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             if (-not $policy.Rules -or @($policy.Rules).Count -eq 0) {
                 Write-OutputColor "  ERROR: Policy file contains no rules." -color "Error"
-                [Environment]::Exit(1)
+                exit 1
             }
 
             $policyName = if ($policy.PolicyName) { "$($policy.PolicyName)" } else { "Custom Policy" }
@@ -12990,11 +12882,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
 
-            if ($pcFail -gt 0) { [Environment]::Exit(1) }
+            if ($pcFail -gt 0) { exit 1 }
         }
         default {
             Write-OutputColor "  Unknown CLI action: $($script:CLIAction)" -color "Error"
-            [Environment]::Exit(1)
+            exit 1
         }
     }
 
@@ -13003,7 +12895,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
     # Exit with proper code for automation consumers
     if ($script:HeadlessMode) {
-        [Environment]::Exit(0)
+        exit 0
     }
 }
 
@@ -13281,7 +13173,7 @@ function Start-BatchFile {
     }
 
     if ($Pause) { Write-PressEnter -Message "  Press Enter to close this window..." }
-    [Environment]::Exit([int]($batchErrors -gt 0))
+    exit ([int]($batchErrors -gt 0))
 }
 
 # Two steps of a batch ask for a password. In a task nobody sees the question, and it would wait for days.

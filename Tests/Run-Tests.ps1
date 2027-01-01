@@ -7810,12 +7810,6 @@ try {
     $opsContent3  = Get-Content "$modulesPath\56-OperationsMenu.ps1" -Raw
     $initContent3 = Get-Content "$modulesPath\00-Initialization.ps1" -Raw
 
-    # Fix 1: EXE self-update batch must NOT skip the certutil hash line (skip=1 left ACTUAL empty)
-    Write-TestResult "35-Util: self-update certutil loop does not skip the hash line" `
-        ($utilContent3 -match "certutil -hashfile" -and $utilContent3 -notmatch 'skip=1 tokens=\*"\s+%%H in \(.certutil')
-    Write-TestResult "35-Util: self-update certutil loop reads tokens=* (no skip)" `
-        ($utilContent3 -match 'for /f "tokens=\*" %%H in \(.certutil -hashfile')
-
     # Fix 2: the recoverable NoSidecar return must come BEFORE the genuine-fail red
     # "Integrity check failed: $($integrity.Error)" print (only real tamper/compute failures show
     # that). v1.121.9 added an ExpectedHash gate inside the NoSidecar branch, so key on the
@@ -10291,100 +10285,124 @@ catch {
 }
 
 # ============================================================================
-# SECTION 204: SELF-UPDATE INTEGRITY VERIFICATION (35-Utilities)
+# SECTION 204: UPDATES (35-Utilities)
 # ============================================================================
-# Regression pin for the self-update hash check.
-#
-# GitHub rewrites whitespace to dots in release asset names, so the monolithic published as
-# "RackStack v1.2.3.ps1" is served as "RackStack.v1.2.3.ps1" while the SHA-256 manifest in the
-# release body still lists the ORIGINAL spaced filename. Install-ScriptUpdate looked the hash up
-# by regex-escaping $asset.name, so on the .ps1 path the lookup could never match: the expected
-# hash came back null and the code warned and installed anyway — copying an unverified payload
-# over the running script and relaunching it elevated. The EXE path was unaffected because
-# "RackStack.exe" contains no whitespace to rewrite.
-#
-# These tests exercise the real Get-ReleaseAssetHash against fixtures shaped like live GitHub
-# API responses, so a regression in the normalization fails here rather than shipping.
-Write-SectionHeader "SECTION 204: SELF-UPDATE INTEGRITY VERIFICATION (35-Utilities)"
+# GitHub puts dots where a file name has spaces: "RackStack v1.2.3.ps1" is served as "RackStack.v1.2.3.ps1", while
+# its SHA-256 stands in the release notes under the first name. Up to 1.122.0 it wasn't found because of that, and the
+# file got installed without a check. What an update installs runs as administrator, so these go through the real
+# functions. Section 211 does the whole way, from -Action UpdateSelf and from the menus.
+Write-SectionHeader "SECTION 204: UPDATES"
 
+$work204 = Join-Path ([System.IO.Path]::GetTempPath()) "rs204_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$program204 = $null
 try {
-    $utilContent204 = Get-Content "$modulesPath\35-Utilities.ps1" -Raw
+    $null = New-Item -Path "$work204\new", "$work204\safe", "$work204\app" -ItemType Directory -Force
+    function Set-Files204 { param([hashtable]$Files) foreach ($name in $Files.Keys) { [System.IO.File]::WriteAllText("$work204\$name", $Files[$name]) } }
+    function Get-Files204 { param([string]$Folder) (Get-ChildItem -LiteralPath "$work204\$Folder" -File | Sort-Object Name | ForEach-Object { "$($_.Name -replace '\.[0-9a-f]{8}\.', '.#.')=$([System.IO.File]::ReadAllText($_.FullName))" }) -join '; ' }
+    function Clear-Files204 { param([string]$Folder) Get-ChildItem -LiteralPath "$work204\$Folder" -File | Remove-Item -Force }
 
-    # -- Structural: the pieces that make the fix hold --
-    Write-TestResult "Update: Get-ReleaseAssetHash function exists" ($utilContent204 -match 'function\s+Get-ReleaseAssetHash\b')
-    Write-TestResult "Update: hash lookup is delegated, not inlined" ($utilContent204 -match '\$expectedHash\s*=\s*Get-ReleaseAssetHash\s')
-    Write-TestResult "Update: asset selection normalizes space/dot" ($utilContent204 -match '\$assetKey\s*=\s*\$assetName\s*-replace\s*''\[\\s\.\]'',\s*''\.''')
-    # The old fail-open text must never come back — REPO-WIDE, not just in this module.
-    # Scoping this to 35-Utilities was a mistake: it passed while an identical fail-open
-    # survived in 50-EntryPoint's UpdateSelf action, and only an end-to-end check against the
-    # shipped monolithic caught it. Any code path that replaces a running binary or script must
-    # refuse an update it cannot verify, so assert across every module.
-    $failOpenHits204 = @(
-        Get-ChildItem -Path $modulesPath -Filter '*.ps1' -File |
-            Where-Object { (Get-Content $_.FullName -Raw) -match 'skipping verification' } |
-            ForEach-Object { $_.Name }
-    )
-    Write-TestResult "Update: no 'skipping verification' fail-open path in ANY module" `
-        ($failOpenHits204.Count -eq 0) $(if ($failOpenHits204.Count) { "found in: $($failOpenHits204 -join ', ')" } else { "" })
+    # --- The list in the release notes
+    $hash204 = 'd99c3ebc7ae771f25cccfac278c6b68af70fa1a995fb66cc9b82ec88f04f547b'
+    $notes204 = "## What's new`n`n$('a' * 64)  RackStack.exe`n$hash204  RackStack v1.122.0.ps1`r`n$('b' * 64)  rackstack.config.example.json`n$('c' * 64)  RackStack.zip`n"
+    $found204 = foreach ($name in 'RackStack.v1.122.0.ps1', 'RackStack v1.122.0.ps1', 'RackStack.exe', 'RackStack.zip', 'RackStack.exe.sig', 'ackStack.exe') { "$(Get-ReleaseAssetHash -ReleaseBody $notes204 -AssetName $name)".PadRight(3).Substring(0, 3) }
+    Write-TestResult "Update: finds the SHA-256 of a file in the release notes, also by the name GitHub gives it" (($found204 -join ',') -ceq 'D99,D99,AAA,CCC,   ,   ') ($found204 -join ',')
+    $none204 = foreach ($text in '', "No list here", "deadbeef  RackStack.exe", "a$('a' * 64)  RackStack.exe") { Get-ReleaseAssetHash -ReleaseBody $text -AssetName 'RackStack.exe' }
+    Write-TestResult "Update: without a list, or with something else in it, there's no SHA-256" (@($none204 | Where-Object { $_ }).Count -eq 0) "$none204"
 
-    # Both self-update implementations must refuse rather than warn-and-continue.
-    $entryContent204 = Get-Content "$modulesPath\50-EntryPoint.ps1" -Raw
-    Write-TestResult "Update: UpdateSelf refuses an unverified EXE" `
-        ($entryContent204 -match 'refusing to install an unverified update')
-    Write-TestResult "Update: UpdateSelf exits rather than continuing" `
-        ($entryContent204 -match 'refusing to install an unverified update[\s\S]{0,400}\[Environment\]::Exit\(1\)')
-    Write-TestResult "Update: missing hash refuses the install" ($utilContent204 -match 'refusing to install an unverified update')
-    # A refusal must actually return, not just print.
-    Write-TestResult "Update: refusal path returns before install" ($utilContent204 -match 'refusing to install an unverified update[\s\S]{0,400}\breturn\b')
+    # --- Downloading
+    & {
+        function New-ProtectedFilePath { param($SubDir, $FileName) "$work204\safe\$FileName" }
+        function Invoke-WebRequest { param($Uri, $OutFile) $script:asked204 += $Uri; [System.IO.File]::WriteAllText($OutFile, 'the new one') }
+        Set-Files204 @{ 'new\x' = 'the new one' }
+        $right = (Get-FileHash -LiteralPath "$work204\new\x" -Algorithm SHA256).Hash.ToLower()
+        $results = foreach ($case in @(@{ Name = 'RackStack v9.9.9.ps1'; List = "$right  RackStack v9.9.9.ps1" }, @{ Name = 'RackStack.exe'; List = "$('a' * 64)  RackStack.exe" }, @{ Name = 'RackStack.exe'; List = "$right  RackStack.zip" }, @{ Name = 'RackStack.zip'; List = "$right  RackStack.zip"; NoFile = $true })) {
+            $script:asked204 = @()
+            $release = [pscustomobject]@{ body = "Notes`n$($case.List)"; html_url = 'https://example.com/release'; assets = @([pscustomobject]@{ name = 'other.txt'; size = 1; browser_download_url = 'https://example.com/other' }, [pscustomobject]@{ name = $(if ($case.NoFile) { 'more.txt' } else { $case.Name -replace ' ', '.' }); size = 1; browser_download_url = "https://example.com/it" }) }
+            $said = Get-ReleaseFile -Release $release -Name $case.Name 6>&1
+            "$(@($said | Where-Object { $_ -is [string] }) -replace '^.*\\')|$($script:asked204)|$(Get-Files204 safe)"
+            Clear-Files204 safe
+        }
+        Write-TestResult "Update: a download is used if its SHA-256 is right" ($results[0] -eq 'RackStack v9.9.9.ps1|https://example.com/it|RackStack v9.9.9.ps1=the new one') $results[0]
+        Write-TestResult "Update: one with a different SHA-256 is deleted" ($results[1] -eq '|https://example.com/it|') $results[1]
+        Write-TestResult "Update: without a SHA-256 in the release notes, or without the file, nothing is downloaded" ($results[2] -eq '||' -and $results[3] -eq '||') "$($results[2]) / $($results[3])"
+    }
 
-    # -- Behavioral: real function, real-shaped fixtures --
-    # Manifest uses the ORIGINAL spaced name, exactly as ci.yml emits it.
-    $body204 = @"
-## SHA-256
+    # --- Putting the files in place
+    Set-Files204 @{ 'new\RackStack.exe' = 'EXE 2'; 'new\RackStack.ps1' = 'script 2'; 'app\RackStack.exe' = 'EXE 1 and script 1'; 'app\rackstack.config.json' = 'mine' }
+    $files204 = @{ "$work204\app\RackStack.exe" = "$work204\new\RackStack.exe"; "$work204\app\RackStack.ps1" = "$work204\new\RackStack.ps1" }
+    Update-ProgramFile -Files $files204
+    Write-TestResult "Update: from one file to two" ((Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.exe.old=EXE 1 and script 1; RackStack.ps1=script 2') (Get-Files204 app)
+    Set-Files204 @{ 'new\RackStack.ps1' = 'script 3' }
+    Update-ProgramFile -Files $files204
+    Write-TestResult "Update: the EXE is the same in every release, so only the script is replaced, and the way back is one version" ((Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 3; RackStack.ps1.old=script 2') (Get-Files204 app)
+    $same204 = Get-Files204 app
+    Update-ProgramFile -Files $files204
+    Write-TestResult "Update: the same version again changes nothing, and the way back stays" ((Get-Files204 app) -eq $same204) (Get-Files204 app)
+    $back204 = @((Restore-ProgramFile -Folder "$work204\app"), (Get-Files204 app), (Restore-ProgramFile -Folder "$work204\app"))
+    Write-TestResult "Rollback: brings back the version before, once" ($back204[0] -eq $true -and $back204[1] -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 2' -and $back204[2] -eq $false) ($back204 -join ' / ')
 
-``````
-a2145966c1878f26f4825caaafea235f54a5b2cf6146c5a59799fef5803d4808  RackStack.exe
-d99c3ebc7ae771f25cccfac278c6b68af70fa1a995fb66cc9b82ec88f04f547b  RackStack v1.122.0.ps1
-210fd56ca3aeeb8b48b77eee1e5ff33899374ad288ae54f2d209abd1c0fd7e27  rackstack.config.example.json
-``````
-"@
+    Set-Files204 @{ 'new\RackStack.exe' = 'EXE 4'; 'new\RackStack.ps1' = 'script 4' }
+    & {
+        # Virus scanners do this: the copy works, and then the file is gone
+        function Copy-Item { param($LiteralPath, $Destination, [switch]$Force) if ($Destination -notlike "*$($script:bad204)") { Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force } }
+        foreach ($script:bad204 in 'RackStack.exe', 'RackStack.ps1') {
+            $failed = try { Update-ProgramFile -Files $files204; 'no error' } catch { 'error' }
+            Write-TestResult "Update: if $($script:bad204) doesn't arrive, everything is as before" ($failed -eq 'error' -and (Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 2') "$failed, $(Get-Files204 app)"
+        }
+    }
+    Remove-Item -LiteralPath "$work204\new\RackStack.ps1"
+    Set-Files204 @{ 'app\RackStack.ps1.old' = 'script 1' }
+    $failed204 = try { Update-ProgramFile -Files $files204; 'no error' } catch { 'error' }
+    Write-TestResult "Update: if the download is missing a file, nothing is touched, not even the way back" ($failed204 -eq 'error' -and (Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 2; RackStack.ps1.old=script 1') "$failed204, $(Get-Files204 app)"
 
-    # THE REGRESSION: asset name as GitHub serves it (dots) vs manifest (spaces).
-    $psHash204 = Get-ReleaseAssetHash -ReleaseBody $body204 -AssetName 'RackStack.v1.122.0.ps1'
-    Write-TestResult "Update: dotted .ps1 asset resolves its spaced manifest entry" `
-        ($psHash204 -eq 'D99C3EBC7AE771F25CCCFAC278C6B68AF70FA1A995FB66CC9B82EC88F04F547B')
+    # A program that's running, twice in a row
+    Clear-Files204 app
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination "$work204\app\RackStack.exe"
+    $program204 = Start-Process -FilePath "$work204\app\RackStack.exe" -ArgumentList '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru
+    Update-ProgramFile -Files @{ "$work204\app\RackStack.exe" = "$work204\new\RackStack.exe" }
+    $first204 = @(Get-ChildItem -LiteralPath "$work204\app" | ForEach-Object { $_.Name })
+    Set-Files204 @{ 'new\RackStack.exe' = 'EXE 5' }
+    Update-ProgramFile -Files @{ "$work204\app\RackStack.exe" = "$work204\new\RackStack.exe" }
+    $second204 = @(Get-ChildItem -LiteralPath "$work204\app" | Sort-Object Name | ForEach-Object { $_.Name -replace '\.[0-9a-f]{8}\.', '.#.' })
+    Write-TestResult "Update: works while RackStack.exe is running, and again while the old one still is" (-not $program204.HasExited -and ($first204 -join ',') -eq 'RackStack.exe,RackStack.exe.old' -and
+        ($second204 -join ',') -eq 'RackStack.exe,RackStack.exe.old,RackStack.exe.old.#.pending-delete' -and [System.IO.File]::ReadAllText("$work204\app\RackStack.exe") -eq 'EXE 5') "$($first204 -join ',') / $($second204 -join ',')"
 
-    # The spaced spelling must resolve too (defence against the normalization inverting).
-    $psHashSpaced204 = Get-ReleaseAssetHash -ReleaseBody $body204 -AssetName 'RackStack v1.122.0.ps1'
-    Write-TestResult "Update: spaced .ps1 asset resolves the same entry" ($psHashSpaced204 -eq $psHash204)
+    # --- Which version is it?
+    $null = & (Join-Path $script:ModuleRoot 'dist\launcher\Build-Launcher.ps1') -Out "$work204\safe\RackStack.exe" -Version '2027.1.1.0'
+    Set-Files204 @{ 'safe\RackStack.ps1' = "<#`r`n.SYNOPSIS`r`n    Text`r`n.VERSION`r`n    1.130.2`r`n#>" }
+    $versions204 = @(Get-ProgramVersion -Folder "$work204\safe")
+    $null = & (Join-Path $script:ModuleRoot 'dist\launcher\Build-Launcher.ps1') -Out "$work204\safe\RackStack.exe" -Version '1.124.0.0' -Script "$work204\safe\RackStack.ps1"
+    $versions204 += Get-ProgramVersion -Folder "$work204\safe"
+    Write-TestResult "Update: the version comes from the script if the EXE is the one of RackStack.zip" (($versions204 -join ',') -eq '1.130.2,1.124.0') ($versions204 -join ',')
+    Write-TestResult "Update: the header of the script has the version where that looks for it" ((Get-Content -LiteralPath (Join-Path $script:ModuleRoot 'Header.ps1') -TotalCount 100 | Out-String) -match '\.VERSION\s+(\d+\.\d+\.\d+)')
 
-    # EXE path must keep working — it was never broken.
-    $exeHash204 = Get-ReleaseAssetHash -ReleaseBody $body204 -AssetName 'RackStack.exe'
-    Write-TestResult "Update: EXE asset resolves its manifest entry" `
-        ($exeHash204 -eq 'A2145966C1878F26F4825CAAAFEA235F54A5B2CF6146C5A59799FEF5803D4808')
-
-    # Must not cross-match a different asset just because the names normalize similarly.
-    Write-TestResult "Update: config example resolves its own hash, not another's" `
-        ((Get-ReleaseAssetHash -ReleaseBody $body204 -AssetName 'rackstack.config.example.json') -eq '210FD56CA3AEEB8B48B77EEE1E5FF33899374AD288AE54F2D209ABD1C0FD7E27')
-
-    # Unknown asset, empty body, and hashless body must all return $null so the caller refuses.
-    Write-TestResult "Update: unknown asset returns null" `
-        ($null -eq (Get-ReleaseAssetHash -ReleaseBody $body204 -AssetName 'NotShipped.ps1'))
-    Write-TestResult "Update: empty release body returns null" `
-        ($null -eq (Get-ReleaseAssetHash -ReleaseBody '' -AssetName 'RackStack.exe'))
-    Write-TestResult "Update: body with no manifest returns null" `
-        ($null -eq (Get-ReleaseAssetHash -ReleaseBody "Just release notes.`nNo hashes here." -AssetName 'RackStack.exe'))
-
-    # A short hex string must not be mistaken for a SHA-256.
-    Write-TestResult "Update: sub-64-char hex is not accepted as a hash" `
-        ($null -eq (Get-ReleaseAssetHash -ReleaseBody "deadbeef  RackStack.exe" -AssetName 'RackStack.exe'))
-
-    # Hash comparison downstream is uppercase; a lowercase manifest must still normalize.
-    Write-TestResult "Update: lowercase manifest hash is upper-cased" `
-        ((Get-ReleaseAssetHash -ReleaseBody "d99c3ebc7ae771f25cccfac278c6b68af70fa1a995fb66cc9b82ec88f04f547b  RackStack.exe" -AssetName 'RackStack.exe') -cmatch '^[0-9A-F]{64}$')
+    # --- Permissions: what 1.123.2 left behind, with this user in place of the administrators
+    $me204 = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $null = New-Item -Path "$work204\locked", "$work204\open" -ItemType Directory
+    $only204 = New-Object System.Security.AccessControl.DirectorySecurity
+    $only204.SetAccessRuleProtection($true, $false)
+    $only204.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me204, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    Set-Acl -LiteralPath "$work204\locked" -AclObject $only204
+    Set-Files204 @{ 'locked\moved.exe' = 'x'; 'locked\copied.exe' = 'x'; 'open\plain.exe' = 'x'; 'open\chosen.exe' = 'x' }
+    $null = cmd.exe /c "move /y `"$work204\locked\moved.exe`" `"$work204\open\moved.exe`""
+    Update-ProgramFile -Files @{ "$work204\open\copied.exe" = "$work204\locked\copied.exe" }
+    $chosen204 = Get-Acl -LiteralPath "$work204\open\chosen.exe"
+    $chosen204.SetAccessRuleProtection($true, $false)
+    $chosen204.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me204, 'FullControl', 'Allow')))
+    Set-Acl -LiteralPath "$work204\open\chosen.exe" -AclObject $chosen204
+    function Get-Rules204 { param([string]$Name) ((Get-Acl -LiteralPath "$work204\open\$Name.exe").GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique) -join ',' }
+    $before204 = Get-Rules204 moved
+    foreach ($name in 'plain', 'moved', 'chosen') { Repair-ProgramPermission -Path "$work204\open\$name.exe" -TrustedSid $me204.Value }
+    Write-TestResult "Update: everybody can open the new file who can open the folder" ((Get-Rules204 copied) -eq (Get-Rules204 plain) -and (Get-Rules204 plain) -ne $me204.Value) "new file: $(Get-Rules204 copied); others: $(Get-Rules204 plain)"
+    Write-TestResult "Update: what 1.123.2 moved into place gets the permissions of its folder" ($before204 -eq $me204.Value -and (Get-Rules204 moved) -eq (Get-Rules204 plain)) "before: $before204; after: $(Get-Rules204 moved)"
+    Write-TestResult "Update: permissions that somebody chose stay" ((Get-Rules204 chosen) -eq $me204.Value) (Get-Rules204 chosen)
 }
 catch {
-    Write-TestResult "Self-Update Integrity Tests" $false $_.Exception.Message
+    Write-TestResult "Updates" $false "$($_.Exception.Message) $($_.ScriptStackTrace)"
+}
+finally {
+    if ($program204) { $program204.Kill(); $program204.WaitForExit() }
+    Remove-Item -LiteralPath $work204 -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # ============================================================================
@@ -10792,130 +10810,96 @@ catch {
 # ============================================================================
 # SECTION 209: BUILD INTEGRITY (how RackStack.exe is produced, and what it says it is)
 # ============================================================================
-# Releases through v1.122.4 were produced by ps2exe. Its script-host wrapper
-# is widely reused by malware droppers, so heuristic antivirus engines scored
-# every build as a packed script host no matter what the script contained —
-# the same file drifted from 8 to 19 VirusTotal detections in four weeks
-# without changing a byte, and Microsoft re-flagged a hash it had cleared.
+# Through 1.122.4, ps2exe made the EXE. Its wrapper is used by a lot of malware, so antivirus
+# programs flagged every build, whatever the script did. Since then a small C# program runs the
+# script in Windows PowerShell's own console host, built with the compiler that is part of Windows.
 #
-# The EXE is now a small launcher (dist/launcher/RackStack.Launcher.cs) that
-# starts Windows PowerShell's own console host and runs the monolithic script
-# from an embedded plain-text resource. It is compiled with the C# compiler
-# that ships inside Windows, so no compiler or wrapper is downloaded to build
-# the binary that ships to users. These checks pin that arrangement: a return
-# to ps2exe, an unpinned/downloaded compiler, a lost elevation manifest, or an
-# empty version resource all fail here rather than in a VirusTotal result.
+# On 2027-01-01 we had variants of it scanned. Microsoft's engine even flagged a program that only
+# says "Hello", for two things: an icon with compressed pictures (PNG) in it, and an EXE that asks
+# for administrator rights itself. So both are checked here, too.
 Write-SectionHeader "SECTION 209: BUILD INTEGRITY"
 
 try {
     $ciPath209 = Join-Path $script:ModuleRoot '.github\workflows\ci.yml'
-    $launcherPath209 = Join-Path $script:ModuleRoot 'dist\launcher\RackStack.Launcher.cs'
-    $manifestPath209 = Join-Path $script:ModuleRoot 'dist\launcher\app.manifest'
+    $launcher209 = Join-Path $script:ModuleRoot 'dist\launcher'
     if (Test-Path -LiteralPath $ciPath209) {
-        # -Encoding UTF8 is load-bearing. ci.yml has no BOM, and Windows PowerShell
-        # 5.1 decodes BOM-less files as ANSI, so its em-dashes and box-drawing
-        # characters arrive as mojibake while pwsh 7 reads them correctly. The suite
-        # is run BOTH ways — directly under pwsh, and under powershell.exe by
-        # local/Validate-Release.ps1 — so without this, assertions that touch any
-        # non-ASCII text in this file pass in one host and fail in the other.
+        # With the encoding: without a BOM, Windows PowerShell reads a file as ANSI and PowerShell 7 as
+        # UTF-8, and the tests run in both.
         $ci209 = Get-Content -LiteralPath $ciPath209 -Raw -Encoding UTF8
+        $starterCi209 = Get-Content -LiteralPath (Join-Path $script:ModuleRoot '.github\workflows\starter.yml') -Raw -Encoding UTF8
+        $build209 = Get-Content -LiteralPath (Join-Path $launcher209 'Build-Launcher.ps1') -Raw -Encoding UTF8
+        $source209 = Get-Content -LiteralPath (Join-Path $launcher209 'RackStack.Launcher.cs') -Raw -Encoding UTF8
 
-        # No ps2exe anywhere in the release path — not installed, not invoked.
-        Write-TestResult "Build: ci.yml no longer installs ps2exe" `
-            ([bool]($ci209 -notmatch 'Install-Module\s+ps2exe'))
-        Write-TestResult "Build: ci.yml no longer invokes ps2exe" `
-            ([bool]($ci209 -notmatch '(?i)Invoke-PS2EXE|Import-Module\s+ps2exe'))
+        Write-TestResult "Build: ps2exe is neither installed nor called" ($ci209 -notmatch '(?i)Install-Module\s+ps2exe|Invoke-PS2EXE|Import-Module\s+ps2exe')
+        Write-TestResult "Build: the release and the starter come from the same build script" `
+            ($ci209 -match 'Build-Launcher\.ps1 -Out builds/RackStack\.exe -Version "\$ver\.0" -Script \$script\.FullName' -and $starterCi209 -match 'Build-Launcher\.ps1 -Out out/RackStack\.exe -Version "\$ver\.0"\r?\n')
+        Write-TestResult "Build: it uses the compiler in Windows and downloads nothing" `
+            ($build209 -match 'Microsoft\.NET\\Framework64\\v4\.0\.30319\\csc\.exe' -and $build209 -notmatch '(?i)Invoke-WebRequest|Install-Module|Invoke-RestMethod|DownloadFile')
+        Write-TestResult "Build: the program writes nothing to disk and starts nothing" `
+            ($source209 -match 'ConsoleShell\.Start\(' -and $source209 -notmatch '(?i)File\.Write|WriteAllText|WriteAllBytes|FileStream\(|Process\.Start|Path\.GetTempPath')
+        Write-TestResult "Build: the EXE doesn't ask for administrator rights, the script does" `
+            ((Get-Content -LiteralPath (Join-Path $launcher209 'app.manifest') -Raw) -match '<requestedExecutionLevel level="asInvoker"' -and (Get-Command Assert-Elevation).Definition -match '-Verb RunAs')
 
-        # The compile step must be locatable, or every check on its body passes vacuously.
-        $compile209 = [regex]::Match($ci209, '(?s)- name: Compile RackStack\.exe.*?(?=\r?\n\s{6}- name:)')
-        Write-TestResult "Build: compile step is locatable" $compile209.Success `
-            "regex found no 'Compile RackStack.exe' step — the checks below would pass vacuously"
-        $cbody209 = $compile209.Value
+        $icon209 = [System.IO.File]::ReadAllBytes((Join-Path $script:ModuleRoot 'RackStack.ico'))
+        $pictures209 = @(for ($i = 0; $i -lt $icon209[4]; $i++) { [BitConverter]::ToString($icon209, [BitConverter]::ToInt32($icon209, 6 + 16 * $i + 12), 4) })
+        Write-TestResult "Build: the icon has plain bitmaps in it, no PNG" ($pictures209.Count -ge 4 -and @($pictures209 | Where-Object { $_ -ne '28-00-00-00' }).Count -eq 0) ($pictures209 -join ', ')
 
-        # The compiler is the one inside Windows, referenced by its fixed path —
-        # nothing fetched from a gallery or the network decides what ships.
-        Write-TestResult "Build: compiles with the in-box .NET Framework csc.exe" `
-            ($compile209.Success -and $cbody209 -match 'Microsoft\.NET\\Framework64\\v4\.0\.30319\\csc\.exe')
-        Write-TestResult "Build: compile step downloads nothing" `
-            ($compile209.Success -and $cbody209 -notmatch '(?i)Invoke-WebRequest|Install-Module|Invoke-RestMethod|DownloadFile')
-        Write-TestResult "Build: compile step warns as errors" `
-            ($compile209.Success -and $cbody209 -match '/warnaserror\+')
+        # Both forms, really built and started, with a small script in place of RackStack
+        $work209 = Join-Path ([System.IO.Path]::GetTempPath()) "rs209_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        try {
+            $null = New-Item -Path "$work209\two files", "$work209\alone", "$work209\zip" -ItemType Directory -Force
+            $script209 = Join-Path $work209 'test.ps1'
+            [System.IO.File]::WriteAllText($script209, @'
+param([string]$Action, [string]$Config, [switch]$Silent)
+"$Action|$Config|$Silent|$PSCommandPath|$('Ä–é'.Length)|$([Environment]::OSVersion.Version.Major)"
+if ($Action -eq 'Fail') { exit 7 }
+'@, (New-Object System.Text.UTF8Encoding $true))
+            $null = & (Join-Path $launcher209 'Build-Launcher.ps1') -Out "$work209\two files\RackStack.exe" -Version '2027.1.1.0'
+            $null = & (Join-Path $launcher209 'Build-Launcher.ps1') -Out "$work209\alone\RackStack.exe" -Version '1.2.3.0' -Script $script209
+            Copy-Item -LiteralPath $script209 -Destination "$work209\two files\RackStack.ps1"
+            Copy-Item -LiteralPath "$work209\two files\RackStack.exe" -Destination "$work209\zip"
 
-        # Inputs to the compile: the tracked launcher source, the tracked UAC
-        # manifest, the icon, and the monolithic embedded under its fixed name.
-        Write-TestResult "Build: compiles dist/launcher/RackStack.Launcher.cs" `
-            ($compile209.Success -and $cbody209 -match 'dist\\launcher\\RackStack\.Launcher\.cs')
-        Write-TestResult "Build: applies dist/launcher/app.manifest" `
-            ($compile209.Success -and $cbody209 -match '/win32manifest:dist\\launcher\\app\.manifest')
-        Write-TestResult "Build: embeds the icon" `
-            ($compile209.Success -and $cbody209 -match '/win32icon:RackStack\.ico')
-        Write-TestResult "Build: embeds the monolithic as resource 'RackStack.ps1'" `
-            ($compile209.Success -and $cbody209 -match '/resource:\$embedded,RackStack\.ps1')
-        Write-TestResult "Build: stamps the release version into the launcher" `
-            ($compile209.Success -and $cbody209 -match 'Replace\(''Version = "0\.0\.0\.0"''')
-        Write-TestResult "Build: verifies the compiled FileVersion equals the release version" `
-            ($compile209.Success -and $cbody209 -match 'FileVersion -ne "\$ver\.0"')
-        Write-TestResult "Build: refuses an EXE with an empty CompanyName" `
-            ($compile209.Success -and $cbody209 -match 'IsNullOrWhiteSpace\(\$vi\.CompanyName\)')
+            # Each PowerShell puts its own quotes around options for a program, so here they're given as one text
+            $windows209 = (Get-CimInstance Win32_OperatingSystem).Version -replace '\..*'
+            foreach ($form in 'two files', 'alone') {
+                $start209 = New-Object System.Diagnostics.ProcessStartInfo "$work209\$form\RackStack.exe", "-Action `"it's `$home; x`" -Config `"C:\some where\x`" -Silent"
+                $start209.UseShellExecute = $false; $start209.RedirectStandardOutput = $true
+                $run209 = [System.Diagnostics.Process]::Start($start209)
+                $said209 = $run209.StandardOutput.ReadToEnd().Trim(); $run209.WaitForExit()
+                $null = & "$work209\$form\RackStack.exe" -Action Fail
+                Write-TestResult "RackStack.exe ($form): starts the script and passes on its options and exit code" `
+                    ($said209 -eq "it's `$home; x|C:\some where\x|True||3|$windows209" -and $run209.ExitCode -eq 0 -and $LASTEXITCODE -eq 7) "$said209, exit codes $($run209.ExitCode) and $LASTEXITCODE"
+            }
+            $start209 = New-Object System.Diagnostics.ProcessStartInfo "$work209\zip\RackStack.exe", '-Action x'
+            $start209.UseShellExecute = $false; $start209.RedirectStandardError = $true
+            $run209 = [System.Diagnostics.Process]::Start($start209)
+            $said209 = $run209.StandardError.ReadToEnd(); $run209.WaitForExit()
+            Write-TestResult "RackStack.exe: without RackStack.ps1 it says what to do" ($said209 -match 'unpack that first' -and $run209.ExitCode -eq 2) "$said209, exit code $($run209.ExitCode)"
 
-        # The launcher source itself: version placeholder present (so stamping
-        # has something to replace), the embedded-resource name matches what the
-        # build embeds, and the version resource is fully populated.
-        $lsrc209 = if (Test-Path -LiteralPath $launcherPath209) { Get-Content -LiteralPath $launcherPath209 -Raw -Encoding UTF8 } else { '' }
-        Write-TestResult "Build: launcher source exists" ([bool]$lsrc209)
-        Write-TestResult "Build: launcher carries the version placeholder the build stamps" `
-            ([bool]($lsrc209 -match 'const string Version = "0\.0\.0\.0";'))
-        Write-TestResult "Build: launcher reads the resource the build embeds" `
-            ([bool]($lsrc209 -match 'ScriptName = "RackStack\.ps1";') -and [bool]($lsrc209 -match 'GetManifestResourceStream\(ScriptName\)'))
-        Write-TestResult "Build: launcher hosts PowerShell's own console host" `
-            ([bool]($lsrc209 -match 'ConsoleShell\.Start\('))
-        Write-TestResult "Build: launcher writes nothing to disk" `
-            ([bool]($lsrc209 -notmatch '(?i)File\.Write|WriteAllText|WriteAllBytes|FileStream\(|Process\.Start|Path\.GetTempPath'))
-        foreach ($attr in @('AssemblyTitle', 'AssemblyProduct', 'AssemblyCompany', 'AssemblyCopyright', 'AssemblyDescription', 'AssemblyFileVersion')) {
-            Write-TestResult "Build: launcher declares $attr" `
-                ([bool]($lsrc209 -match "\[assembly:\s*$attr\(`"?[^`")]"))
+            # What Windows shows about the file, and the same company name as in the PowerShell Gallery
+            $about209 = (Get-Item -LiteralPath "$work209\alone\RackStack.exe").VersionInfo
+            $company209 = [regex]::Match((Get-Content (Join-Path $script:ModuleRoot 'RackStack.psd1') -Raw), "CompanyName\s*=\s*'([^']+)'").Groups[1].Value
+            Write-TestResult "RackStack.exe: name, version, company, and copyright are filled in" `
+                ($about209.FileVersion -eq '1.2.3.0' -and $about209.ProductName -eq 'RackStack' -and $about209.FileDescription -match '^RackStack' -and $about209.LegalCopyright -and $company209 -and $about209.CompanyName -eq $company209) "$about209"
         }
+        finally { Remove-Item -LiteralPath $work209 -Recurse -Force -ErrorAction SilentlyContinue }
 
-        # The UAC manifest is what makes the EXE elevate; losing it silently
-        # produces a binary that fails at the first admin cmdlet.
-        $lman209 = if (Test-Path -LiteralPath $manifestPath209) { Get-Content -LiteralPath $manifestPath209 -Raw -Encoding UTF8 } else { '' }
-        Write-TestResult "Build: UAC manifest exists" ([bool]$lman209)
-        Write-TestResult "Build: UAC manifest requests requireAdministrator" `
-            ([bool]($lman209 -match 'requestedExecutionLevel\s+level="requireAdministrator"'))
-
-        # One identity across every published surface. The EXE's CompanyName
-        # must agree with the Gallery manifest rather than drifting on its own.
-        $psd209 = Get-Content (Join-Path $script:ModuleRoot 'RackStack.psd1') -Raw
-        $psdCompany209 = [regex]::Match($psd209, "CompanyName\s*=\s*'([^']+)'").Groups[1].Value
-        $exeCompany209 = [regex]::Match($lsrc209, 'AssemblyCompany\("([^"]+)"\)').Groups[1].Value
-        Write-TestResult "Build: EXE CompanyName matches RackStack.psd1 ('$psdCompany209')" `
-            ($psdCompany209 -and $exeCompany209 -and $psdCompany209 -eq $exeCompany209) `
-            "psd1='$psdCompany209' exe='$exeCompany209'"
-
-        # Antivirus FP clearances are granted per hash, so every release — patches
-        # included — has to be resubmitted. Depending on memory for that failed
-        # once already; the release job prints the obligation, with the new hash,
-        # into the run summary that gets read while validating the release.
-        # Anchor on ASCII only. The step name contains an em-dash; matching it would
-        # re-introduce the host-dependent decoding problem above even with -Encoding
-        # set, and 'name: Remind' is already unique in this workflow.
-        $reminder209 = [regex]::Match($ci209, '(?s)- name: Remind.*?(?=\r?\n\s{6}- name:|\r?\n\s{0,4}\S|\z)')
-        Write-TestResult "Build: release job carries the Microsoft submission reminder" `
-            $reminder209.Success "no reminder step found in ci.yml release job"
-        $rBody209 = $reminder209.Value
-        Write-TestResult "Build: reminder links the WDSI submission portal" `
-            ($reminder209.Success -and $rBody209 -match 'wdsi/filesubmission')
-        # Single-quoted so the backslash in builds\RackStack.exe stays literal — the
-        # first cut of this used a double-quoted pattern whose over-escaped \\\\
-        # required two backslashes and never matched the one that is actually there.
-        Write-TestResult "Build: reminder publishes the new SHA-256" `
-            ($reminder209.Success -and $rBody209 -match 'Get-FileHash' -and `
-             $rBody209 -match 'SHA256' -and $rBody209 -match 'RackStack\.exe')
-        Write-TestResult "Build: reminder writes to the run summary" `
-            ($reminder209.Success -and $rBody209 -match 'GITHUB_STEP_SUMMARY')
-        # Only meaningful on an actual release — must carry the same gate as the build steps.
-        Write-TestResult "Build: reminder is gated on a version bump" `
-            ($reminder209.Success -and $rBody209 -match "steps\.vercheck\.outputs\.bumped == 'true'")
+        # The steps of the release, as the workflow has them
+        $step209 = { param($Name) [regex]::Match($ci209, "(?s)- name: $Name\r?\n.*?(?=\r?\n\s{6}- name:|\r?\n\s{0,4}\S|\z)").Value }
+        $pack209 = & $step209 'Build RackStack.exe and RackStack.zip'
+        Write-TestResult "Build: the EXE in RackStack.zip is the published starter, and its hash has to match" `
+            ($pack209 -match 'starter\.sha256' -and $pack209 -match '-ne \$starter\.sha256\) \{ throw' -and $pack209 -match "bumped \}\}' -eq 'true'\) \{\s+throw")
+        Write-TestResult "Build: both are started for real, in pull requests too" `
+            ((& $step209 'Start both') -match 'program-check\.ps1 -Exe builds\\RackStack\.exe -Zip builds\\RackStack\.zip' -and "$pack209$(& $step209 'Start both')" -notmatch '(?m)^\s+if: ')
+        foreach ($name in 'Generate SHA256 hashes', 'Attest build provenance', 'Sign release artifacts with cosign \(keyless\)', 'Create GitHub Release', 'Publish to Chocolatey', 'Submit to winget-pkgs') {
+            Write-TestResult "Build: the release step '$($name -replace '\\')' has RackStack.zip" ((& $step209 $name) -match 'RackStack\.zip')
+        }
+        # A false alarm is cleared for one file and not for the next build. Relying on memory for that went
+        # wrong once, so the release puts the hashes and the links into the summary of its run.
+        $remind209 = & $step209 'Remind to look at the antivirus results'
+        Write-TestResult "Build: a release reminds of the antivirus results, with the hashes and Microsoft's page" `
+            ($remind209 -match 'wdsi/filesubmission' -and $remind209 -match 'virustotal\.com/gui/file/\$sha' -and $remind209 -match 'Get-FileHash' -and
+             $remind209 -match 'builds/RackStack\.zip' -and $remind209 -match 'builds/RackStack\.exe' -and $remind209 -match 'GITHUB_STEP_SUMMARY' -and $remind209 -match "steps\.vercheck\.outputs\.bumped == 'true'")
     }
     else {
         Write-TestResult "Build: metadata integrity" -Skipped -Message "no .github/workflows in this layout"
@@ -12799,14 +12783,13 @@ try {
         $bootstrapContent = Get-Content -LiteralPath $bootstrapPath -Raw
         Write-TestResult "Install-RackStack: checks for admin" ($bootstrapContent -match 'IsInRole.*Administrator')
         Write-TestResult "Install-RackStack: queries GitHub releases API" ($bootstrapContent -match 'api\.github\.com/repos.*releases/latest')
-        Write-TestResult "Install-RackStack: downloads RackStack.exe" ($bootstrapContent -match 'Invoke-WebRequest.*RackStack\.exe|browser_download_url')
-        # It has to work alone, so it carries a copy of the function that makes the closed folder.
-        $copies = @($bootstrapPath, (Join-Path $modulesPath '35-Utilities.ps1') | ForEach-Object {
-                $ast = [System.Management.Automation.Language.Parser]::ParseFile($_, [ref]$null, [ref]$null)
-                "$($ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-ProtectedDirectory' }, $true))" -replace "`r" })
-        Write-TestResult "Install-RackStack: its Get-ProtectedDirectory is the one from 35-Utilities" ($copies[0].Length -gt 1000 -and $copies[0] -ceq $copies[1])
-        Write-TestResult "Install-RackStack: downloads into the protected folder unless told otherwise" ($bootstrapContent -match '\[string\]\$InstallPath,' -and $bootstrapContent -match "if \(-not \`$InstallPath\) \{\s+\`$InstallPath = Get-ProtectedDirectory -SubDir 'program'\s+if \(-not \`$InstallPath\) \{[^}]+Stop-Installer 1; return")
-        Write-TestResult "Install-RackStack: a file that's already there has to match the hash" ($bootstrapContent -match '\$needsDownload = \(Get-FileHash -LiteralPath \$exePath' -and @([regex]::Matches($bootstrapContent, '\$needsDownload = \$false')).Count -eq 0)
+        # It has to work alone, so it carries copies of the functions for updates
+        foreach ($name in 'Get-ProtectedDirectory', 'Remove-ProgramFile', 'Update-ProgramFile', 'Restore-ProgramFile', 'Get-ProgramVersion') {
+            $copies = @($bootstrapPath, (Join-Path $modulesPath '35-Utilities.ps1') | ForEach-Object {
+                    $ast = [System.Management.Automation.Language.Parser]::ParseFile($_, [ref]$null, [ref]$null)
+                    "$($ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $name }, $true))" -replace "`r" })
+            Write-TestResult "Install-RackStack: its $name is the one from 35-Utilities" ($copies[0].Length -gt 200 -and $copies[0] -ceq $copies[1])
+        }
         Write-TestResult "Install-RackStack: has Action param" ($bootstrapContent -match '\[string\]\$Action')
         Write-TestResult "Install-RackStack: has Silent switch" ($bootstrapContent -match '\[switch\]\$Silent')
         Write-TestResult "Install-RackStack: enforces TLS 1.2" ($bootstrapContent -match 'Tls12')
@@ -15290,6 +15273,11 @@ function Get-Latest { param([switch]$Version) $version = 'v1.2'; $version }
 }
 catch { Write-TestResult "Commands that can't work" $false $_.Exception.Message }
 
+# --- How RackStack ends: [Environment]::Exit waits two seconds for the command that called it, and now and then
+# the exit code is -2146234327 afterwards. "exit" has neither problem.
+$ends211 = @(Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' | Select-String -Pattern 'Environment\]::Exit\(')
+Write-TestResult "Nothing ends RackStack with [Environment]::Exit" ($ends211.Count -eq 0) (($ends211 | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ', ')
+
 # --- What's on the screen: one replacement too many had turned every N of a module into n ("DRIFT DETECTIOn")
 try {
     $small211 = @(foreach ($file in Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1') {
@@ -15529,8 +15517,7 @@ catch { Write-TestResult "No protected folder" $false "$($_.Exception.Message) $
 try {
     $boot211 = Join-Path $work211 'boot'
     $null = New-Item -Path $boot211 -ItemType Directory -Force
-    $exe211 = Join-Path $boot211 'RackStack.exe'
-    Set-Content -LiteralPath $exe211 -Value 'planted'
+    Set-Content -LiteralPath "$boot211\RackStack.exe" -Value 'planted'
     Set-Content -LiteralPath "$boot211\path.txt" -Value 'C:\Windows;C:\Tools' -NoNewline
     $key211 = "HKCU:\Software\$(Split-Path -Leaf $work211)"
     $lnk211 = "$work211\pd\Microsoft\Windows\Start Menu\Programs\RackStack.lnk"
@@ -15541,6 +15528,7 @@ try {
     $swap211 = @(
         @('$isAdmin = ([Security.Principal.WindowsPrincipal]', '$isAdmin = $true -or ([Security.Principal.WindowsPrincipal]'), @('[string]$InstallPath,', "[string]`$InstallPath = '$boot211',")
         @('$env:ProgramFiles', "'$work211\pf'"), @('$env:ProgramData ', "'$work211\pd' "), @("-Name 'RackStack' -ErrorAction SilentlyContinue)", "-Name 'rs211-none' -ErrorAction SilentlyContinue)")
+        @("@('S-1-5-32-544', 'S-1-5-18'),", "@('$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)'),"), @("[Environment]::GetFolderPath('CommonApplicationData')", "'$work211\pd'")
         @("'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'", "'$key211'"), @("[Environment]::GetEnvironmentVariable('Path', 'Machine')", '(Get-TestPath)')
         @("[Environment]::SetEnvironmentVariable('Path', (`$kept -join ';'), 'Machine')", "Set-TestPath (`$kept -join ';')"), @("[Environment]::SetEnvironmentVariable('Path', `$newPath, 'Machine')", 'Set-TestPath $newPath'), @("'Global\TheAbider.RackStack.Installer'", "'Local\$(Split-Path -Leaf $work211)'")
     )
@@ -15550,42 +15538,70 @@ try {
     $copy211 = Join-Path $work211 'Install.ps1'
     [IO.File]::WriteAllText($copy211, $text211, (New-Object Text.UTF8Encoding $false))
 
+    # Two releases, as GitHub has them: the real starter, and a small script in place of RackStack
+    foreach ($number in 1, 2) {
+        $null = New-Item -Path "$work211\release $number" -ItemType Directory -Force
+        $null = & (Join-Path (Split-Path $PSScriptRoot) 'dist\launcher\Build-Launcher.ps1') -Out "$work211\release $number\RackStack.exe" -Version "2027.1.$number.0"
+        Set-Content -LiteralPath "$work211\release $number\RackStack.ps1" -Encoding UTF8 -Value "<#`r`n.VERSION`r`n    9.9.$number`r`n#>`r`nparam([string]`$Action, [string]`$Tier, [string]`$OutputFormat, [switch]`$Silent, [switch]`$Quiet, [switch]`$ListActions)`r`nif (`$ListActions) { '[{`"Action`":`"Uptime`"},{`"Action`":`"QuickScan`"}]' } else { `"this is 9.9.$number with `$Action`"; exit 5 }"
+        Compress-Archive -Path "$work211\release $number\*" -DestinationPath "$work211\release $number\RackStack.zip"
+    }
+    # $test says what's different: old = a release without the zip, as up to 1.123.2; changed = somebody changed it on the way
     $fake211 = Join-Path $work211 'fake.ps1'
-    Set-Content -LiteralPath $fake211 -Encoding UTF8 -Value ("`$global:testFolder = '$boot211'`n" + @'
-$global:testBytes = [Text.Encoding]::ASCII.GetBytes('the real one')
-$global:testHash = ([Security.Cryptography.SHA256]::Create().ComputeHash($testBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
-function global:Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v9.9.9'; body = "$testHash  RackStack.exe"; assets = @([pscustomobject]@{ name = 'RackStack.exe'; size = 12; browser_download_url = 'x' }) } }
-function global:Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) [IO.File]::WriteAllBytes($OutFile, $testBytes); Write-Host 'DOWNLOADED' }
+    Set-Content -LiteralPath $fake211 -Encoding UTF8 -Value ("`$global:testWork = '$work211'`n`$global:testFolder = '$boot211'`n" + @'
+function global:Invoke-RestMethod {
+    $names = if ($test -match 'old') { , 'RackStack.exe' } else { 'RackStack.exe', 'RackStack.zip' }
+    $list = foreach ($name in $names) { "$((Get-FileHash "$testWork\release $testRelease\$name").Hash.ToLower())  $name" }
+    [pscustomobject]@{ tag_name = "v9.9.$testRelease"; body = $list -join "`n"; assets = @($names | ForEach-Object { [pscustomobject]@{ name = $_; size = 12; browser_download_url = "$testWork\release $testRelease\$_" } }) }
+}
+function global:Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) [IO.File]::Copy($Uri, $OutFile, $true); if ($test -match 'changed') { [IO.File]::AppendAllText($OutFile, 'x') }; Write-Host "DOWNLOADED $(Split-Path -Leaf $Uri)" }
 function global:Get-TestPath { [IO.File]::ReadAllText("$testFolder\path.txt") }
 function global:Set-TestPath { param($Value) [IO.File]::WriteAllText("$testFolder\path.txt", $Value) }
 '@)
     $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $go211 = { param($How) (@(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command ". '$fake211'; & '$copy211' $How") -join "`n") + "`nexit code $LASTEXITCODE" }
+    $go211 = { param($How, $Release = 1, $Test = '') (@(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command "`$global:testRelease = $Release; `$global:test = '$Test'; . '$fake211'; & '$copy211' $How; exit `$LASTEXITCODE") -join "`n") + "`nexit code $LASTEXITCODE" }
+    $same211 = { param($Folder, $Release = 1, $Names = @('RackStack.exe', 'RackStack.ps1')) @($Names | Where-Object { (Get-FileHash -LiteralPath "$Folder\$_" -ErrorAction SilentlyContinue).Hash -ne (Get-FileHash -LiteralPath "$work211\release $Release\$_").Hash }).Count -eq 0 }
 
-    $first211 = & $go211 '-NoRun'
-    $now211 = Get-Content -LiteralPath $exe211 -Raw
+    # Downloaded and run
+    $bad211 = & $go211 '-NoRun' 1 'changed'
+    $planted211 = Get-Content -LiteralPath "$boot211\RackStack.exe"
+    Write-TestResult "Install-RackStack: a download that somebody changed isn't used" ($bad211 -match 'SHA256 mismatch' -and $bad211 -match 'exit code 1' -and $planted211 -eq 'planted' -and -not (Test-Path -LiteralPath "$boot211\RackStack.ps1")) $bad211
+    $first211 = & $go211 '-Action Uptime -Silent'
+    $right211 = & $same211 $boot211
+    Add-Content -LiteralPath "$boot211\RackStack.ps1" -Value 'something else'
     $again211 = & $go211 '-NoRun'
-    Write-TestResult "Install-RackStack: a planted RackStack.exe is replaced, the right one is kept" ($first211 -match 'DOWNLOADED' -and $now211 -eq 'the real one' -and $again211 -notmatch 'DOWNLOADED' -and $again211 -match 'Already up to date' -and $again211 -match 'exit code 0') "$first211 / $again211"
+    Write-TestResult "Install-RackStack: a planted RackStack.exe is replaced, and the right one is started with the options" ($first211 -match 'DOWNLOADED RackStack.zip' -and $right211 -and $first211 -match 'this is 9\.9\.1 with Uptime' -and $first211 -match 'exit code 5') $first211
+    Write-TestResult "Install-RackStack: the next time it downloads nothing, but what was changed since then is put right" ($again211 -cnotmatch 'DOWNLOADED' -and $again211 -match 'Already downloaded' -and $again211 -match 'exit code 0' -and (& $same211 $boot211)) $again211
+    $old211 = & $go211 '-NoRun' 2 'old'
+    Write-TestResult "Install-RackStack: a release without RackStack.zip works too" ($old211 -match 'DOWNLOADED RackStack.exe' -and $old211 -match 'exit code 0' -and (& $same211 $boot211 2 'RackStack.exe')) $old211
 
+    # As a Windows program
+    $pf211 = "$work211\pf\RackStack"
+    $apps211 = { (Get-ItemProperty -Path $key211 -ErrorAction SilentlyContinue).DisplayVersion }
     try {
         $in211 = & $go211 '-Install'
-        $there211 = "$(Test-Path "$work211\pf\RackStack\RackStack.exe") $(Test-Path $lnk211) $((Get-ItemProperty -Path $key211 -ErrorAction SilentlyContinue).DisplayVersion) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+        $there211 = "$(& $same211 $pf211) $(Test-Path $lnk211) $(& $apps211) $((Get-Content -LiteralPath "$pf211\RackStack-TabComplete.ps1" -Raw) -match "@\('Uptime','QuickScan'\)") $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+        $newer211 = & $go211 '-Install' 2
+        $newer211 = "$(& $same211 $pf211 2) $(& $apps211) / $newer211"
+        $back211 = & $go211 '-Rollback'
+        $back211 = "$(& $same211 $pf211) $(& $apps211) / $back211"
+        $twice211 = & $go211 '-Rollback'
         $off211 = & $go211 '-Uninstall'
-        $gone211 = "$(Test-Path "$work211\pf\RackStack") $(Test-Path $lnk211) $(Test-Path $key211) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+        $gone211 = "$(Test-Path $pf211) $(Test-Path $lnk211) $(Test-Path $key211) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
     }
     finally { Remove-Item -Path $key211 -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-TestResult "Install-RackStack: -Install puts everything in its place, -Uninstall takes it all away" ($there211 -eq "True True 9.9.9 C:\Windows;C:\Tools;$work211\pf\RackStack" -and $gone211 -eq 'False False False C:\Windows;C:\Tools') "$there211 / $gone211 / $in211 / $off211"
+    Write-TestResult "Install-RackStack: -Install puts everything in its place, -Uninstall takes it all away" ($there211 -eq "True True 9.9.1 True C:\Windows;C:\Tools;$pf211" -and $gone211 -eq 'False False False C:\Windows;C:\Tools') "$there211 / $gone211 / $in211 / $off211"
+    Write-TestResult "Install-RackStack: -Install again brings the new version, and -Rollback the old one, once" ($newer211 -match '^True 9\.9\.2 ' -and $back211 -match '^True 9\.9\.1 ' -and $back211 -match 'exit code 0' -and $twice211 -match 'no older version' -and $twice211 -match 'exit code 1') "$newer211 / $back211 / $twice211"
 
-    # Pasted as in the help: iex ((irm ...) -replace '^\uFEFF'). The fake RackStack.exe can't start, so every run ends with an error.
-    $paste211 = ". '$fake211'; iex ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$copy211')) -replace '^\uFEFF'); 'still here, ' + `$ErrorActionPreference"
+    # Pasted as in the help: iex ((irm ...) -replace '^\uFEFF')
+    $paste211 = "`$global:testRelease = 1; . '$fake211'; iex ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$copy211')) -replace '^\uFEFF'); 'still here, ' + `$ErrorActionPreference"
     $window211 = @($paste211 | & $ps51 -NoLogo -NoProfile -ExecutionPolicy Bypass) -join "`n"
-    Write-TestResult "Install-RackStack: pasted into a window it runs, and the window stays open as it was" ($window211 -match 'Failed to launch RackStack' -and $window211 -match '(?m)^still here, Continue') "$window211"
+    Write-TestResult "Install-RackStack: pasted into a window it runs, and the window stays open as it was" ($window211 -match 'this is 9\.9\.1 with QuickScan' -and $window211 -match '(?m)^still here, Continue') "$window211"
     $line211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command $paste211) -join "`n"
-    Write-TestResult "Install-RackStack: on a command line it ends with an exit code" ($LASTEXITCODE -eq 1 -and $line211 -match 'Failed to launch RackStack' -and $line211 -notmatch 'still here') "exit code $LASTEXITCODE / $line211"
+    Write-TestResult "Install-RackStack: on a command line it ends with the exit code of RackStack" ($LASTEXITCODE -eq 5 -and $line211 -match 'this is 9\.9\.1 with QuickScan' -and $line211 -notmatch 'still here') "exit code $LASTEXITCODE / $line211"
     # Every line we give to people has to take the mark off. "irm" passes it on, and "iex" can't read it.
     $lines211 = @(Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -Filter '*.md' -File) |
         Select-String -Pattern '\(irm https\S+/Install-RackStack\.ps1|irm https\S+/Install-RackStack\.ps1 \|'
-    Write-TestResult "Install-RackStack: every line to paste takes the mark off" ($lines211.Count -ge 4 -and @($lines211 | Where-Object { $_.Line -notmatch [regex]::Escape("-replace '^\uFEFF')") }).Count -eq 0) "$($lines211.Count) lines"
+    Write-TestResult "Install-RackStack: every line to paste takes the mark off" ($lines211.Count -ge 3 -and @($lines211 | Where-Object { $_.Line -notmatch [regex]::Escape("-replace '^\uFEFF')") }).Count -eq 0) "$($lines211.Count) lines"
 }
 catch { Write-TestResult "Install-RackStack" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
 
@@ -16169,6 +16185,23 @@ try {
     $baseline211 = '{ "_BaselineInfo": { "Hostname": "GOLDEN" }, "Hostname": "GOLDEN", "Domain": "WORKGROUP", "PartOfDomain": false, "Timezone": "Eastern Standard Time", "PowerPlan": "High Performance", "RDP": "Enabled", "WinRM": "Partial", "FirewallPublic": "Disabled", "InstalledFeatures": ["MPIO"] }'
     $profile211 = '{ "Hostname": "NEW-NAME", "Network": { "AdapterName": "Test NIC", "IPAddress": "10.99.0.10", "SubnetCIDR": 23, "Gateway": "10.99.0.1", "DNS1": "10.99.0.2" }, "RDP": { "Enable": true }, "WinRM": { "Enable": true } }'
     $load211 = 'function Start-Show-Mainmenu { Import-ConfigurationProfile; [Environment]::Exit(9) }; function Read-Host { "$script:testFolder\x.json" }; function Confirm-UserAction { $true }'
+    # Version 9.9.9 on GitHub, and a start that gets it
+    $next211 = Join-Path $work211 'next release'
+    $null = New-Item -Path $next211 -ItemType Directory -Force
+    foreach ($file in @{ 'RackStack.exe' = 'the starter'; 'RackStack.ps1' = 'script 9.9.9' }.GetEnumerator()) { [IO.File]::WriteAllText("$next211\$($file.Key)", $file.Value) }
+    Compress-Archive -Path "$next211\*" -DestinationPath "$next211\RackStack.zip"
+    [IO.File]::WriteAllText("$next211\RackStack.exe", 'all in one 9.9.9'); [IO.File]::WriteAllText("$next211\RackStack v9.9.9.ps1", 'script 9.9.9')
+    $github211 = @'
+$script:release = [pscustomobject]@{ tag_name = 'v9.9.9'; html_url = 'https://example.com/9.9.9'; body = '{LIST}'
+    assets = @('RackStack.exe', 'RackStack.zip', 'RackStack.v9.9.9.ps1' | ForEach-Object { [pscustomobject]@{ name = $_; size = 1MB; browser_download_url = "{FROM}\$($_ -replace '^RackStack\.v', 'RackStack v')" } }) }
+function Invoke-RestMethod { $script:release }
+function Invoke-WebRequest { param($Uri, $OutFile) Add-Call Invoke-WebRequest $Uri; [IO.File]::Copy($Uri, $OutFile, $true) }
+function Expand-Archive { param($LiteralPath, $DestinationPath, [switch]$Force) Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath $LiteralPath -DestinationPath $DestinationPath -Force }
+function Get-ProtectedDirectory { $path = "$script:testFolder\protected"; $null = [IO.Directory]::CreateDirectory($path); $path }
+function New-ProtectedFilePath { param($SubDir, $FileName) "$(Get-ProtectedDirectory)\$FileName" }
+function Get-ProgramVersion { '1.0.0' }
+'@.Replace('{FROM}', $next211).Replace('{LIST}', (@('RackStack.exe', 'RackStack.zip', 'RackStack v9.9.9.ps1' | ForEach-Object { "$((Get-FileHash -LiteralPath "$next211\$_").Hash.ToLower())  $_" }) -join "`n"))
+    $form211 = { param($Form, $More) "$github211`r`nfunction Get-InstalledExePath { }; `$script:ProgramForm = '$Form'; $More; function Start-Show-Mainmenu { Install-ScriptUpdate -Release `$script:release; [Environment]::Exit(9) }" }
     # Files: what lies in its folder before the start, {F} is that folder
     $cases211 = [ordered]@{
         'menus'         = @{ With = '' }
@@ -16187,6 +16220,22 @@ try {
         'list'          = @{ With = '-ListActions -OutputFormat JSON' }
         'as user'       = @{ With = '-AsUser -Action Cleanup -Tier Light -Config "C:\some where\x" -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'batch_config.json' = $batch211 } }
         'as user, JSON' = @{ With = '-AsUser -Action QuickScan -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'x' } }
+        'as user, menus' = @{ With = '-AsUser'; Files = @{ 'RackStack.exe' = 'x' } }
+        'as user, code' = @{ With = '-AsUser -Action QuickScan -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = 'function Start-Process { Add-Call Start-Process $args; [pscustomobject]@{ ExitCode = 3 } }' } }
+        'as user, no'   = @{ With = '-AsUser -Action QuickScan -Silent -Broken Start-Process'; Files = @{ 'RackStack.exe' = 'x' } }
+        'as user, again' = @{ With = '-AsUser -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = '$env:RACKSTACK_ASKED = 1' } }
+        'update'        = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = $github211 } }
+        'update, latest' = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = $github211.Replace("'1.0.0'", "'9.9.9'") } }
+        'update, changed' = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = "$github211`r`nfunction Invoke-WebRequest { param(`$Uri, `$OutFile) [IO.File]::WriteAllText(`$OutFile, 'something else') }" } }
+        'update, none'  = @{ With = '-Action UpdateSelf -Silent'; Files = @{ 'server.ps1' = $github211 } }
+        'rollback'      = @{ With = '-Action Rollback -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'starter'; 'RackStack.ps1' = 'script 2'; 'RackStack.ps1.old' = 'script 1' } }
+        'rollback, none' = @{ With = '-Action Rollback -Silent'; Files = @{ 'RackStack.exe' = 'starter'; 'RackStack.ps1' = 'script 2' } }
+        'menu, one file' = @{ With = ''; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = & $form211 'OneFile' } }
+        'menu, zip'     = @{ With = ''; Files = @{ 'RackStack.exe' = 'the starter'; 'RackStack.ps1' = 'script 1'; 'server.ps1' = & $form211 'TwoFiles' } }
+        'menu, script'  = @{ With = ''; Files = @{ 'RackStack v1.ps1' = 'script 1'; 'server.ps1' = & $form211 'Script' '$script:ScriptPath = "$script:testFolder\RackStack v1.ps1"' } }
+        'menu, modules' = @{ With = ''; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = & $form211 'Modules' } }
+        'menu, installed' = @{ With = ''; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = "$(& $form211 'OneFile')`r`nfunction Get-InstalledExePath { `$script:ScriptPath }" } }
+        'menu, no start' = @{ With = '-Broken Start-Process'; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = & $form211 'OneFile' } }
         'text file'     = @{ With = '-Action Uptime -Silent -OutputFile "{F}\out.txt"' }
         'JSON file'     = @{ With = '-Action Uptime -Silent -OutputFormat JSON -OutputFile "{F}\out.json"' }
         'no such file'  = @{ With = '-Action Uptime -Silent -OutputFile "{F}\none\out.txt"' }
@@ -16350,8 +16399,37 @@ try {
     # Started without administrator rights
     $case = $cases211['as user']
     Write-TestResult "Start: without administrator rights it starts again with the same options, and does nothing itself" ($case.Exit -eq 0 -and $case.Changes.Count -eq 1 -and $case.Changes[0] -match '^Start-Process .*-Action Cleanup -Tier Light -Config "C:\\some where\\x" -Silent' -and $case.Changes[0] -match '-Verb:? RunAs') $case.Told
+    Write-TestResult "Start: an action waits for the one with these rights and ends with its exit code, the menus don't wait" ($case.Changes[0] -match '-Wait:? True' -and $cases211['as user, code'].Exit -eq 3 -and $cases211['as user, menus'].Exit -eq 0 -and $cases211['as user, menus'].Changes.Count -eq 1 -and $cases211['as user, menus'].Changes[0] -match '^Start-Process .*-Wait:? False') "$($case.Told) / $($cases211['as user, code'].Told) / $($cases211['as user, menus'].Told)"
+    $case = $cases211['as user, no']
+    Write-TestResult "Start: if Windows doesn't give these rights, it says so and the exit code is 1" ($case.Exit -eq 1 -and $case.Out -match 'RS-1001' -and $case.Out -match 'Run as administrator') $case.Told
+    $case = $cases211['as user, again']
+    Write-TestResult "Start: with UAC turned off it doesn't start itself over and over" ($case.Exit -eq 1 -and -not ($case.Calls -match '^Start-Process') -and $case.Out -match 'without administrator rights, although it asked') $case.Told
+    Write-TestResult "Start: -Version and -ListActions need no administrator rights" ((Get-Command Assert-Elevation).Definition -match '\$onlyTells = \$script:CLIVersion -or \$script:CLIListActions\s+if \(-not \$onlyTells -and -not \(\[Security')
     $case = $cases211['as user, JSON']
     Write-TestResult "Start: with JSON it can't ask for those rights, so it stops" ($case.Exit -eq 1 -and $case.Changes.Count -eq 0 -and $case.Out -eq '' -and $case.Err -match 'administrator') $case.Told
+
+    # Updates. What's in the folder afterwards:
+    $files211 = { param($Case) @(Get-ChildItem -LiteralPath $Case.Folder -File | Where-Object { $_.Name -match '^RackStack.*\.(exe|ps1|old|pending-delete)$' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$([IO.File]::ReadAllText($_.FullName))" }) -join '; ' }
+    $case = $cases211['update']
+    Write-TestResult "UpdateSelf: one EXE becomes the two files of RackStack.zip, and Windows gets the new version" ($case.Exit -eq 0 -and (& $files211 $case) -eq 'RackStack.exe=the starter; RackStack.exe.old=all in one 1; RackStack.ps1=script 9.9.9' -and $case.Json.UpdateApplied -and $case.Json.PreviousVersion -eq '1.0.0' -and $case.Json.NewVersion -eq '9.9.9' -and $case.Calls -match '^Set-ItemProperty .*-Name DisplayVersion') "$(& $files211 $case); $($case.Told)"
+    $case = $cases211['update, latest']
+    Write-TestResult "UpdateSelf: nothing to do if it's the latest version" ($case.Exit -eq 0 -and (& $files211 $case) -eq 'RackStack.exe=x' -and $case.Json.Reason -eq 'already-latest' -and -not ($case.Calls -match '^Invoke-WebRequest')) $case.Told
+    $case = $cases211['update, changed']
+    Write-TestResult "UpdateSelf: a download that somebody changed isn't installed" ($case.Exit -eq 1 -and (& $files211 $case) -eq 'RackStack.exe=all in one 1' -and $case.Err -match 'SHA-256') "$(& $files211 $case); $($case.Told)"
+    $case = $cases211['update, none']
+    Write-TestResult "UpdateSelf: without an installed RackStack it says how to install it" ($case.Exit -eq 1 -and $case.Out -match 'RackStack#install' -and -not ($case.Calls -match '^Invoke-WebRequest')) $case.Told
+    $case = $cases211['rollback']
+    Write-TestResult "Rollback: the script from before the update is back" ($case.Exit -eq 0 -and (& $files211 $case) -eq 'RackStack.exe=starter; RackStack.ps1=script 1' -and $case.Json.Success) "$(& $files211 $case); $($case.Told)"
+    Write-TestResult "Rollback: says so if there's nothing to go back to" ($cases211['rollback, none'].Exit -eq 1 -and $cases211['rollback, none'].Out -match 'no older version') $cases211['rollback, none'].Told
+    foreach ($want in @(@('menu, one file', 'RackStack.exe=all in one 9.9.9; RackStack.exe.old=all in one 1', 'RackStack.exe'), @('menu, zip', 'RackStack.exe=the starter; RackStack.ps1=script 9.9.9; RackStack.ps1.old=script 1', 'RackStack.exe'),
+            @('menu, script', 'RackStack v1.ps1=script 9.9.9; RackStack v1.ps1.old=script 1', 'powershell.exe'), @('menu, installed', 'RackStack.exe=the starter; RackStack.exe.old=all in one 1; RackStack.ps1=script 9.9.9', 'RackStack.exe'))) {
+        $case = $cases211[$want[0]]
+        Write-TestResult "Update from the menus ($($want[0] -replace '^menu, ')): the new version is in place, and starts" ($case.Exit -eq 0 -and (& $files211 $case) -eq $want[1] -and @($case.Calls -match '^Start-Process').Count -eq 1 -and ($case.Calls -match '^Start-Process')[0] -match [regex]::Escape($want[2])) "$(& $files211 $case); $($case.Told)"
+    }
+    $case = $cases211['menu, modules']
+    Write-TestResult "Update from the menus: separate modules aren't replaced by one file" ($case.Exit -eq 9 -and (& $files211 $case) -eq 'RackStack.exe=x' -and $case.Out -match 'git pull') $case.Told
+    $case = $cases211['menu, no start']
+    Write-TestResult "Update from the menus: if the new version can't be started, it says so and goes on" ($case.Exit -eq 9 -and $case.Out -match "Couldn't start it" -and (& $files211 $case) -match '9\.9\.9') $case.Told
 
     # Output
     $case = $cases211['text file']; $file211 = Join-Path $case.Folder 'out.txt'

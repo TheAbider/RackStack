@@ -15,12 +15,14 @@ scoop install rackstack
 scoop update rackstack    # picks up new releases
 ```
 
-When a new RackStack version ships, update the bucket repo's
-`rackstack.json`: bump the `version`, `url`, and `hash` to the new
-release (the EXE SHA-256 is in that release's `release-hashes.txt`).
-The manifest's embedded `checkver` / `autoupdate` blocks let Scoop's
-maintainer tooling do this automatically if a `scoop-updater` workflow
-is added to the bucket repo later.
+When a new RackStack version is out, put its version, address, and hash
+into the bucket's `rackstack.json`. The hash is the one of `RackStack.zip`
+in `release-hashes.txt`. Everything else should be the same as in this
+template.
+
+Scoop puts each version into its own folder, and RackStack keeps its
+settings next to the EXE. So `pre_install` copies them over from the
+folder that had them last.
 
 ## Optional: submit to ScoopInstaller/Extras
 
@@ -33,15 +35,9 @@ Not required; the custom bucket above already works.
 
 ## Verification
 
-After install, verify the EXE Sigstore signature:
+Scoop compares the hash of the zip. To see which workflow built the EXE
+you have:
 
 ```powershell
-$exe = (scoop which rackstack.exe)
-$who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
-cosign verify-blob `
-  --certificate "$exe.pem" `
-  --signature "$exe.sig" `
-  --certificate-identity-regexp $who `
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com `
-  $exe
+gh attestation verify "$(scoop prefix rackstack)\RackStack.exe" --owner TheAbider
 ```

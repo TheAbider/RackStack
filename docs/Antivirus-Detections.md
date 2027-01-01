@@ -1,11 +1,8 @@
 # Antivirus Detections
 
-`RackStack.exe` is periodically flagged by machine-learning and heuristic antivirus engines.
-These are false positives. This page explains why they happen, how to **prove for yourself** that
-the binary you hold is the genuine published release, and what to do about the alert.
+Some antivirus programs take `RackStack.exe` for malware. That's a false alarm. This page says why it happens, how you can check that your file is the one from the release, and what to do about the alert.
 
-If you arrived here from a VirusTotal result or a quarantine notification, start with
-[Verify what you have](#verify-what-you-have).
+If you came here because of a VirusTotal result or a quarantine message, start with [Verify what you have](#verify-what-you-have).
 
 ---
 
@@ -22,35 +19,39 @@ If you arrived here from a VirusTotal result or a quarantine notification, start
 
 ## Why it happens
 
-Two properties of RackStack combine to score badly with behavioral and static ML classifiers.
-Both are inherent to what the tool is and does.
+Most of these engines don't know the file. They guess from what it looks like, and RackStack has a few things in common with malware:
 
-| Property | Why a classifier dislikes it |
+| What they see | Why it's that way |
 |---|---|
-| **The EXE is not Authenticode-signed** | No publisher reputation exists to offset a heuristic score. Code-signing certificates that would fix this require a validated legal entity, which this project does not have. |
-| **It manages Defender exclusions and services** | RackStack applies Microsoft's own published antivirus exclusion recommendations for Hyper-V, Failover Clustering, and iSCSI/SAN workloads, and can disable optional Windows services. An unsigned binary whose contents mention antivirus exclusions is, to a classifier, the textbook opening move of a dropper. |
+| The EXE isn't signed | A certificate costs money every year and has the name of a person or a company in it. This project has none. |
+| A small program starts a PowerShell script | RackStack is a PowerShell script, and the EXE makes it easy to start. A lot of malware is built like that, too. |
+| The script changes Defender exclusions and Windows services | Microsoft recommends these exclusions for Hyper-V hosts, clusters, and servers with iSCSI or SAN disks. |
+| Hardly anybody has the file yet | Each release is new. |
 
-A third property was removed in v1.123.0. Releases through v1.122.4 were produced by
-[ps2exe](https://github.com/MScholtes/PS2EXE), which wraps a script in its own PowerShell host
-implementation. That wrapper is widely reused by malware droppers, so every build scored as a
-packed script host regardless of the script's content: detections carried `MSIL`, `assembly`, and
-generic packer labels, a cleared hash was re-flagged within weeks, and the same file drifted from 8
-to 19 VirusTotal detections without changing a byte. The EXE is now a small launcher, compiled with
-the C# compiler that ships inside Windows, that starts Windows PowerShell's own console host and
-runs the script from an embedded plain-text resource. See [`dist/launcher/`](../dist/launcher/).
+On January 1, 2027, we uploaded variants of the program to VirusTotal to find out what sets the engines off:
 
-The most common result is a **behavioral** detection such as `Behavior:Win32/DefenseEvasion.A!ml`,
-which fires on what the running process *does*, not on the file matching anything known. Static
-ML verdicts such as `Trojan:Win32/Wacatac.B!ml` come from the same combination of features.
+| File | Engines that flag it | Microsoft |
+|---|---|---|
+| `RackStack.exe` 1.123.2, with the script inside | 9 of 70 | flags it |
+| The same, but the EXE doesn't ask for administrator rights, and its icon has no compressed pictures | 7 of 70 | doesn't |
+| Only the part that starts the script | 3 of 70 | doesn't |
+| The script as a `.ps1` file | 2 of 59 | doesn't |
 
-New releases are also **low-prevalence** files, which raises heuristic scores until download
-history accumulates.
+That's why some things are different since 1.124.0:
+
+- `RackStack.zip` has the starter and the script as two files. The starter is the same file in every release, so a vendor only has to clear it once.
+- The EXE doesn't ask for administrator rights itself. RackStack asks for them once it's running.
+- `RackStack.exe` is still there, with everything in one file. It's a new file in every release, and more engines flag it.
+
+Up to 1.122.4, [ps2exe](https://github.com/MScholtes/PS2EXE) made the EXE. So much malware uses it that one of our files went from 8 to 19 detections without a single byte changing. Since then, a small program of our own runs the script in Windows PowerShell's console host. See [`dist/launcher/`](../dist/launcher/).
+
+Names you may see are `Trojan:Win32/Wacatac.B!ml` from a scan, and `Behavior:Win32/DefenseEvasion.A!ml` while RackStack runs. The `!ml` at the end means that machine learning guessed it.
 
 ---
 
 ## Verify what you have
 
-Do this first. It settles the question independently of any antivirus verdict.
+Do this first. It answers the question, whatever an antivirus program says.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="images/verify-phone-dark.svg">
@@ -65,14 +66,11 @@ Do this first. It settles the question independently of any antivirus verdict.
 (Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()
 ```
 
-Compare against `release-hashes.txt`, attached to
-[every release](https://github.com/TheAbider/RackStack/releases). The same hash also appears as
-`InstallerSha256` in the winget manifest under [`dist/winget/`](../dist/winget/).
+This hash has to be in the `release-hashes.txt` of your version, which is on [every release page](https://github.com/TheAbider/RackStack/releases). If your EXE came out of `RackStack.zip`, look for the line `RackStack.zip/RackStack.exe`.
 
 ### 2. Build provenance
 
-This proves the binary was produced by a specific public CI run, from a specific commit, in this
-repository, something malware repackaged by a third party cannot reproduce.
+This shows that GitHub built the file from the source in this repository, and from which commit. Nobody else can make a file that passes.
 
 ```powershell
 gh attestation verify RackStack.exe --owner TheAbider
@@ -80,20 +78,19 @@ gh attestation verify RackStack.exe --owner TheAbider
 
 ### 3. Sigstore signature
 
+This one is for the file you downloaded. Put its `.pem` and `.sig` files from the release next to it:
+
 ```powershell
 $who = '^https://github.com/TheAbider/RackStack/.github/workflows/ci.yml@refs/heads/master$'
 cosign verify-blob `
-  --certificate RackStack.exe.pem `
-  --signature RackStack.exe.sig `
+  --certificate RackStack.zip.pem `
+  --signature RackStack.zip.sig `
   --certificate-identity-regexp $who `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
-  RackStack.exe
+  RackStack.zip
 ```
 
-Every release also ships a CycloneDX SBOM. There is no manual or local step anywhere in the
-release path: the published EXE is built entirely in GitHub-hosted CI from the public source in
-this repository, and the monolithic `.ps1` it embeds is published in the same release
-so you can read exactly what the EXE does.
+Nothing in a release comes from somebody's own computer. GitHub builds all of it from the public source here, and a CycloneDX SBOM lists what went in. The script is in the zip, so you can read what RackStack does.
 
 ---
 
@@ -153,26 +150,22 @@ Add-MpPreference -ExclusionPath 'C:\Path\To\RackStack.exe'
 
 ## Avoiding it entirely: run the script
 
-The monolithic `RackStack v{version}.ps1` published in every release is the *same code* the EXE
-embeds. It is unpacked, it is cosign-signed like every other release artifact, and it
-is never scored by the PE classifiers that produce these detections.
+The `RackStack.ps1` in the zip is all of RackStack. The EXE only starts it, and you can do that yourself:
 
 ```powershell
 Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
-& '.\RackStack v{version}.ps1'   # substitute the version you downloaded
+.\RackStack.ps1
 ```
 
-The PowerShell Gallery module (`Install-Module RackStack`) is another script-based route that
-avoids the executable entirely.
+On the release page, the same file is called `RackStack v{version}.ps1`.
 
-If antivirus alerts are a recurring problem in your environment, prefer one of these.
+The module from the PowerShell Gallery is no way around it, because it uses the `RackStack.exe` that's installed.
 
 ---
 
 ## Reporting a new detection
 
-False-positive clearances granted by antivirus vendors are **per file hash**, so a detection can
-reappear on a new release even after a previous one was cleared. Reports are genuinely useful.
+When a vendor clears a false alarm, that's for one file only. For the EXE in `RackStack.zip` it lasts, because that file stays the same. The single `RackStack.exe` is a new file in every release, so it can be flagged again. That's why reports help.
 
 Please [open an issue](https://github.com/TheAbider/RackStack/issues) with:
 
@@ -181,8 +174,7 @@ Please [open an issue](https://github.com/TheAbider/RackStack/issues) with:
 - Whether it was a static scan or fired while the tool was running
 - A VirusTotal link if you have one
 
-Detections are disputed with the vendors as they are reported, with the build provenance and
-public source attached as evidence.
+We report false alarms to the vendors, with the build provenance and the public source.
 
 ---
 
