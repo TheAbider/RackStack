@@ -82,6 +82,7 @@ function Show-StorageReplicaManagement {
         if ($navResult.ShouldReturn) { return }
         switch ($choice) {
             { $_ -eq "I" -or $_ -eq "i" } {
+                if (Test-DryRunStop 'installing Storage Replica' -Pause) { return }
                 if (-not (Confirm-UserAction -Message "Install Storage Replica feature?")) { return }
                 try {
                     Write-OutputColor "  Installing Storage Replica... This may take several minutes." -color "Info"
@@ -133,9 +134,11 @@ function Show-StorageReplicaManagement {
 
         $partnerships = @(Get-SRPartnership -ErrorAction SilentlyContinue)
         if ($partnerships.Count -gt 0) {
+            # Synchronous or asynchronous is a setting of the group, not of the partnership
+            $groups = @(Get-SRGroup -ErrorAction SilentlyContinue)
             foreach ($p in $partnerships) {
-                $status = if ($p.ReplicationMode -eq "Synchronous") { "Sync" } else { "Async" }
-                $lineStr = "  $($p.SourceComputerName) -> $($p.DestinationComputerName) [$status]"
+                $mode = ($groups | Where-Object { $_.Name -in $p.SourceRGName, $p.DestinationRGName } | Select-Object -First 1).ReplicationMode
+                $lineStr = "  $($p.SourceComputerName) -> $($p.DestinationComputerName)$(if ($mode) { " [$mode]" })"
                 if ($lineStr.Length -gt 72) { $lineStr = $lineStr.Substring(0, 69) + "..." }
                 Write-OutputColor "  │$($lineStr.PadRight(72))│" -color "Success"
             }
@@ -369,6 +372,7 @@ function Show-StorageReplicaManagement {
                 }
             }
             "4" {
+                if (Test-DryRunStop 'removing a partnership') { break }
                 if (-not $partnerships) {
                     Write-OutputColor "  No partnerships to remove." -color "Warning"
                 } else {

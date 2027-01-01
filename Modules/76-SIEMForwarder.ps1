@@ -160,8 +160,8 @@ function Enable-WEFSourceForwarding {
             -Params @{ Service = "WinRM"; PriorStartType = $capPrior } `
             -Preflight { $true } `
             -Apply {
-                Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
-                Start-Service -Name WinRM -ErrorAction SilentlyContinue
+                Set-Service -Name WinRM -StartupType Automatic -ErrorAction Stop
+                Start-Service -Name WinRM -ErrorAction Stop
             }.GetNewClosure() `
             -Undo {
                 Set-Service -Name WinRM -StartupType $capPrior -ErrorAction SilentlyContinue
@@ -223,8 +223,8 @@ function Set-WEFCollector {
             -Params @{ Collector = $url; Refresh = $refresh } `
             -Preflight { $true } `
             -Apply {
-                if (-not (Test-Path -LiteralPath $script:WEFSubMgrPath)) { $null = New-Item -Path $script:WEFSubMgrPath -Force -ErrorAction SilentlyContinue }
-                Set-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -Value $capValue -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $script:WEFSubMgrPath)) { $null = New-Item -Path $script:WEFSubMgrPath -Force -ErrorAction Stop }
+                Set-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -Value $capValue -ErrorAction Stop
             }.GetNewClosure() `
             -Undo {
                 if ($null -ne $capPrior) { Set-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -Value $capPrior -ErrorAction SilentlyContinue }
@@ -240,6 +240,8 @@ function Set-WEFCollector {
         Set-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -Value $value -ErrorAction Stop
         Write-OutputColor "  WEF collector set: $url" -color "Success"
         Write-OutputColor "  (WEF source-initiated uses machine/Kerberos auth — no token stored.)" -color "Info"
+        Write-OutputColor "  The Security log needs one more step here, and a restart of the server after it:" -color "Info"
+        Write-OutputColor '    net localgroup "Event Log Readers" "NETWORK SERVICE" /add' -color "Info"
         Add-SessionChange -Category "Security" -Description "Set WEF collector -> $url"
         Add-UndoAction -Category "Security" -Description "Set WEF collector" -UndoScript {
             param($Path, $Prior)
@@ -266,13 +268,17 @@ function Remove-WEFCollector {
     # Capture the prior value so the removal can be rolled back.
     $prior = $null
     try { $prior = (Get-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -ErrorAction SilentlyContinue).'1' } catch { }
+    $stillSet = "A collector is still set. If RackStack didn't set it, a group policy did, and it has to go there."
 
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
         $capPrior = $prior
         Push-DryRunStep -Label "Remove WEF collector" -Category "Security" -OneWay $false `
             -Params @{ Action = "RemoveWEFCollector" } `
             -Preflight { $true } `
-            -Apply { Remove-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -ErrorAction SilentlyContinue }.GetNewClosure() `
+            -Apply {
+                Remove-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -ErrorAction SilentlyContinue
+                if (Test-WEFConfigured) { throw $stillSet }
+            }.GetNewClosure() `
             -Undo { if ($null -ne $capPrior) { Set-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -Value $capPrior -ErrorAction SilentlyContinue } }.GetNewClosure()
         Write-OutputColor "  Queued (Dry-Run): remove WEF collector." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued WEF collector removal"
@@ -281,6 +287,7 @@ function Remove-WEFCollector {
 
     try {
         Remove-ItemProperty -LiteralPath $script:WEFSubMgrPath -Name '1' -ErrorAction SilentlyContinue
+        if (Test-WEFConfigured) { Write-OutputColor "  $stillSet" -color "Error"; return }
         Write-OutputColor "  WEF collector configuration removed." -color "Success"
         Add-SessionChange -Category "Security" -Description "Removed WEF collector"
         Add-UndoAction -Category "Security" -Description "Removed WEF collector" -UndoScript {
@@ -296,13 +303,26 @@ function Remove-WEFCollector {
 
 # --- Splunk Universal Forwarder (config-file only) --------------------------
 
+# The file keeps the rights of the folder it was staged in: administrators and SYSTEM only. An agent
+# with an account of its own couldn't read it, and that's how Splunk's forwarder gets installed since 9.1.
+function Add-SIEMReadRight {
+    param([Parameter(Mandatory = $true)][string]$Path, [string]$Service)
+    if (-not $Service) { return }
+    $account = "$((Get-CimInstance Win32_Service -Filter "Name='$Service'" -ErrorAction Stop).StartName)"
+    if (-not $account -or $account -eq 'LocalSystem') { return }
+    if ($account.StartsWith('.\')) { $account = "$env:COMPUTERNAME$($account.Substring(1))" }
+    $ErrorActionPreference = 'Continue'      # with Stop, 5.1 would end here at the first line on stderr
+    $told = & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path /grant "${account}:(R)" 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "$Service runs as $account, which couldn't get the right to read it: $told" }
+}
+
 # Atomically write a config file: stage in the hardened dir, back up the prior
 # file there, then place at the target. Returns @{ Ok; Backup; Target } so the
 # caller can register an Undo that RESTORES the prior file (not just deletes the
 # new one). Backup is $null when no prior file existed. The backup lives in the
 # Admins/SYSTEM-only state dir, so a restore path carries no secret in undo state.
 function Write-SIEMConfigFile {
-    param([string]$TargetPath, [string]$Content)
+    param([string]$TargetPath, [string]$Content, [string]$Service)
     # Both the new file and the backup of the old one can hold a token.
     $secureDir = Get-RackStackSecureStateDir -Sub 'SIEMConfig'
     if (-not $secureDir) { return @{ Ok = $false; Backup = $null; Target = $TargetPath } }
@@ -327,7 +347,9 @@ function Write-SIEMConfigFile {
     }
     $stage = Join-Path $secureDir "$leaf.$stamp.stage"
     try {
-        Set-Content -LiteralPath $stage -Value $Content -Encoding UTF8 -ErrorAction Stop
+        # Without a byte order mark: it would be part of the first line
+        [System.IO.File]::WriteAllText($stage, $Content, (New-Object System.Text.UTF8Encoding $false))
+        Add-SIEMReadRight -Path $stage -Service $Service
         Move-Item -LiteralPath $stage -Destination $TargetPath -Force -ErrorAction Stop
         return @{ Ok = $true; Backup = $backup; Target = $TargetPath }
     }
@@ -399,10 +421,14 @@ function Set-SplunkForwarderOutputs {
         $plain = ConvertFrom-SIEMSecure -Secure $CapSecure
         $outputs = "[httpout]`r`nhttpEventCollectorToken = $plain`r`nuri = $CapUrl`r`n"
         $plain = $null
-        $r1 = Write-SIEMConfigFile -TargetPath $CapOutputsPath -Content $outputs
+        $r1 = Write-SIEMConfigFile -TargetPath $CapOutputsPath -Content $outputs -Service 'SplunkForwarder'
         $outputs = $null
-        $r2 = Write-SIEMConfigFile -TargetPath $CapInputsPath -Content $CapInputs
-        return @{ Ok = ($r1.Ok -and $r2.Ok); Restores = @(@{ Target = $r1.Target; Backup = $r1.Backup }, @{ Target = $r2.Target; Backup = $r2.Backup }) }
+        if (-not $r1.Ok) { return @{ Ok = $false; Restores = @() } }
+        $first = @{ Target = $r1.Target; Backup = $r1.Backup }
+        $r2 = Write-SIEMConfigFile -TargetPath $CapInputsPath -Content $CapInputs -Service 'SplunkForwarder'
+        # Both or none
+        if (-not $r2.Ok) { Restore-SIEMConfig -Restores @($first); return @{ Ok = $false; Restores = @() } }
+        return @{ Ok = $true; Restores = @($first, @{ Target = $r2.Target; Backup = $r2.Backup }) }
     }
 
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
@@ -429,8 +455,8 @@ function Set-SplunkForwarderOutputs {
     $secure = $null
     if ($result.Ok) {
         Write-OutputColor "  Splunk forwarder config written to: $configDir" -color "Success"
-        Write-OutputColor "  NOTE: outputs.conf embeds the HEC token in clear text — the file is" -color "Warning"
-        Write-OutputColor "  protected by the config dir's ACL; restart the forwarder to apply." -color "Warning"
+        Write-OutputColor "  outputs.conf has the HEC token in clear text. Only administrators and the" -color "Warning"
+        Write-OutputColor "  forwarder's own account can read it. Restart the forwarder to apply." -color "Warning"
         Add-SessionChange -Category "Security" -Description "Wrote Splunk forwarder config (HEC $hecUrl)"
         Add-UndoAction -Category "Security" -Description "Wrote Splunk forwarder config" -UndoScript {
             param($Restores)
@@ -475,7 +501,7 @@ function Set-WinlogbeatConfig {
         $plain = ConvertFrom-SIEMSecure -Secure $CapSecure
         $yml = "winlogbeat.event_logs:`r`n  - name: Security`r`n  - name: System`r`n  - name: Application`r`n`r`noutput.elasticsearch:`r`n  hosts: [`"$CapHost`"]`r`n  api_key: `"$plain`"`r`n"
         $plain = $null
-        $r = Write-SIEMConfigFile -TargetPath $CapYmlPath -Content $yml
+        $r = Write-SIEMConfigFile -TargetPath $CapYmlPath -Content $yml -Service 'winlogbeat'
         $yml = $null
         return @{ Ok = $r.Ok; Restores = @(@{ Target = $r.Target; Backup = $r.Backup }) }
     }
@@ -500,8 +526,8 @@ function Set-WinlogbeatConfig {
     $secure = $null
     if ($result.Ok) {
         Write-OutputColor "  winlogbeat.yml written to: $dir" -color "Success"
-        Write-OutputColor "  NOTE: the file embeds the API key in clear text — protected by the" -color "Warning"
-        Write-OutputColor "  config dir ACL; restart the winlogbeat service to apply." -color "Warning"
+        Write-OutputColor "  It has the API key in clear text. Only administrators and the service's own" -color "Warning"
+        Write-OutputColor "  account can read it. Restart the winlogbeat service to apply." -color "Warning"
         Add-SessionChange -Category "Security" -Description "Wrote winlogbeat.yml ($esHost)"
         Add-UndoAction -Category "Security" -Description "Wrote winlogbeat.yml" -UndoScript {
             param($Restores)
@@ -529,7 +555,7 @@ function Show-SentinelForwardingGuidance {
     Write-OutputColor "  machine with the Az module / az CLI (not run here):" -color "Info"
     Write-OutputColor "    az connectedmachine extension create --name AzureMonitorWindowsAgent" -color "Debug"
     Write-OutputColor ("      --machine-name {0} --resource-group {1}" -f $arc.ResourceName, $arc.ResourceGroup) -color "Debug"
-    Write-OutputColor "      --publisher Microsoft.Azure.Monitor --type AzureMonitorWindowsAgent" -color "Debug"
+    Write-OutputColor "      --publisher Microsoft.Azure.Monitor --type AzureMonitorWindowsAgent --location <REGION>" -color "Debug"
     Write-OutputColor "    az monitor data-collection rule association create --name <assoc-name>" -color "Debug"
     Write-OutputColor "      --rule-id <DCR_ID> --resource <ARC_MACHINE_RESOURCE_ID>" -color "Debug"
     Write-OutputColor "" -color "Info"
@@ -562,7 +588,7 @@ function Start-SIEMStatus {
 
 # CLI: SIEMSetup — JSON readiness for automation; interactive menu in console.
 function Start-SIEMSetup {
-    if ($script:CLIOutputFormat -eq 'JSON') {
+    if ($script:CLIOutputFormat -eq 'JSON' -or $script:CLISilent) {
         return (Start-SIEMStatus)
     }
     Show-SIEMForwarderManagement

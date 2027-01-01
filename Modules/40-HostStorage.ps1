@@ -181,6 +181,8 @@ function Initialize-HostStorage {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'setting up the host storage') { return $false }
+
     # Step 1: Find all valid data drives (not C:, not optical, not < 20GB)
     Write-OutputColor "  Scanning for available data drives..." -color "Info"
     Write-OutputColor "" -color "Info"

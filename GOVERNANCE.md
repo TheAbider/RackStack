@@ -26,17 +26,15 @@ several maintainers and documented decision rights.
 
 ## Decision process
 
-The maintainer makes all of these decisions:
+The maintainer makes all of these decisions. This is where you see them:
 
-| Decision | Where you see it |
-| --- | --- |
-| New features | Issue or pull request |
-| Breaking changes to the command line | "BREAKING" in the changelog, and a new major version |
-| When to release | A new version in `Header.ps1`; CI releases it |
-| Order of security fixes | [SECURITY.md](SECURITY.md), tiers 1 to 3 |
-| Dependency updates | Pull request from Dependabot |
-| Rules for the code | `PSScriptAnalyzerSettings.psd1` and [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Changes to this page | Pull request |
+- New features: in an issue or a pull request
+- Breaking changes to the command line: "BREAKING" in the changelog, and a new major version
+- When to release: a new version in `Header.ps1`, and CI releases it
+- Order of security fixes: [SECURITY.md](SECURITY.md), tiers 1 to 3
+- Dependency updates: a pull request from Dependabot
+- Rules for the code: `PSScriptAnalyzerSettings.psd1` and [CONTRIBUTING.md](CONTRIBUTING.md)
+- Changes to this page: a pull request
 
 Anyone is welcome to open an issue or PR. Discussions are public.
 External contributions are accepted at the maintainer's discretion;

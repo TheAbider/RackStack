@@ -37,7 +37,7 @@ RackStack supports six storage backends for Hyper-V hosts, providing unified man
 
 You can change the active backend in two places:
 
-- **Settings menu:** Settings > `[8]` Storage Backend
+- **Settings menu:** Settings > `[11]` Edit Environment Defaults > `[8]` Storage Backend
 - **Storage & SAN menu:** Storage & SAN > `[0]` Change Storage Backend
 
 The backend selector shows all six options with the current selection marked:
@@ -71,7 +71,7 @@ RackStack can automatically detect which storage backend is active by inspecting
 | 2 | Cluster S2D state is "Enabled" (`Get-ClusterS2D`) | S2D |
 | 3 | Fibre Channel HBA ports found with FC disks (`Get-InitiatorPort`, `Get-Disk`) | FC |
 | 4 | SMB file share witness or SMB mappings present (`Get-ClusterResource`, `Get-SmbMapping`) | SMB3 |
-| 5 | NVMe bus-type disks found (`Get-Disk -BusType NVMe`) | NVMeoF |
+| 5 | NVMe bus-type disks found (`Get-Disk`) | NVMeoF |
 | 6 | None of the above detected | Local |
 
 If the detected backend differs from the currently configured backend, RackStack displays a mismatch warning and offers to switch.
@@ -253,13 +253,11 @@ If the detected backend does not match the configured backend, a **mismatch warn
 
 When using batch mode with `ConfigType: "HOST"`, the following keys control storage backend behavior:
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `StorageBackendType` | string | `"iSCSI"` | Storage backend: `"iSCSI"`, `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, or `"Local"` |
-| `ConfigureSharedStorage` | bool | `false` | Configure the shared storage backend (iSCSI NICs, FC scan, S2D enable, SMB test, NVMe scan) |
-| `ConfigureiSCSI` | bool | `false` | **Deprecated**: use `ConfigureSharedStorage` with `StorageBackendType: "iSCSI"` instead |
-| `ConfigureMPIO` | bool | `false` | Configure MPIO multipath (iSCSI and FC only; S2D/SMB3/NVMe handle paths natively) |
-| `SMB3SharePath` | string | `null` | UNC path to SMB3 share. Only used when `StorageBackendType` is `"SMB3"` |
+- `StorageBackendType` (string, default `"iSCSI"`): Storage backend: `"iSCSI"`, `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, or `"Local"`
+- `ConfigureSharedStorage` (bool, default `false`): Configure the shared storage backend (iSCSI NICs, FC scan, S2D enable, SMB test, NVMe scan)
+- `ConfigureiSCSI` (bool, default `false`): **Deprecated**: use `ConfigureSharedStorage` with `StorageBackendType: "iSCSI"` instead
+- `ConfigureMPIO` (bool, default `false`): Configure MPIO multipath (iSCSI and FC only; S2D/SMB3/NVMe handle paths natively)
+- `SMB3SharePath` (string, default `null`): UNC path to SMB3 share. Only used when `StorageBackendType` is `"SMB3"`
 
 ### Backend-Specific Batch Behavior
 
@@ -280,6 +278,20 @@ When using batch mode with `ConfigType: "HOST"`, the following keys control stor
     "ConfigureMPIO": true
 }
 ```
+
+---
+
+## Storage CLI Actions
+
+| Action | Description |
+|--------|-------------|
+| `StorageHealthScore` | Unified 0-100 storage health score |
+| `DiskLatencyAudit` | Physical disk read/write latency |
+| `StorageTimeoutAudit` | Disk/iSCSI/MPIO timeout settings |
+| `CSVSpaceAudit` | Cluster Shared Volume capacity |
+| `VolumeLabelAudit` | Volume labels + unlabeled detection |
+
+Run with `-OutputFormat JSON` for fleet automation.
 
 ---
 

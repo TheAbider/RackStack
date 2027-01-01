@@ -14,6 +14,8 @@ RackStack provides an interactive management interface for Hyper-V Replica, enab
 - [Planned Failover](#planned-failover)
 - [Reverse Replication](#reverse-replication)
 - [Remove Replication](#remove-replication)
+- [Replication Health Check](#replication-health-check)
+- [Hyper-V CLI Actions](#hyper-v-cli-actions)
 
 ---
 
@@ -21,7 +23,7 @@ RackStack provides an interactive management interface for Hyper-V Replica, enab
 
 **Menu path:** Storage & Clustering > `[6]` Hyper-V Replica
 
-The Hyper-V Replica menu is organized into two groups with seven options:
+The Hyper-V Replica menu is organized into two groups with eight options:
 
 ```
   HYPER-V REPLICA
@@ -37,6 +39,7 @@ The Hyper-V Replica menu is organized into two groups with seven options:
   [5]  Planned Failover
   [6]  Reverse Replication
   [7]  Remove Replication
+  [8]  Replication Health Check
 
   [B]  Back
 ```
@@ -57,10 +60,8 @@ Configures the current host to accept incoming replication from other Hyper-V ho
 
 ### Authentication Types
 
-| Type | Protocol | Port | Use Case |
-|------|----------|:----:|----------|
-| **Kerberos** | HTTP | 80 | Domain-joined hosts in the same or trusted domains |
-| **Certificate** | HTTPS | 443 | Workgroup hosts, untrusted domains, or cross-domain scenarios |
+- **Kerberos** (HTTP, port 80): Domain-joined hosts in the same or trusted domains
+- **Certificate** (HTTPS, port 443): Workgroup hosts, untrusted domains, or cross-domain scenarios
 
 ### Wizard Walkthrough
 
@@ -278,6 +279,26 @@ Permanently removes replication configuration from a VM. This stops all replicat
    - Replication metadata is cleaned up on the local host
 
 > **Note:** Run `Remove-VMReplication` on both the primary and replica servers to fully clean up replication configuration on both sides.
+
+---
+
+## Replication Health Check
+
+Lists every replicated VM with its state (Normal, Warning, or Critical) and when it was last in sync. If that was more than 15 minutes ago, it says how far behind the VM is. The last line has the result for all of them.
+
+---
+
+## Hyper-V CLI Actions
+
+| Action | Description |
+|--------|-------------|
+| `HyperVAudit` | VM inventory + checkpoint age + replication health |
+| `VMInventoryExport` | Full VM inventory (state, CPU, memory, disks, NICs) |
+| `VMSnapshotAudit` | Checkpoint age, size, count per VM |
+| `VMOvercommitAudit` | CPU/RAM overcommit ratios |
+| `VMResourceWaste` | Oversized VM resource allocations |
+| `ReplicaLagAudit` | Replication lag + missed cycles |
+| `LiveMigrationAudit` | Live migration config + failures |
 
 ---
 

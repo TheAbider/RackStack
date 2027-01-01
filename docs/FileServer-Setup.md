@@ -53,15 +53,13 @@ C:\FileServer\server-tools\
 
 ## Which Setup Should I Choose?
 
-| Setup | Best For | Complexity | Internet Exposed | Auth |
-|---|---|---|---|---|
-| [Debian + Cloudflare Tunnel](fileserver-debian.md) | Production, multi-site orgs | Medium | Yes (via tunnel) | Cloudflare Access |
-| [Windows Server + IIS](fileserver-windows.md) | Windows-only shops | Medium | Optional | Cloudflare Access or Let's Encrypt |
-| [Rocky/Alma/RHEL](fileserver-rhel.md) | Enterprise Linux environments | Medium | Yes (via tunnel) | Cloudflare Access |
-| [Docker Compose](fileserver-docker.md) | Quick deploy, any OS | Low | Yes (via tunnel) | Cloudflare Access |
-| [LAN-Only](fileserver-lan.md) | Single-site, air-gapped | Low | No | None |
-| [Tailscale / WireGuard](fileserver-tailscale.md) | Multi-site without Cloudflare | Low | No (mesh VPN) | Encrypted by default |
-| [Cloud Storage](fileserver-cloud.md) | Azure/AWS native orgs | High | Yes | SAS tokens / presigned URLs |
+- [Debian + Cloudflare Tunnel](fileserver-debian.md): Production, multi-site orgs. Complexity: medium. On the internet: yes (via tunnel). Sign-in: Cloudflare Access
+- [Windows Server + IIS](fileserver-windows.md): Windows-only shops. Complexity: medium. On the internet: optional. Sign-in: Cloudflare Access; without Cloudflare you need your own
+- [Rocky/Alma/RHEL](fileserver-rhel.md): Enterprise Linux environments. Complexity: medium. On the internet: yes (via tunnel). Sign-in: Cloudflare Access
+- [Docker Compose](fileserver-docker.md): Quick deploy, any OS. Complexity: low. On the internet: yes (via tunnel). Sign-in: Cloudflare Access
+- [LAN-Only](fileserver-lan.md): Single-site, air-gapped. Complexity: low. On the internet: no. Sign-in: none, everybody on the LAN can read
+- [Tailscale / WireGuard](fileserver-tailscale.md): Multi-site without Cloudflare. Complexity: low. On the internet: no (mesh VPN). Sign-in: your VPN account
+- [Cloud Storage](fileserver-cloud.md): Azure/AWS native orgs. Complexity: high. On the internet: yes. Sign-in: SAS tokens / presigned URLs
 
 **Quick recommendations:**
 - **Single office, no remote sites**: [LAN-Only](fileserver-lan.md) is simplest.

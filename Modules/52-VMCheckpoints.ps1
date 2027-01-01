@@ -89,6 +89,8 @@ function New-VMCheckpointWizard {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'creating a checkpoint') { return }
+
     # Get list of VMs
     $vmParams = @{}
     if ($ComputerName) { $vmParams['ComputerName'] = $ComputerName }
@@ -239,6 +241,8 @@ function Restore-VMCheckpointWizard {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'going back to a checkpoint') { return }
+
     $result = Get-VMCheckpointList -ComputerName $ComputerName -Credential $Credential
 
     if (-not $result.Success -or $result.Checkpoints.Count -eq 0) {
@@ -354,6 +358,8 @@ function Remove-VMCheckpointWizard {
     Write-OutputColor "  ║$(("                       DELETE VM CHECKPOINT").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'deleting a checkpoint') { return }
 
     $result = Get-VMCheckpointList -ComputerName $ComputerName -Credential $Credential
 

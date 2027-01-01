@@ -409,6 +409,7 @@ function Start-SystemDebloat {
         $choice = Read-Host "  Select"
         $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
+        if ($choice -in '1', '2', '4', '5', '6' -and (Test-DryRunStop 'debloating' -Pause)) { continue }
 
         switch ($choice) {
             "1" {

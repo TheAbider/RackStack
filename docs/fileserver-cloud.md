@@ -2,7 +2,7 @@
 
 Use cloud storage instead of running a file server. RackStack supports Azure Blob Storage with SAS tokens (`StorageType: "azure"`), and any CDN or static host with a JSON index file (`StorageType: "static"`).
 
-See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
+See [File Server Setup](FileServer-Setup.md) for how it fits together and the alternatives.
 
 ## Architecture
 

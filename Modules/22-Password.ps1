@@ -275,18 +275,15 @@ function Show-LocalAccountAudit {
             if ($logonDays -eq 0) { "Today" } else { "${logonDays}d ago" }
         } else { "Never" }
 
-        # Password expiry
-        $pwdExpires = if ($user.PasswordNeverExpires) {
+        # Password expiry. One that never expires has no date.
+        $pwdExpires = if ($null -eq $user.PasswordLastSet) {
+            "N/A"
+        } elseif ($null -eq $user.PasswordExpires) {
             "Never"
-        } elseif ($null -ne $user.PasswordLastSet) {
-            try {
-                $maxPwdAge = $user.PasswordExpires
-                if ($null -ne $maxPwdAge) {
-                    $expiryDays = [math]::Floor(($maxPwdAge - $now).TotalDays)
-                    if ($expiryDays -lt 0) { "EXPIRED" } else { "${expiryDays}d" }
-                } else { "N/A" }
-            } catch { "N/A" }
-        } else { "N/A" }
+        } else {
+            $expiryDays = [math]::Floor(($user.PasswordExpires - $now).TotalDays)
+            if ($expiryDays -lt 0) { "EXPIRED" } else { "${expiryDays}d" }
+        }
 
         # Determine color based on issues
         $color = "Success"

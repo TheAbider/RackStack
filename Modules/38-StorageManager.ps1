@@ -560,6 +560,8 @@ function Initialize-NewDisk {
     Write-OutputColor "  Initializing prepares the disk for partitioning." -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'initializing a disk') { return }
+
     # Uninitialized (RAW) disks include brand-new disks that ship OFFLINE. We deliberately keep
     # them selectable (Select-Disk -AllowOffline below) and bring the CHOSEN disk online right
     # before initializing, instead of bulk-onlining every offline disk (some may be offline on
@@ -689,6 +691,8 @@ function Set-DiskOnlineStatus {
 
     Write-OutputColor "  This allows you to bring disks online or take them offline." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'setting a disk online or offline') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -AllowOffline
 
@@ -932,6 +936,8 @@ function New-DiskPartition {
     Write-OutputColor "  This will create a new partition on a disk." -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'creating a partition') { return }
+
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
     if (-not $disk) {
@@ -1087,6 +1093,8 @@ function Remove-DiskPartition {
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  WARNING: This will delete a partition and ALL DATA on it!" -color "Warning"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'deleting a partition') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
@@ -1394,6 +1402,8 @@ function Expand-DiskVolume {
     Write-OutputColor "  This extends a volume to use unallocated space on the disk." -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'extending a volume') { return }
+
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
     if (-not $disk) {
@@ -1513,6 +1523,8 @@ function Compress-DiskVolume {
 
     Write-OutputColor "  This shrinks a volume to create unallocated space." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'shrinking a volume') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
@@ -1733,7 +1745,7 @@ function Move-OpticalDriveLetter {
     # Find a free letter starting from Z going down
     $map = Get-DriveLetterMap
     $newLetter = $null
-    foreach ($letter in [char[]]('Z'..'C')) {
+    foreach ($letter in [char[]]([char]'Z'..[char]'C')) {
         $letterStr = [string]$letter
         if ($map[$letterStr].Status -eq "Available") {
             $newLetter = $letterStr
@@ -1746,6 +1758,7 @@ function Move-OpticalDriveLetter {
         return $false
     }
 
+    if (Test-DryRunStop 'moving the CD/DVD drive') { return $false }
     Write-OutputColor "  Moving CD/DVD from $($CurrentLetter): to $($newLetter):..." -color "Info"
 
     try {
@@ -1849,6 +1862,8 @@ function Set-VolumeDriveLetter {
 
     Write-OutputColor "  This changes or assigns a drive letter to any volume (including CD/DVD)." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'changing a drive letter') { return }
 
     # Show all volumes with drive letters (including CD/DVD)
     Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -2052,6 +2067,8 @@ function Set-VolumeLabel {
 
     Write-OutputColor "  This changes the label (name) of a volume." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'renaming a volume') { return }
 
     # Show volumes with drive letters
     $volumes = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Sort-Object DriveLetter)

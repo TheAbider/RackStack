@@ -342,7 +342,7 @@ function Show-NetworkBandwidth {
         $adpSpeed = if ($adp.LinkSpeed) { $adp.LinkSpeed } else { "Unknown" }
         if ($adpSpeed.Length -gt 8) { $adpSpeed = $adpSpeed.Substring(0, 8) }
 
-        $errorTotal = $stats2.OutboundDiscardedPackets + $stats2.InboundDiscardedPackets + $stats2.OutboundPacketErrors + $stats2.InboundPacketErrors
+        $errorTotal = $stats2.OutboundDiscardedPackets + $stats2.ReceivedDiscardedPackets + $stats2.OutboundPacketErrors + $stats2.ReceivedPacketErrors
         $hasErrors = $errorTotal -gt 0
 
         $results += [PSCustomObject]@{

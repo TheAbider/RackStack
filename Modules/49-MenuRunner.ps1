@@ -246,7 +246,7 @@ function Start-Show-RolesFeaturesMenu {
             "1" { Install-HyperVRole; Write-PressEnter }
             "2" { Install-MPIOFeature; Write-PressEnter }
             "3" { Install-FailoverClusteringFeature; Write-PressEnter }
-            "4" { Install-Agent }
+            "4" { Show-AgentManagement }
             "5" { Show-WSUSManagement }
             "6" { Show-ADCSManagement }
             "7" { Show-StorageMigrationManagement }
@@ -440,6 +440,7 @@ function Start-Show-HostNetworkMenu {
                 Write-OutputColor "  Hyper-V will still install now; you'll reboot once more to activate it." -color "Info"
             }
 
+            if (Test-DryRunStop 'installing Hyper-V' -Pause) { return }
             if (Confirm-UserAction -Message "Install Hyper-V now?") {
                 $installResult = Install-WindowsFeatureWithTimeout -FeatureName "Hyper-V" -DisplayName "Hyper-V" -IncludeManagementTools
                 if ($installResult.Success) {

@@ -94,21 +94,18 @@ function Show-MPIOStatusSummary {
 
             # Show active MPIO paths via WMI if available
             try {
-                $mpioDisks = @(Get-CimInstance -Namespace "root\wmi" -ClassName "MPIO_DISK_INFO" -OperationTimeoutSec 8 -ErrorAction SilentlyContinue)
+                $mpioDisks = @(Get-MPIODiskPath)
                 if ($mpioDisks.Count -gt 0) {
                     Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
                     Write-OutputColor "  │$("  ACTIVE MULTIPATH DISKS".PadRight(72))│" -color "Info"
                     Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
 
                     foreach ($disk in $mpioDisks) {
-                        $diskName = $disk.DeviceName
-                        if ($null -ne $diskName -and $diskName.Length -gt 50) {
+                        $diskName = $disk.Name
+                        if ($diskName.Length -gt 50) {
                             $diskName = $diskName.Substring(0, 47) + "..."
                         }
-                        $pathCount = 0
-                        if ($null -ne $disk.NumberDrives) {
-                            $pathCount = $disk.NumberDrives
-                        }
+                        $pathCount = $disk.Paths
                         $pathColor = if ($pathCount -ge 2) { "Success" } else { "Warning" }
                         $diskLine = "  $diskName"
                         $pathLine = "$pathCount path(s)"
@@ -136,6 +133,16 @@ function Show-MPIOStatusSummary {
 
     Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
     Write-OutputColor "" -color "Info"
+}
+
+# The disks MPIO looks after, and how many paths each one has. Windows returns a single object, and the
+# disks are in its DriveInfo.
+function Get-MPIODiskPath {
+    foreach ($all in Get-CimInstance -Namespace "root\wmi" -ClassName "MPIO_DISK_INFO" -OperationTimeoutSec 8 -ErrorAction SilentlyContinue) {
+        foreach ($disk in $all.DriveInfo) {
+            if ($disk.Name) { [PSCustomObject]@{ Name = $disk.Name; Paths = [int]$disk.NumberPaths } }
+        }
+    }
 }
 
 # Function to install MPIO feature

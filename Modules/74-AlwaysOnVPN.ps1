@@ -5,16 +5,16 @@
 # authentication to an NPS/RADIUS server, NPS applies the network policy.
 #
 # What this module scripts cleanly:
-#   * Install the RemoteAccess (DirectAccess and VPN) role (reversible).
+#   * Install the DirectAccess and VPN (RAS) role service (reversible).
 #   * Configure the role as a VPN server (Install-RemoteAccess -VpnType Vpn).
-#   * Point VPN authentication at an NPS/RADIUS server (Add-RemoteAccessRadius).
+#   * Point VPN authentication at an NPS/RADIUS server.
 #   * Generate device-tunnel / user-tunnel Always-On VPN ProfileXML from a few
 #     prompts — the fiddly part of an AOVPN rollout.
 #   * Show the current Remote Access / VPN configuration.
 #
 # The RADIUS shared secret is handled like every other credential in RackStack:
-# collected as a SecureString, held only in the Apply closure, converted to
-# plaintext just long enough for the Add-RemoteAccessRadius call, then zeroed.
+# collected as a SecureString, held only in the Apply closure, and converted to
+# plaintext just for the call that hands it to Windows.
 # It is never written to the Dry-Run queue, its JSON export, or any file.
 #
 # Connection-request policy / NPS network-policy authoring stays in the NPS
@@ -30,16 +30,11 @@ function ConvertFrom-RAVpnSecure {
     finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 }
 
-# Is the RemoteAccess (DirectAccess and VPN) role installed?
+# Is the DirectAccess and VPN (RAS) role service installed? The service "Routing and Remote Access" says
+# nothing about that: every Windows has it.
 function Test-RemoteAccessRoleInstalled {
-    try {
-        $f = Get-WindowsFeature -Name RemoteAccess -ErrorAction SilentlyContinue
-        if ($null -ne $f -and $f.Installed) { return $true }
-    }
-    catch { }
-    # Fallback: the RRAS service (RemoteAccess) exists once the role is installed.
-    $svc = Get-Service -Name RemoteAccess -ErrorAction SilentlyContinue
-    return ($null -ne $svc)
+    try { return [bool](Get-WindowsFeature -Name DirectAccess-VPN -ErrorAction Stop).Installed }
+    catch { return $false }
 }
 
 # Is RRAS actually configured as a VPN server (role installed AND VPN enabled)?
@@ -62,12 +57,12 @@ function Get-RemoteAccessStatus {
     }
 }
 
-# Interactive: install the RemoteAccess role.
+# Interactive: install the role service.
 function Install-RemoteAccessRole {
     Clear-Host
     Write-CenteredOutput "Install Remote Access (VPN) Role" -color "Info"
     if (Test-RemoteAccessRoleInstalled) {
-        Write-OutputColor "  Remote Access (RemoteAccess role) is already installed." -color "Info"
+        Write-OutputColor "  The Remote Access role (DirectAccess and VPN) is already installed." -color "Info"
         return $true
     }
     if (-not (Confirm-UserAction -Message "Install the Remote Access (DirectAccess and VPN) role?")) {
@@ -76,25 +71,26 @@ function Install-RemoteAccessRole {
 
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
         Push-DryRunStep -Label "Install Remote Access (VPN) role" -Category "Roles" -OneWay $false `
-            -Params @{ Feature = "RemoteAccess" } `
+            -Params @{ Feature = "DirectAccess-VPN" } `
             -Preflight {
-                if ((Get-WindowsFeature -Name RemoteAccess -ErrorAction SilentlyContinue).Installed) { "RemoteAccess already installed" }
+                if (Test-RemoteAccessRoleInstalled) { "DirectAccess-VPN already installed" }
                 else { $true }
             }.GetNewClosure() `
             -Apply {
                 # Shared timeout wrapper (runs the install in a job so a hung
                 # feature install can't block the commit indefinitely).
-                Install-WindowsFeatureWithTimeout -FeatureName 'RemoteAccess' -DisplayName 'Remote Access' -IncludeManagementTools | Out-Null
+                $done = Install-WindowsFeatureWithTimeout -FeatureName 'DirectAccess-VPN' -DisplayName 'Remote Access' -IncludeManagementTools
+                if (-not $done.Success) { throw "the role wasn't installed. $($done.Error)" }
             }.GetNewClosure() `
             -Undo {
-                Uninstall-WindowsFeature -Name RemoteAccess -ErrorAction SilentlyContinue | Out-Null
+                Uninstall-WindowsFeature -Name DirectAccess-VPN -ErrorAction SilentlyContinue | Out-Null
             }.GetNewClosure()
         Write-OutputColor "  Queued (Dry-Run): install Remote Access (VPN) role." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued Remote Access role install"
         return $true
     }
 
-    $install = Install-WindowsFeatureWithTimeout -FeatureName 'RemoteAccess' -DisplayName 'Remote Access' -IncludeManagementTools
+    $install = Install-WindowsFeatureWithTimeout -FeatureName 'DirectAccess-VPN' -DisplayName 'Remote Access' -IncludeManagementTools
     if (-not $install.Success) {
         Write-OutputColor "  Failed to install Remote Access role." -color "Error"
         if ($install.Error) { Write-OutputColor "  $($install.Error.Trim())" -color "Error" }
@@ -106,7 +102,7 @@ function Install-RemoteAccessRole {
     }
     Add-SessionChange -Category "Roles" -Description "Installed Remote Access (VPN) role"
     Add-UndoAction -Category "Roles" -Description "Installed Remote Access (VPN) role" -UndoScript {
-        Uninstall-WindowsFeature -Name RemoteAccess -ErrorAction SilentlyContinue | Out-Null
+        Uninstall-WindowsFeature -Name DirectAccess-VPN -ErrorAction SilentlyContinue | Out-Null
     }
     Clear-MenuCache
     return $true
@@ -140,7 +136,7 @@ function Enable-VpnServer {
                 if (Test-VpnServerConfigured) { "VPN server already configured" } else { $true }
             }.GetNewClosure() `
             -Apply {
-                Install-RemoteAccess -VpnType Vpn -ErrorAction Stop | Out-Null
+                Install-RemoteAccess -VpnType Vpn -Confirm:$false -ErrorAction Stop | Out-Null
             }.GetNewClosure() `
             -Undo {
                 Uninstall-RemoteAccess -Force -ErrorAction SilentlyContinue | Out-Null
@@ -151,7 +147,7 @@ function Enable-VpnServer {
     }
 
     try {
-        Install-RemoteAccess -VpnType Vpn -ErrorAction Stop | Out-Null
+        Install-RemoteAccess -VpnType Vpn -Confirm:$false -ErrorAction Stop | Out-Null
         Write-OutputColor "  RRAS configured as a VPN server." -color "Success"
         Add-SessionChange -Category "Network" -Description "Configured RRAS as a VPN server"
         Add-UndoAction -Category "Network" -Description "Configured RRAS as a VPN server" -UndoScript {
@@ -162,6 +158,24 @@ function Enable-VpnServer {
     catch {
         Write-OutputColor "  Failed to configure the VPN server: $($_.Exception.Message)" -color "Error"
     }
+}
+
+# Windows takes the first RADIUS server only together with the switch from Windows to RADIUS
+# authentication, and Add-RemoteAccessRadius only the ones after it.
+function Add-VpnRadiusServer {
+    param([Parameter(Mandatory = $true)][string]$Server, [Parameter(Mandatory = $true)][System.Security.SecureString]$Secret)
+    $others = @(Get-RemoteAccessRadius -Purpose Authentication -ErrorAction SilentlyContinue)
+    $plain = ConvertFrom-RAVpnSecure -Secure $Secret
+    if ($others.Count -eq 0) { $null = Set-VpnAuthType -Type ExternalRadius -RadiusServer $Server -SharedSecret $plain -MsgAuthenticator Enabled -ErrorAction Stop }
+    else { $null = Add-RemoteAccessRadius -ServerName $Server -SharedSecret $plain -Purpose Authentication -MsgAuthenticator Enabled -ErrorAction Stop }
+}
+
+# The other way round: the last one can't be removed, so Windows has to authenticate again.
+function Remove-VpnRadiusServer {
+    param([Parameter(Mandatory = $true)][string]$Server)
+    $others = @(Get-RemoteAccessRadius -Purpose Authentication -ErrorAction SilentlyContinue | Where-Object { $_.ServerName -ne $Server })
+    if ($others.Count -eq 0) { $null = Set-VpnAuthType -Type Windows -ErrorAction Stop }
+    else { $null = Remove-RemoteAccessRadius -ServerName $Server -Purpose Authentication -Confirm:$false -ErrorAction Stop }
 }
 
 # Interactive: point VPN authentication at an NPS / RADIUS server.
@@ -194,43 +208,24 @@ function Set-VpnRadiusAuth {
         Push-DryRunStep -Label "Set VPN RADIUS auth -> '$capServer'" -Category "Network" -OneWay $false `
             -Params @{ Server = $capServer } `
             -Preflight { $true } `
-            -Apply {
-                # Secret lives only here, converted just for the cmdlet call.
-                $plain = ConvertFrom-RAVpnSecure -Secure $capSecure
-                Add-RemoteAccessRadius -ServerName $capServer -SharedSecret $plain -Purpose Authentication -MsgAuthenticator Enabled -ErrorAction Stop | Out-Null
-                $plain = $null
-                Set-VpnAuthType -Type ExternalRadius -ErrorAction SilentlyContinue | Out-Null
-            }.GetNewClosure() `
-            -Undo {
-                # Remove the RADIUS server AND revert auth back to Windows — else
-                # the VPN is left pointing at ExternalRadius with no server (a
-                # broken state where every client auth fails).
-                Remove-RemoteAccessRadius -ServerName $capServer -Purpose Authentication -ErrorAction SilentlyContinue | Out-Null
-                Set-VpnAuthType -Type Windows -ErrorAction SilentlyContinue | Out-Null
-            }.GetNewClosure()
+            -Apply { Add-VpnRadiusServer -Server $capServer -Secret $capSecure }.GetNewClosure() `
+            -Undo { Remove-VpnRadiusServer -Server $capServer }.GetNewClosure()
         Write-OutputColor "  Queued (Dry-Run): set VPN RADIUS authentication." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued VPN RADIUS auth -> $capServer"
         return
     }
 
     try {
-        $plain = ConvertFrom-RAVpnSecure -Secure $secure
-        Add-RemoteAccessRadius -ServerName $server -SharedSecret $plain -Purpose Authentication -MsgAuthenticator Enabled -ErrorAction Stop | Out-Null
-        $plain = $null
-        Set-VpnAuthType -Type ExternalRadius -ErrorAction SilentlyContinue | Out-Null
+        Add-VpnRadiusServer -Server $server -Secret $secure
         Write-OutputColor "  VPN authentication now uses RADIUS server '$server'." -color "Success"
         Add-SessionChange -Category "Network" -Description "Set VPN RADIUS auth -> $server"
         Add-UndoAction -Category "Network" -Description "Set VPN RADIUS auth -> $server" -UndoScript {
             param($RadiusServer)
-            # Revert RADIUS server AND auth type together, or auth is left pointing
-            # at ExternalRadius with no server registered (all client auth fails).
-            Remove-RemoteAccessRadius -ServerName $RadiusServer -Purpose Authentication -ErrorAction SilentlyContinue | Out-Null
-            Set-VpnAuthType -Type Windows -ErrorAction SilentlyContinue | Out-Null
+            Remove-VpnRadiusServer -Server $RadiusServer
         } -UndoParams @{ RadiusServer = $server }
         Clear-MenuCache
     }
     catch {
-        $plain = $null
         Write-OutputColor "  Failed to set RADIUS authentication: $($_.Exception.Message)" -color "Error"
     }
 }
@@ -245,6 +240,9 @@ function New-AOVPNProfileXml {
         [string]$DnsSuffix = "",
         [string[]]$Routes = @()
     )
+    # A device tunnel has to be one with IKEv2 and a split tunnel, Windows takes no other
+    if ($DeviceTunnel) { $Protocol = 'IKEv2'; $ForceTunnel = $false }
+
     # User-supplied values are XML-escaped before interpolation so a stray '<',
     # '&', or '</...>' in an FQDN / DNS suffix / route can't break out of its
     # element or extend the profile with attacker-controlled markup. ($Protocol
@@ -295,11 +293,10 @@ function New-AOVPNProfileXml {
         [void]$sb.AppendLine('  <DeviceTunnel>true</DeviceTunnel>')
         [void]$sb.AppendLine('  <RegisterDNS>true</RegisterDNS>')
     }
-    else {
-        [void]$sb.AppendLine('  <AlwaysOn>true</AlwaysOn>')
-        if (-not [string]::IsNullOrWhiteSpace($DnsSuffix)) {
-            [void]$sb.AppendLine("  <TrustedNetworkDetection>$sdns</TrustedNetworkDetection>")
-        }
+    [void]$sb.AppendLine('  <AlwaysOn>true</AlwaysOn>')
+    if (-not [string]::IsNullOrWhiteSpace($DnsSuffix)) {
+        # Not inside the company's own network
+        [void]$sb.AppendLine("  <TrustedNetworkDetection>$sdns</TrustedNetworkDetection>")
     }
     [void]$sb.AppendLine('</VPNProfile>')
     return $sb.ToString()
@@ -320,13 +317,19 @@ function New-AlwaysOnVpnProfile {
     $tt = (Read-Host).Trim().ToUpper()
     $deviceTunnel = ($tt -eq "D")
 
-    Write-OutputColor "  Protocol — [1] IKEv2  [2] SSTP  [3] Automatic (default 1):" -color "Info"
-    $pAns = (Read-Host).Trim()
-    $protocol = switch ($pAns) { "2" { "SSTP" } "3" { "Automatic" } default { "IKEv2" } }
+    if ($deviceTunnel) {
+        Write-OutputColor "  Protocol and routing: IKEv2 and split tunnel. Windows allows no other device tunnel." -color "Info"
+        $protocol = "IKEv2"; $forceTunnel = $false
+    }
+    else {
+        Write-OutputColor "  Protocol [1] IKEv2  [2] SSTP  [3] Automatic (default 1):" -color "Info"
+        $pAns = (Read-Host).Trim()
+        $protocol = switch ($pAns) { "2" { "SSTP" } "3" { "Automatic" } default { "IKEv2" } }
 
-    Write-OutputColor "  Routing — [S] Split tunnel (default) or [F] Force tunnel:" -color "Info"
-    $rt = (Read-Host).Trim().ToUpper()
-    $forceTunnel = ($rt -eq "F")
+        Write-OutputColor "  Routing [S] Split tunnel (default) or [F] Force tunnel:" -color "Info"
+        $rt = (Read-Host).Trim().ToUpper()
+        $forceTunnel = ($rt -eq "F")
+    }
 
     Write-OutputColor "  Internal DNS suffix (e.g. corp.example.com — blank to skip):" -color "Info"
     $dnsSuffix = (Read-Host).Trim()
@@ -383,13 +386,7 @@ function Show-RemoteAccessConfig {
                 Write-OutputColor "  DA status          : $($ra.DAStatus)" -color "Info"
             }
         }
-        if (Get-Command -Name Get-VpnServerConfiguration -ErrorAction SilentlyContinue) {
-            $vc = Get-VpnServerConfiguration -ErrorAction SilentlyContinue
-            if ($null -ne $vc) {
-                Write-OutputColor "  Tunnel types       : $($vc.TunnelType -join ', ')" -color "Info"
-                Write-OutputColor "  IPsec idle timeout : $($vc.IdleDisconnectSeconds)s" -color "Info"
-            }
-        }
+        if ($null -ne $ra -and $ra.AuthenticationType) { Write-OutputColor "  Authentication     : $($ra.AuthenticationType)" -color "Info" }
         if (Get-Command -Name Get-RemoteAccessRadius -ErrorAction SilentlyContinue) {
             $rad = Get-RemoteAccessRadius -ErrorAction SilentlyContinue
             if ($null -ne $rad) {
@@ -408,7 +405,7 @@ function Show-RemoteAccessConfig {
 function Start-AlwaysOnVPNSetup {
     $roleInstalled = Test-RemoteAccessRoleInstalled
     if (-not $roleInstalled) {
-        $install = Install-WindowsFeatureWithTimeout -FeatureName 'RemoteAccess' -DisplayName 'Remote Access' -IncludeManagementTools
+        $install = Install-WindowsFeatureWithTimeout -FeatureName 'DirectAccess-VPN' -DisplayName 'Remote Access' -IncludeManagementTools
         if (-not $install.Success) {
             if ($script:CLIOutputFormat -eq 'JSON') {
                 Write-Output (@{ Action = 'AlwaysOnVPNSetup'; Success = $false; Stage = 'RoleInstall' } | ConvertTo-Json)
@@ -426,7 +423,7 @@ function Start-AlwaysOnVPNSetup {
     $changed = $false
     if (-not $vpnConfigured -and (Get-Command -Name Install-RemoteAccess -ErrorAction SilentlyContinue)) {
         try {
-            Install-RemoteAccess -VpnType Vpn -ErrorAction Stop | Out-Null
+            Install-RemoteAccess -VpnType Vpn -Confirm:$false -ErrorAction Stop | Out-Null
             $vpnConfigured = $true; $changed = $true
         }
         catch {

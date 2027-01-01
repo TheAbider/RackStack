@@ -159,6 +159,9 @@ function Test-iSCSICabling {
 
     $returnResult = @{ AdapterA = $null; AdapterB = $null; Valid = $false; Results = @() }
 
+    # The test gives both adapters other addresses for a moment
+    if (Test-DryRunStop 'the cabling test') { return $returnResult }
+
     if (-not $Adapters -or $Adapters.Count -lt 2) {
         # Find iSCSI candidate adapters
         $Adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
@@ -726,6 +729,8 @@ function Set-iSCSIAdapter {
 
 # Function to configure iSCSI adapters
 function Set-iSCSIConfiguration {
+    if (Test-DryRunStop 'setting up the iSCSI adapters') { return }
+
     # Show auto-config menu
     $choice = Show-iSCSIAutoConfigMenu
 
@@ -946,6 +951,8 @@ function Disable-NICForIdentification {
         [Parameter(Mandatory=$true)]
         $Adapter
     )
+
+    if (Test-DryRunStop 'turning an adapter off to find it' -Pause) { return }
 
     # Check if this adapter has the default route (likely management NIC)
     $defaultRoute = Get-NetRoute -InterfaceIndex $Adapter.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue
@@ -1234,6 +1241,12 @@ function Initialize-MPIOForISCSI {
     }
 }
 
+# Where a session is connected to, like 10.0.0.5:3260. That's not on the session, but on its connections.
+function Get-iSCSISessionPortal {
+    param($Session)
+    foreach ($connection in $Session | Get-IscsiConnection -ErrorAction SilentlyContinue) { "$($connection.TargetAddress):$($connection.TargetPortNumber)" }
+}
+
 # Function to show iSCSI status
 function Show-iSCSIStatus {
     Clear-Host
@@ -1259,7 +1272,8 @@ function Show-iSCSIStatus {
             $line = "  $($session.TargetNodeAddress)"
             if ($line.Length -gt 72) { $line = $line.Substring(0, 69) + "..." }
             Write-OutputColor "  │$($line.PadRight(72))│" -color "Success"
-            $portalStr = "    Portal: $($session.TargetPortalAddress):$($session.TargetPortalPortNumber)"
+            $portal = @(Get-iSCSISessionPortal $session) -join ', '
+            $portalStr = "    Portal: $(if ($portal) { $portal } else { 'None' })"
             if ($portalStr.Length -gt 72) { $portalStr = $portalStr.Substring(0, 69) + "..." }
             Write-OutputColor "  │$($portalStr.PadRight(72))│" -color "Info"
             Write-OutputColor "  │$("    Persistent: $($session.IsPersistent) | Connected: $($session.IsConnected)".PadRight(72))│" -color "Info"
@@ -1360,6 +1374,8 @@ function Disconnect-iSCSITargets {
     Clear-Host
     Write-CenteredOutput "Disconnect iSCSI Targets" -color "Info"
 
+    if (Test-DryRunStop 'disconnecting iSCSI targets') { return }
+
     $sessions = @(Get-IscsiSession -ErrorAction SilentlyContinue)
 
     if (-not $sessions) {
@@ -1377,7 +1393,8 @@ function Disconnect-iSCSITargets {
         $iqn = $session.TargetNodeAddress
         if ($iqn.Length -gt 50) { $iqn = $iqn.Substring(0, 47) + "..." }
         Write-OutputColor "  [$index] $iqn" -color "Info"
-        Write-OutputColor "      Portal: $($session.TargetPortalAddress)" -color "Info"
+        $portal = @(Get-iSCSISessionPortal $session) -join ', '
+        Write-OutputColor "      Portal: $(if ($portal) { $portal } else { 'None' })" -color "Info"
         $index++
     }
 

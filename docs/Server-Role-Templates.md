@@ -36,7 +36,7 @@ All built-in templates have `ServerOnly: true`: they require Windows Server and 
 
 ## Installing a Template
 
-**Menu path:** Tools & Utilities > `[8]` Server Role Templates
+**Menu path:** Tools & Utilities > `[8]` Install Server Role Template
 
 The template selector shows all available templates with their current installation status:
 
@@ -102,14 +102,14 @@ Define custom templates in `rackstack.config.json` under `CustomRoleTemplates`. 
 
 ### Field Reference
 
-| Field | Type | Required | Description |
-|-------|------|:--------:|-------------|
-| `FullName` | string | Yes | Display name shown in the selector menu |
-| `Description` | string | Yes | Brief description of what the template installs |
-| `Features` | array | Yes | Array of Windows feature names (as used by `Install-WindowsFeature`) |
-| `PostInstall` | string/null | Yes | Function name to call after installation, or `null` for no post-install action |
-| `RequiresReboot` | bool | Yes | Whether the features require a reboot after installation |
-| `ServerOnly` | bool | Yes | If `true`, blocks installation on client operating systems |
+Only `PostInstall` can be left out:
+
+- `FullName` (string): Display name shown in the selector menu
+- `Description` (string): Brief description of what the template installs
+- `Features` (array): Array of Windows feature names (as used by `Install-WindowsFeature`)
+- `PostInstall` (string/null): The RackStack function to call after installation, or `null` for none. Its name has to start with `Start-`, `Invoke-`, `Initialize-`, or `Configure-`, and it gets no arguments
+- `RequiresReboot` (bool): Whether the features require a reboot after installation
+- `ServerOnly` (bool): If `true`, blocks installation on client operating systems
 
 > **Tip:** Use `Get-WindowsFeature` on a Windows Server to list all available feature names.
 

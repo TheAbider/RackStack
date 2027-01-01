@@ -317,6 +317,16 @@ function New-ProtectedFilePath {
     return $null
 }
 
+# The RackStack.exe that -Install put into Program Files, or nothing. A task that runs as SYSTEM may only start
+# this one: in another folder, whoever can write there could put something else in its place.
+function Get-InstalledExePath {
+    $folder = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack' -ErrorAction SilentlyContinue).InstallLocation
+    if (-not $folder) { return $null }
+    $exe = Join-Path $folder 'RackStack.exe'
+    if (Test-Path -LiteralPath $exe) { return $exe }
+    return $null
+}
+
 # Resolve the published SHA-256 for a release asset from the hash manifest in the release body.
 #
 # The manifest lines carry the ORIGINAL filename ("RackStack v1.2.3.ps1"), while GitHub serves
@@ -360,6 +370,8 @@ function Install-ScriptUpdate {
         [object]$Release,
         [switch]$Auto
     )
+
+    if (Test-DryRunStop 'installing an update') { return }
 
     $remoteVersion = $Release.tag_name -replace '^v', ''
     $isExe = $script:ScriptPath -like "*.exe"
@@ -727,6 +739,8 @@ function Invoke-RemoteProfileApply {
 
     Write-OutputColor "  This will apply a configuration profile to a remote server via WinRM." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'applying a profile to another server') { return }
 
     # Get remote computer name
     Write-OutputColor "  Enter the remote server name or IP:" -color "Warning"
@@ -1771,6 +1785,40 @@ function Show-EventLogAlerts {
     Write-PressEnter
 }
 
+# When this server was down since $From, oldest first
+function Get-ServerOutage {
+    param([Parameter(Mandatory=$true)][datetime]$From)
+
+    # The event log writes 6006 when Windows shuts down and 6005 when it starts. After a crash or a power
+    # cut there's no 6006, and at the next start it writes 6008.
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'EventLog'; Id = 6005, 6006, 6008; StartTime = $From } -ErrorAction SilentlyContinue | Sort-Object TimeCreated)
+    foreach ($e in $events) {
+        if ($e.Id -eq 6006) {
+            $down = $e.TimeCreated
+            $up = ($events | Where-Object { $_.Id -eq 6005 -and $_.TimeCreated -ge $down } | Select-Object -First 1).TimeCreated
+            if (-not $up) { continue }
+        }
+        elseif ($e.Id -eq 6008) {
+            $up = $e.TimeCreated
+            $down = $up
+            # When it went down is in the event's data, in local time and after that in UTC, as eight numbers:
+            # year, month, weekday, day, hour, minute, second, millisecond
+            $data = $e.Properties | Where-Object { $_.Value -is [byte[]] -and $_.Value.Count -ge 32 } | Select-Object -First 1
+            if ($data) {
+                $n = @(foreach ($i in 0..7) { [BitConverter]::ToUInt16($data.Value, 16 + 2 * $i) })
+                try { $down = (New-Object DateTime $n[0], $n[1], $n[3], $n[4], $n[5], $n[6], ([DateTimeKind]::Utc)).ToLocalTime() } catch { $down = $up }
+            }
+            if ($down -lt $From) { $down = $From }
+        }
+        else { continue }
+        [pscustomobject]@{
+            Time = $down.ToString("yyyy-MM-dd HH:mm")
+            Type = if ($e.Id -eq 6008) { "Unexpected" } else { "Planned" }
+            DowntimeMinutes = [math]::Round(($up - $down).TotalMinutes, 1)
+        }
+    }
+}
+
 # Uptime & Reboot History
 function Show-UptimeRebootHistory {
     Clear-Host
@@ -2374,7 +2422,7 @@ function Show-FirewallRuleSummary {
     Write-OutputColor "  │$("  FIREWALL PROFILE STATUS".PadRight(72))│" -color "Info"
     Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
     try {
-        $profiles = Get-NetFirewallProfile -ErrorAction Stop
+        $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop
         foreach ($fwProfile in $profiles) {
             $enabled = $fwProfile.Enabled -eq $true
             $color = if ($enabled) { "Success" } else { "Error" }
@@ -2769,6 +2817,11 @@ function Show-CurrentUserGroups {
     }
 }
 
+# How long Windows has been running, also through sleep. Without asking WMI, so it costs no time.
+function Get-TimeSinceStart {
+    [TimeSpan]::FromSeconds([System.Diagnostics.Stopwatch]::GetTimestamp() / [System.Diagnostics.Stopwatch]::Frequency)
+}
+
 # Function to show a quick system summary banner (hostname, IP, domain, OS, uptime)
 function Show-SystemBanner {
     Write-OutputColor "" -color "Info"
@@ -2802,10 +2855,8 @@ function Show-SystemBanner {
     Write-OutputColor "  │$($osLine.PadRight(72))│" -color "Info"
 
     # Uptime
-    try { $uptimeMs = [Environment]::TickCount64 } catch { $uptimeMs = [math]::Abs([Environment]::TickCount) }
-    $uptimeDays = [math]::Floor($uptimeMs / 86400000)
-    $uptimeHrs = [math]::Floor(($uptimeMs % 86400000) / 3600000)
-    $uptimeStr = if ($uptimeDays -gt 0) { "${uptimeDays}d ${uptimeHrs}h" } else { "${uptimeHrs}h" }
+    $uptime = Get-TimeSinceStart
+    $uptimeStr = if ($uptime.Days -gt 0) { "$($uptime.Days)d $($uptime.Hours)h" } else { "$($uptime.Hours)h" }
     Write-OutputColor "  │$("  Uptime:  $uptimeStr".PadRight(72))│" -color "Info"
 
     Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
@@ -2864,9 +2915,11 @@ function Clear-StuckPrintQueue {
             -Params @{ SpoolDir = "$env:SystemRoot\System32\spool\PRINTERS" } `
             -Preflight { $null -ne (Get-Service -Name Spooler -ErrorAction SilentlyContinue) }.GetNewClosure() `
             -Apply {
-                Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
-                Get-ChildItem -LiteralPath "$env:SystemRoot\System32\spool\PRINTERS" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-                Start-Service -Name Spooler -ErrorAction SilentlyContinue
+                try {
+                    Stop-Service -Name Spooler -Force -ErrorAction Stop
+                    Get-ChildItem -LiteralPath "$env:SystemRoot\System32\spool\PRINTERS" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+                }
+                finally { Start-Service -Name Spooler -ErrorAction Stop }
             }.GetNewClosure()
         Write-OutputColor "  Queued (Dry-Run): flush print queue (ONE-WAY — jobs are lost)." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued print-queue flush (one-way)"
@@ -2910,7 +2963,12 @@ function Remove-OrphanedPrinterPorts {
         Push-DryRunStep -Label "Remove $($orphans.Count) orphaned printer port(s)" -Category "Maintenance" -OneWay $false `
             -Params @{ Ports = ($orphans -join ', ') } `
             -Preflight { $true }.GetNewClosure() `
-            -Apply { foreach ($n in $orphans) { Remove-PrinterPort -Name $n -ErrorAction SilentlyContinue } }.GetNewClosure() `
+            -Apply {
+                foreach ($n in $orphans) {
+                    try { Remove-PrinterPort -Name $n -ErrorAction Stop }
+                    catch { Write-OutputColor "  Could not remove $n`: $($_.Exception.Message)" -color "Error" }
+                }
+            }.GetNewClosure() `
             -Undo {
                 foreach ($c in $caps) {
                     if ($c.PrinterHostAddress) {
@@ -2957,6 +3015,8 @@ function Show-PrintServerCleanup {
         Write-OutputColor "  Orphaned ports : $($s.OrphanedPorts.Count)" -color $(if ($s.OrphanedPorts.Count -gt 0) { "Warning" } else { "Info" })
         Write-OutputColor "  Unused drivers : $($s.UnusedDrivers.Count) (informational)" -color "Info"
         Write-OutputColor "" -color "Info"
+        # -Silent only wants the numbers
+        if ($script:CLISilent) { return }
         Write-MenuItem "[1] Flush stuck print queue (one-way)"
         Write-MenuItem "[2] Remove orphaned printer ports (reversible)"
         Write-OutputColor "" -color "Info"

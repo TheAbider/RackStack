@@ -69,7 +69,7 @@ What speaks against it: somebody can write anything into `batch_config.json` and
 - `Install-RackStack.ps1` has a copy of that function and downloads RackStack into a folder of the same kind. It starts nothing that doesn't match the hash in the text of the release, also if the file was there already.
 - The undo list is PowerShell code. `Test-RackStackStateFileAcl` checks who owns that file and who can change it before RackStack reads it.
 - Installers from Microsoft need a valid signature from Microsoft. Updates have to match the SHA-256 hash in the text of the release.
-- Agents from your file server have to match a SHA-256 hash, too. If there isn't one, RackStack asks you, and with `-Silent` it refuses.
+- Agents from your file server have to match a SHA-256 hash, too. If there isn't one, RackStack asks you. With `-Silent` and in batch mode it refuses.
 
 What speaks against it: the hash of an agent usually comes from the same file server as the agent. Put it into your settings instead (`HashManifest`, see [Configuration](Configuration.md#agent-installer)), and the file server alone can't change it.
 

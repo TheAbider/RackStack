@@ -2,7 +2,7 @@
 
 Set up a file server for RackStack on RHEL-family distributions using nginx with SELinux and firewalld properly configured.
 
-See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
+See [File Server Setup](FileServer-Setup.md) for how it fits together and the alternatives.
 
 ## Prerequisites
 

@@ -97,6 +97,15 @@ function Write-OutputColor {
         return
     }
 
+    # A queued step that prints an error has failed, even if it goes on (see Invoke-DryRunStep)
+    if ($color -in 'Error', 'Critical' -and $null -eq $script:StepError -and $message -notmatch '[│║]') { $script:StepError = $message.Trim() }
+
+    # With -OutputFormat JSON, text doesn't get to stdout (see Write-CLIOutput), but errors still have to
+    # reach somebody. Not the lines in boxes: those are results.
+    if ($color -in 'Error', 'Critical' -and $script:CLIOutputFormat -eq 'JSON' -and $message -notmatch '[│║]') {
+        [Console]::Error.WriteLine($message.Trim())
+    }
+
     # Get color map from current theme
     $colorMap = $script:ColorThemes[$script:ColorTheme]
     if (-not $colorMap) {

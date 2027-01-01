@@ -226,6 +226,8 @@ function Initialize-MPIOForFC {
     Clear-Host
     Write-CenteredOutput "Initialize MPIO for Fibre Channel" -color "Info"
 
+    if (Test-DryRunStop 'setting up MPIO for Fibre Channel') { return }
+
     if (-not (Test-MPIOInstalled)) {
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  MPIO (Multipath I/O) is not installed." -color "Error"
@@ -442,6 +444,8 @@ function Enable-S2DOnCluster {
     Clear-Host
     Write-CenteredOutput "Enable Storage Spaces Direct" -color "Info"
 
+    if (Test-DryRunStop 'enabling Storage Spaces Direct') { return }
+
     $cluster = Get-Cluster -ErrorAction SilentlyContinue
     if (-not $cluster) {
         Write-OutputColor "" -color "Info"
@@ -508,6 +512,8 @@ function Enable-S2DOnCluster {
 function New-S2DVirtualDisk {
     Clear-Host
     Write-CenteredOutput "Create S2D Virtual Disk" -color "Info"
+
+    if (Test-DryRunStop 'creating a virtual disk') { return }
 
     # Check S2D is enabled
     try {

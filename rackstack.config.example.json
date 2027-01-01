@@ -277,20 +277,8 @@
         "_RequireHash_help": "Require a cryptographic SHA256 hash match before running an agent installer as SYSTEM. true (default) = fail closed if the FileServer publishes no matching .sha256 sidecar next to the installer. Set to false if your RMM console mints a unique installer per site (Kaseya, Datto, etc.) and you can't pre-publish hashes — RackStack then falls back to size-only verification. When true and no sidecar exists, RackStack prompts once per install for explicit operator approval before proceeding size-only; a hash MISMATCH always fails closed regardless of this setting."
     },
 
-    "_AdditionalAgents_help": "Define extra monitoring/management agents beyond the primary AgentInstaller. Each entry uses the same fields as AgentInstaller (ToolName, FolderName, FilePattern, etc). All agents appear in the Agent Management menu.",
-
-    "AdditionalAgents": [
-        {
-            "ToolName": "ExampleRMM",
-            "FolderName": "Agents",
-            "FilePattern": "ExampleRMM.*\\.exe$",
-            "ServiceName": "ExampleRMM*",
-            "InstallArgs": "/s /norestart",
-            "InstallPaths": ["C:\\Program Files\\ExampleRMM"],
-            "SuccessExitCodes": [0],
-            "TimeoutSeconds": 300
-        }
-    ],
+    "_AdditionalAgents_help": "Other agents that belong on your servers, such as backup or antivirus. RackStack shows whether they're there (Roles & Features, Install Agent), but only installs the one in AgentInstaller. ToolName, ServiceName, and InstallPaths are enough. Example: { \"ToolName\": \"ExampleBackup\", \"ServiceName\": \"ExampleBackup*\", \"InstallPaths\": [\"C:\\Program Files\\ExampleBackup\"] }",
+    "AdditionalAgents": [],
 
     "_section_vmnaming": "========== VM NAMING ==========",
 

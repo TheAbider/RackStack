@@ -1,4 +1,52 @@
 ﻿#region ===== INPUT VALIDATION FUNCTIONS =====
+# For files that people write themselves. If there's a typing mistake in one, ConvertFrom-Json in Windows
+# PowerShell answers with the whole text, and that goes into the transcript even if the error is caught.
+# Settings and batch files can hold passwords. So this looks for the mistake first, and says where it is.
+function ConvertFrom-JsonText {
+    param (
+        [Parameter(Mandatory=$true, ValueFromPipeline=$true)]
+        [AllowEmptyString()]
+        [string]$Text
+    )
+
+    process {
+        # PowerShell 7 doesn't have that problem
+        if ($PSVersionTable.PSVersion.Major -lt 6) {
+            Add-Type -AssemblyName System.Web.Extensions
+            $reader = New-Object System.Web.Script.Serialization.JavaScriptSerializer -Property @{ MaxJsonLength = [int]::MaxValue; RecursionLimit = 1024 }
+            $problem = $null
+            try { $null = $reader.DeserializeObject($Text) }
+            catch { $problem = $_.Exception.InnerException.Message }
+            if ($problem) {
+                $at = -1
+                $position = [regex]::Match($problem, '^(.+?)\.? \((\d+)\): ')
+                $word = [regex]::Match($problem, '(?s)^Invalid JSON primitive: (.+)\.$')
+                if ($position.Success) {
+                    $at = [int]$position.Groups[2].Value
+                    $what = switch -Regex ($position.Groups[1].Value) {
+                        'escape'       { 'a backslash has to be doubled: \\' }
+                        'Unterminated' { 'a closing quote is missing'; $at = -1 }
+                        default        { $_ -replace '^Invalid (\w+) passed in, ', 'in an $1, ' }
+                    }
+                }
+                elseif ($word.Success) {
+                    $what = 'a value needs quotes, or there is a bracket too many'
+                    $at = $Text.IndexOf($word.Groups[1].Value)
+                }
+                else {
+                    $what = 'a comma too many, or a value is missing'
+                    $comma = [regex]::Match($Text, '[,:]\s*[,\]}]')
+                    if ($comma.Success) { $at = $comma.Index }
+                }
+                $where = if ($at -ge 0) { "near line $($Text.Substring(0, [Math]::Min($at, $Text.Length)).Split("`n").Count)" } else { 'in the file' }
+                throw "Typing mistake ${where}: $what"
+            }
+        }
+        # The comma keeps a list with one entry a list
+        , (ConvertFrom-Json -InputObject $Text -ErrorAction Stop)
+    }
+}
+
 # Function to validate Windows hostname
 function Test-ValidHostname {
     param (
@@ -97,13 +145,15 @@ function Confirm-UserAction {
         [switch]$DefaultYes
     )
 
-    # In silent/headless mode, auto-confirm based on DefaultYes
+    # -Silent asks nothing: the answer is the default one
     if ($script:CLISilent) {
         return $DefaultYes.IsPresent
     }
 
     $prompt = if ($DefaultYes) { "$Message [Y/n]" } else { "$Message [y/N]" }
-    Write-OutputColor $prompt -color "Info"
+    # With -OutputFormat JSON, only stderr gets to the screen
+    if ($script:CLIOutputFormat -eq 'JSON') { [Console]::Error.WriteLine($prompt) }
+    else { Write-OutputColor $prompt -color "Info" }
     $response = Read-Host
     if ($response) { $response = $response.Trim() }
 

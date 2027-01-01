@@ -257,11 +257,23 @@ function Test-NetworkConnectivity {
     return $false
 }
 
+# What applies to Remote Desktop: a group policy's value first, then this server's own. Nothing if there's neither.
+function Get-RDPSetting {
+    param([Parameter(Mandatory = $true)][string]$Name, [switch]$Policy)
+    $own = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    if ($Name -ne 'fDenyTSConnections') { $own += '\WinStations\RDP-Tcp' }
+    $keys = @('HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services')
+    if (-not $Policy) { $keys += $own }
+    foreach ($key in $keys) {
+        $value = (Get-ItemProperty -LiteralPath $key -Name $Name -ErrorAction SilentlyContinue).$Name
+        if ($null -ne $value) { return $value }
+    }
+}
+
 # Function to check RDP state
 function Get-RDPState {
     try {
-        $rdpStatus = Get-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -ErrorAction SilentlyContinue
-        if ($null -ne $rdpStatus -and $rdpStatus.fDenyTSConnections -eq 0) {
+        if ((Get-RDPSetting -Name 'fDenyTSConnections') -eq 0) {
             return "Enabled"
         }
         else {
@@ -330,38 +342,31 @@ function Get-WinRMState {
 
 # Function to get firewall state
 function Get-FirewallState {
-    try {
-        # Registry first (faster, immune to WMI/CIM hangs)
-        $fwBase = 'HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy'
-        $domainEnabled  = (Get-ItemProperty "$fwBase\DomainProfile"  -Name EnableFirewall -ErrorAction Stop).EnableFirewall
-        $privateEnabled = (Get-ItemProperty "$fwBase\StandardProfile" -Name EnableFirewall -ErrorAction Stop).EnableFirewall
-        $publicEnabled  = (Get-ItemProperty "$fwBase\PublicProfile"  -Name EnableFirewall -ErrorAction Stop).EnableFirewall
-        return @{
-            Domain  = if ($domainEnabled -eq 1) { "Enabled" } else { "Disabled" }
-            Private = if ($privateEnabled -eq 1) { "Enabled" } else { "Disabled" }
-            Public  = if ($publicEnabled -eq 1) { "Enabled" } else { "Disabled" }
-        }
-    }
-    catch {
-        # Fallback to cmdlet if registry path doesn't exist
+    # With a group policy, what applies is only in the active store
+    if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall')) {
         try {
-            $domainProfile  = Get-NetFirewallProfile -Profile Domain -ErrorAction SilentlyContinue
-            $privateProfile = Get-NetFirewallProfile -Profile Private -ErrorAction SilentlyContinue
-            $publicProfile  = Get-NetFirewallProfile -Profile Public -ErrorAction SilentlyContinue
+            # Registry first (faster, immune to WMI/CIM hangs)
+            $fwBase = 'HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy'
+            $domainEnabled  = (Get-ItemProperty "$fwBase\DomainProfile"  -Name EnableFirewall -ErrorAction Stop).EnableFirewall
+            $privateEnabled = (Get-ItemProperty "$fwBase\StandardProfile" -Name EnableFirewall -ErrorAction Stop).EnableFirewall
+            $publicEnabled  = (Get-ItemProperty "$fwBase\PublicProfile"  -Name EnableFirewall -ErrorAction Stop).EnableFirewall
             return @{
-                Domain  = if ($null -ne $domainProfile -and $domainProfile.Enabled -eq $true) { "Enabled" } else { "Disabled" }
-                Private = if ($null -ne $privateProfile -and $privateProfile.Enabled -eq $true) { "Enabled" } else { "Disabled" }
-                Public  = if ($null -ne $publicProfile -and $publicProfile.Enabled -eq $true) { "Enabled" } else { "Disabled" }
+                Domain  = if ($domainEnabled -eq 1) { "Enabled" } else { "Disabled" }
+                Private = if ($privateEnabled -eq 1) { "Enabled" } else { "Disabled" }
+                Public  = if ($publicEnabled -eq 1) { "Enabled" } else { "Disabled" }
             }
         }
-        catch {
-            return @{
-                Domain  = "Unknown"
-                Private = "Unknown"
-                Public  = "Unknown"
-            }
+        catch { $null = $_ }   # It isn't there, so ask Windows
+    }
+
+    $state = @{ Domain = "Unknown"; Private = "Unknown"; Public = "Unknown" }
+    try {
+        foreach ($fwProfile in Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop) {
+            $state["$($fwProfile.Name)"] = if ($fwProfile.Enabled -eq $true) { "Enabled" } else { "Disabled" }
         }
     }
+    catch { $null = $_ }
+    return $state
 }
 
 # Function to test all connectivity
@@ -545,7 +550,8 @@ function Set-ServerPowerPlan {
                 else { "Power plan GUID '$capNew' not available on this OS" }
             }.GetNewClosure() `
             -Apply {
-                $null = powercfg /setactive $capNew 2>&1
+                $told = powercfg /setactive $capNew 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "powercfg couldn't set the plan: $told" }
             }.GetNewClosure() `
             -Undo {
                 $null = powercfg /setactive $capOld 2>&1

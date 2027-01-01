@@ -584,6 +584,8 @@ function Set-PagefileConfiguration {
         $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
 
+        if ($choice -in '1', '2', '3' -and (Test-DryRunStop 'changing the page file' -Pause)) { continue }
+
         # --- Section: Option Dispatch ---
         switch ("$choice".ToUpper()) {
             "1" {
@@ -884,6 +886,7 @@ function Set-SNMPConfiguration {
             Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
             Write-OutputColor "" -color "Info"
 
+            if (Test-DryRunStop 'installing SNMP' -Pause) { return }
             if (Confirm-UserAction -Message "Install SNMP Service now?") {
                 $installResult = Install-WindowsFeatureWithTimeout -FeatureName "SNMP-Service" -DisplayName "SNMP Service" -IncludeManagementTools
 
@@ -929,6 +932,8 @@ function Set-SNMPConfiguration {
         $choice = Read-Host "  Select"
         $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
+
+        if ($choice -in '1', '2', '3' -and (Test-DryRunStop 'changing the SNMP settings' -Pause)) { continue }
 
         # --- Section: Option Dispatch ---
         switch ("$choice".ToUpper()) {
@@ -1239,6 +1244,7 @@ function Install-WindowsServerBackup {
     Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'installing Windows Server Backup') { return }
     if (-not (Confirm-UserAction -Message "Install Windows Server Backup?")) {
         Write-OutputColor "  Installation cancelled." -color "Info"
         return

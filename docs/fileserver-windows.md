@@ -2,7 +2,7 @@
 
 Set up a file server for RackStack using Windows Server with IIS. Most natural choice if your infrastructure is already Windows-based.
 
-See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
+See [File Server Setup](FileServer-Setup.md) for how it fits together and the alternatives.
 
 ## Prerequisites
 

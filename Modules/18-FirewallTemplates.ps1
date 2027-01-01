@@ -69,6 +69,8 @@ function Set-FirewallRuleTemplates {
 }
 
 function Enable-HyperVFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling Hyper-V firewall rules..." -color "Info"
     $fwErrors = 0
@@ -96,6 +98,8 @@ function Enable-HyperVFirewallRules {
 }
 
 function Enable-ClusterFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling Failover Cluster firewall rules..." -color "Info"
     try {
@@ -133,6 +137,8 @@ function Enable-ClusterFirewallRules {
 }
 
 function Enable-ReplicaFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling Hyper-V Replica firewall rules..." -color "Info"
     foreach ($group in @("Hyper-V Replica HTTP", "Hyper-V Replica HTTPS")) {
@@ -163,6 +169,8 @@ function Enable-ReplicaFirewallRules {
 }
 
 function Enable-LiveMigrationFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling Live Migration firewall rules..." -color "Info"
 
@@ -207,6 +215,8 @@ function Enable-LiveMigrationFirewallRules {
 }
 
 function Enable-iSCSIFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling iSCSI firewall rules..." -color "Info"
     try { Enable-NetFirewallRule -DisplayGroup "iSCSI Service" -ErrorAction Stop }
@@ -228,6 +238,8 @@ function Enable-iSCSIFirewallRules {
 }
 
 function Enable-SMBFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling SMB/File Sharing firewall rules..." -color "Info"
     foreach ($group in @("File and Printer Sharing", "Netlogon Service")) {
@@ -245,6 +257,8 @@ function Enable-SMBFirewallRules {
 }
 
 function Enable-RDPFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling Remote Desktop (RDP) firewall rules..." -color "Info"
     $fwErrors = 0
@@ -304,6 +318,8 @@ function Enable-RDPFirewallRules {
 }
 
 function Enable-WinRMFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling Windows Remote Management (WinRM) firewall rules..." -color "Info"
     $fwErrors = 0
@@ -372,6 +388,8 @@ function Enable-WinRMFirewallRules {
 }
 
 function Enable-NTPFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling NTP Time Sync firewall rules..." -color "Info"
 
@@ -418,6 +436,8 @@ function Enable-NTPFirewallRules {
 }
 
 function Enable-SNMPFirewallRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling SNMP Monitoring firewall rules..." -color "Info"
 
@@ -475,6 +495,8 @@ function Enable-SNMPFirewallRules {
 }
 
 function Enable-ICMPPingRules {
+    if (Test-DryRunStop 'enabling firewall rules') { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Enabling ICMP Ping (Echo Request) inbound rules..." -color "Info"
     Write-OutputColor "" -color "Info"

@@ -42,6 +42,8 @@ function Get-ServerISO {
         [string]$OSVersion
     )
 
+    if (Test-DryRunStop 'downloading an ISO') { return $null }
+
     $isoPath = Get-ISOStoragePath
 
     # Check network connectivity before attempting download

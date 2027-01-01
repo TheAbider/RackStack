@@ -452,7 +452,10 @@ function Show-AgentInstallerList {
 
 # Install selected agent
 function Install-SelectedAgent {
-    param([hashtable]$Agent)
+    param(
+        [hashtable]$Agent,
+        [switch]$Unattended    # Asks nothing. What would need a yes isn't done, except for the install itself
+    )
 
     if (-not $Agent) { return }
 
@@ -499,7 +502,7 @@ function Install-SelectedAgent {
     }
     Write-OutputColor "" -color "Info"
 
-    if (-not (Confirm-UserAction -Message "Download and install this $toolName Agent?")) {
+    if (-not $Unattended -and -not (Confirm-UserAction -Message "Download and install this $toolName Agent?")) {
         Write-OutputColor "  Installation cancelled." -color "Info"
         return
     }
@@ -545,9 +548,9 @@ function Install-SelectedAgent {
     # published .sha256 sidecar — NOT a hash mismatch, which always fails closed above.
     # The installer already downloaded and its size matched the server's Content-Length.
     # Offer the operator one explicit, logged decision to proceed with size-only
-    # verification rather than dead-ending the install. In headless mode Confirm-UserAction
-    # returns $false, so unattended installs without a sidecar stay fail-closed unless the
-    # operator opts in via RequireHash = false.
+    # verification rather than dead-ending the install. Unattended there's nobody to make it,
+    # so without a sidecar nothing gets installed unless the operator opts in via
+    # RequireHash = false.
     if (-not $dlResult.Success -and $dlResult.Reason -eq 'NoSidecar' -and $dlResult.FilePath -and (Test-Path -LiteralPath $dlResult.FilePath)) {
         $sizeMB = if ($dlResult.FileSize) { [math]::Round($dlResult.FileSize / 1MB) } else { '?' }
         Write-OutputColor "" -color "Info"
@@ -558,7 +561,7 @@ function Install-SelectedAgent {
         Write-OutputColor "  Tip: publish a .sha256 sidecar next to the installer for full verification," -color "Info"
         Write-OutputColor "       or set AgentInstaller.RequireHash = false in your defaults to skip this prompt." -color "Info"
         Write-OutputColor "" -color "Info"
-        if (Confirm-UserAction -Message "Proceed with size-only verification (no hash match)?") {
+        if (-not $Unattended -and (Confirm-UserAction -Message "Proceed with size-only verification (no hash match)?")) {
             Write-OutputColor "  Proceeding with size-only verification (operator-approved)." -color "Warning"
             Add-SessionChange -Category "AgentInstall" -Description "Approved size-only install of $fn (no .sha256 sidecar)"
             $dlResult = @{ Success = $true; Error = $null; FilePath = $dlResult.FilePath; FileSize = $dlResult.FileSize; Hash = $dlResult.Hash }
@@ -864,37 +867,25 @@ function Install-SelectedAgent {
 function Install-Agent {
     param(
         [switch]$ReturnAfterInstall,  # Returns after successful install (for domain join flow)
-        [switch]$Unattended           # Non-interactive: auto-detect from hostname, install if single match
+        [switch]$Unattended           # For batch mode: finds the site by the hostname, asks nothing, and throws if the agent doesn't get installed
     )
 
     $toolName = $script:AgentInstaller.ToolName
 
     # --- Section: Unattended Mode (batch/automated installs) ---
     if ($Unattended) {
-        if (-not (Test-AgentInstallerConfigured)) {
-            Write-OutputColor "  $toolName agent: not configured (skipped)" -color "Debug"
-            return
-        }
-        $agentStatus = Test-AgentInstalled
-        if ($agentStatus.Installed) {
-            Write-OutputColor "  $toolName agent: already installed" -color "Debug"
-            return
-        }
+        if (-not (Test-AgentInstallerConfigured)) { throw "FileServer and AgentInstaller aren't set up in rackstack.config.json" }
+        if ((Test-AgentInstalled).Installed) { return }
+        # A new name only counts after the restart. Until then the agent would report with the old one.
+        $newName = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName" -ErrorAction SilentlyContinue).ComputerName
+        if ($newName -and $newName -ne $env:COMPUTERNAME) { throw "this server gets its new name '$newName' with the next restart. Run the batch file once more after it" }
         $detectedSite = Get-SiteNumberFromHostname
-        if (-not $detectedSite) {
-            Write-OutputColor "  $toolName agent: no site number in hostname (skipped)" -color "Warning"
-            return
-        }
-        $agents = Get-AgentInstallerList
-        $matchingAgents = @(Search-AgentInstaller -SearchTerm $detectedSite -Agents $agents)
-        if ($matchingAgents.Count -eq 1) {
-            Write-OutputColor "  $toolName agent: auto-detected site $detectedSite, installing..." -color "Info"
-            Install-SelectedAgent -Agent $matchingAgents[0]
-        } elseif ($matchingAgents.Count -gt 1) {
-            Write-OutputColor "  $toolName agent: $($matchingAgents.Count) matches for site $detectedSite (skipped — needs manual selection)" -color "Warning"
-        } else {
-            Write-OutputColor "  $toolName agent: no match for site $detectedSite (skipped)" -color "Warning"
-        }
+        if (-not $detectedSite) { throw "there's no site number at the start of this server's name '$($env:COMPUTERNAME)'" }
+        # The whole number has to match. The search in the menu also finds 1500 for 500, and there somebody looks at it.
+        $matchingAgents = @(Get-AgentInstallerList | Where-Object { @($_.SiteNumbers | ForEach-Object { "$_".TrimStart('0') }) -contains $detectedSite.TrimStart('0') })
+        if ($matchingAgents.Count -ne 1) { throw "there are $($matchingAgents.Count) installers for site $detectedSite on the file server, and it has to be exactly one" }
+        Install-SelectedAgent -Agent $matchingAgents[0] -Unattended
+        if (-not $script:AgentInstalledConfirmed) { throw "the agent wasn't installed, the reason is further up" }
         return
     }
 
@@ -926,7 +917,7 @@ function Install-Agent {
         $parseError = $null
         if ($script:CompanyDefaultsPath -and (Test-Path -LiteralPath $script:CompanyDefaultsPath)) {
             try {
-                $null = Get-Content -LiteralPath $script:CompanyDefaultsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                $null = Get-Content -LiteralPath $script:CompanyDefaultsPath -Raw -ErrorAction Stop | ConvertFrom-JsonText
             }
             catch {
                 $parseError = $_.Exception.Message
@@ -982,7 +973,7 @@ function Install-Agent {
         Write-OutputColor "  A hostname change is pending. The server must be rebooted before" -color "Warning"
         Write-OutputColor "  installing $toolName Agent so the correct hostname is used." -color "Warning"
         Write-OutputColor "" -color "Info"
-        if (Confirm-UserAction -Message "Reboot now to apply hostname change?") {
+        if (-not (Test-DryRunStop 'a restart') -and (Confirm-UserAction -Message "Reboot now to apply hostname change?")) {
             Add-SessionChange -Category "System" -Description "Rebooting to apply hostname change before $toolName install"
             Restart-Computer -Force
         }
@@ -1008,6 +999,7 @@ function Install-Agent {
 
         if (Confirm-UserAction -Message "Would you like to set the hostname now?") {
             Set-HostName
+            if (Test-DryRunStop 'a restart') { return }
             # Hostname change requires reboot - offer it
             Write-OutputColor "" -color "Info"
             Write-OutputColor "  Hostname changes require a reboot to take effect." -color "Warning"
@@ -1124,6 +1116,7 @@ function Install-Agent {
 
             if (Confirm-UserAction -Message "Would you like to change the hostname?") {
                 Set-HostName
+                if (Test-DryRunStop 'a restart') { return }
                 Write-OutputColor "" -color "Info"
                 Write-OutputColor "  Hostname changes require a reboot to take effect." -color "Warning"
                 if (Confirm-UserAction -Message "Reboot now to apply hostname change?") {
@@ -1159,7 +1152,7 @@ function Install-Agent {
 
         if (Confirm-UserAction -Message "Would you like to set the hostname now?") {
             Set-HostName
-            if ($script:RebootNeeded) {
+            if ($script:RebootNeeded -and -not (Test-DryRunStop 'a restart')) {
                 Write-OutputColor "" -color "Info"
                 Write-OutputColor "  Hostname changes require a reboot to take effect." -color "Warning"
                 Write-OutputColor "  $toolName Agent must be installed after reboot." -color "Warning"

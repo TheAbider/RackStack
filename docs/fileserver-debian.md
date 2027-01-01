@@ -2,7 +2,7 @@
 
 This is the reference file server setup for RackStack. It uses Debian with nginx for static file serving, a Cloudflare Tunnel for secure internet exposure, and Cloudflare Access for service token authentication.
 
-See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
+See [File Server Setup](FileServer-Setup.md) for how it fits together and the alternatives.
 
 ## Prerequisites
 

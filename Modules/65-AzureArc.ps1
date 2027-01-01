@@ -105,6 +105,8 @@ function Install-AzureArcAgent {
         return $true
     }
 
+    if (Test-DryRunStop 'installing the Azure Arc agent') { return $false }
+
     $url = if ($null -ne $script:AzureArc -and -not [string]::IsNullOrWhiteSpace($script:AzureArc.AgentInstallerUrl)) {
         $script:AzureArc.AgentInstallerUrl
     } else {
@@ -341,6 +343,7 @@ function Invoke-AzureArcDisconnect {
         return $false
     }
 
+    if (Test-DryRunStop 'disconnecting from Azure Arc') { return $false }
     if (-not (Confirm-UserAction -Message "  Disconnect '$($status.ResourceName)' from Azure Arc?")) {
         Write-OutputColor "  Cancelled." -color "Info"
         return $false

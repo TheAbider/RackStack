@@ -51,6 +51,7 @@ function Show-DeduplicationManagement {
         if ($navResult.ShouldReturn) { return }
         switch ($choice) {
             { $_ -eq "I" -or $_ -eq "i" } {
+                if (Test-DryRunStop 'installing Data Deduplication' -Pause) { return }
                 if (-not (Confirm-UserAction -Message "Install Data Deduplication feature?")) { return }
                 $installResult = Install-WindowsFeatureWithTimeout -FeatureName "FS-Data-Deduplication" -DisplayName "Data Deduplication" -IncludeManagementTools
                 if ($installResult.Success) {
@@ -226,6 +227,7 @@ function Show-DeduplicationManagement {
                 else { Write-OutputColor "  Invalid selection. Enter 1-$($volList.Count)." -color "Error" }
             }
             "2" {
+                if (Test-DryRunStop 'turning deduplication off') { break }
                 $volNum = Read-Host "  Enter volume number to disable dedup"
                 $navResult = Test-NavigationCommand -UserInput $volNum
                 if ($navResult.ShouldReturn) { return }
@@ -268,6 +270,7 @@ function Show-DeduplicationManagement {
                 else { Write-OutputColor "  Invalid selection. Enter 1-$($volList.Count)." -color "Error" }
             }
             "3" {
+                if (Test-DryRunStop 'starting a deduplication job') { break }
                 $volNum = Read-Host "  Enter volume number to optimize"
                 $navResult = Test-NavigationCommand -UserInput $volNum
                 if ($navResult.ShouldReturn) { return }

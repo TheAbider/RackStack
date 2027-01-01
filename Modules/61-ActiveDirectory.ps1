@@ -132,15 +132,21 @@ function Show-ADDSPrerequisiteResults {
     }
 }
 
-# Function to install AD DS role if not present
+# Function to install AD DS role if not present. In dry-run mode the queued promotion does it: -Force leaves out the question.
 function Install-ADDSRoleIfNeeded {
+    param ([switch]$Force)
+
     if (Test-ADDSInstalled) {
         Write-OutputColor "  AD DS role is already installed." -color "Success"
         return $true
     }
 
     Write-OutputColor "  AD DS role is not installed." -color "Warning"
-    if (-not (Confirm-UserAction -Message "Install AD-Domain-Services role now?")) {
+    if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
+        Write-OutputColor "  Dry-run mode: it will be installed when the queued promotion is applied." -color "Info"
+        return $true
+    }
+    if (-not $Force -and -not (Confirm-UserAction -Message "Install AD-Domain-Services role now?")) {
         Write-OutputColor "  AD DS role installation cancelled." -color "Info"
         return $false
     }
@@ -154,6 +160,14 @@ function Install-ADDSRoleIfNeeded {
     else {
         return $false
     }
+}
+
+# What a queued promotion checks before it runs: $true, or the reason why it can't
+function Test-QueuedPromotion {
+    try { $domainRole = (Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction Stop).DomainRole }
+    catch { return "Couldn't check whether this server is a domain controller: $($_.Exception.Message)" }
+    if ($domainRole -ge 4) { return "This server is already a domain controller" }
+    return $true
 }
 
 # Function to validate domain name format
@@ -180,17 +194,18 @@ function Get-NetBIOSNameFromFQDN {
     return $parts[0].ToUpper()
 }
 
+# The functional levels Install-ADDSForest knows. Server 2019 and 2022 brought none of their own.
+$script:ValidFunctionalLevels = @("Win2008", "Win2008R2", "Win2012", "Win2012R2", "WinThreshold", "Win2025", "Default")
+
 # Function to show functional level selection menu
 function Select-FunctionalLevel {
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
     Write-OutputColor "  │$("  SELECT FUNCTIONAL LEVEL".PadRight(72))│" -color "Info"
     Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
-    Write-MenuItem -Text "[1]  Win2012R2    (Server 2012 R2)"
-    Write-MenuItem -Text "[2]  WinThreshold (Server 2016) - Default"
-    Write-MenuItem -Text "[3]  Win2019      (Server 2019)"
-    Write-MenuItem -Text "[4]  Win2022      (Server 2022)"
-    Write-MenuItem -Text "[5]  Win2025      (Server 2025)"
+    Write-MenuItem -Text "[1]  Win2012R2    (Server 2012 R2, not on Server 2025)"
+    Write-MenuItem -Text "[2]  WinThreshold (Server 2016, 2019, and 2022) - Default"
+    Write-MenuItem -Text "[3]  Win2025      (only on Server 2025)"
     Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
     Write-OutputColor "" -color "Info"
 
@@ -200,9 +215,7 @@ function Select-FunctionalLevel {
 
     switch ($levelChoice) {
         "1" { return @{ Value = "Win2012R2";    Display = "Win2012R2 (Server 2012 R2)" } }
-        "3" { return @{ Value = "Win2019";      Display = "Win2019 (Server 2019)" } }
-        "4" { return @{ Value = "Win2022";      Display = "Win2022 (Server 2022)" } }
-        "5" { return @{ Value = "Win2025";      Display = "Win2025 (Server 2025)" } }
+        "3" { return @{ Value = "Win2025";      Display = "Win2025 (Server 2025)" } }
         default { return @{ Value = "WinThreshold"; Display = "WinThreshold (Server 2016)" } }
     }
 }
@@ -666,7 +679,7 @@ function Show-ReplicationMonitor {
         # Offer force replication
         if ($replPartners.Count -gt 0) {
             Write-OutputColor "" -color "Info"
-            if (Confirm-UserAction -Message "Force replication sync with all partners?") {
+            if (-not (Test-DryRunStop 'forcing a replication') -and (Confirm-UserAction -Message "Force replication sync with all partners?")) {
                 Write-OutputColor "  Forcing replication..." -color "Info"
                 try {
                     # Capture both output and exit code. repadmin returns 0 on success and emits to
@@ -879,11 +892,9 @@ function Install-NewForest {
         $capDSRM    = $dsrmPassword
         Push-DryRunStep -Label "Promote to first DC of new forest '$capDomain'" -Category "Roles" -OneWay $true `
             -Params @{ DomainName = $capDomain; NetBIOSName = $capNetBIOS; ForestMode = $capForest; DomainMode = $capDomMode } `
-            -Preflight {
-                if (Test-ADDSInstalled) { "AD DS is already installed on this server" }
-                else { $true }
-            }.GetNewClosure() `
+            -Preflight { Test-QueuedPromotion } `
             -Apply {
+                if (-not (Install-ADDSRoleIfNeeded -Force)) { throw "The AD DS role couldn't be installed" }
                 Import-Module ADDSDeployment -ErrorAction Stop
                 Install-ADDSForest `
                     -DomainName $capDomain `
@@ -1062,11 +1073,9 @@ function Install-AdditionalDC {
         $capDSRM   = $dsrmPassword
         Push-DryRunStep -Label "Promote to additional DC in '$capDomain' (site: $capSite)" -Category "Roles" -OneWay $true `
             -Params @{ DomainName = $capDomain; Site = $capSite } `
-            -Preflight {
-                if (Test-ADDSInstalled) { "AD DS is already installed on this server" }
-                else { $true }
-            }.GetNewClosure() `
+            -Preflight { Test-QueuedPromotion } `
             -Apply {
+                if (-not (Install-ADDSRoleIfNeeded -Force)) { throw "The AD DS role couldn't be installed" }
                 Import-Module ADDSDeployment -ErrorAction Stop
                 Install-ADDSDomainController `
                     -DomainName $capDomain `
@@ -1253,11 +1262,9 @@ function Install-ReadOnlyDC {
         $capDel    = $delegatedAdmin
         Push-DryRunStep -Label "Promote to RODC in '$capDomain' (site: $capSite)" -Category "Roles" -OneWay $true `
             -Params @{ DomainName = $capDomain; Site = $capSite; DelegatedAdmin = $capDel } `
-            -Preflight {
-                if (Test-ADDSInstalled) { "AD DS is already installed on this server" }
-                else { $true }
-            }.GetNewClosure() `
+            -Preflight { Test-QueuedPromotion } `
             -Apply {
+                if (-not (Install-ADDSRoleIfNeeded -Force)) { throw "The AD DS role couldn't be installed" }
                 Import-Module ADDSDeployment -ErrorAction Stop
                 $rodcParams = @{
                     DomainName                    = $capDomain

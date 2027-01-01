@@ -8,16 +8,18 @@ function Disable-WindowsFirewallDomainPrivate {
     $profiles = @("Domain", "Private", "Public")
 
     Write-OutputColor "  Current firewall status:" -color "Info"
+    $byPolicy = @(Get-NetFirewallProfile -PolicyStore RSOP -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -in 'True', 'False' } | ForEach-Object { $_.Name })
     foreach ($fwProfile in $profiles) {
-        $state = (Get-NetFirewallProfile -Profile $fwProfile -ErrorAction SilentlyContinue).Enabled
+        $state = (Get-NetFirewallProfile -Profile $fwProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue).Enabled
         $isEnabled = ($state -eq $true)
         $stateText = if ($isEnabled) { "Enabled" } else { "Disabled" }
         $color = switch ($fwProfile) {
             "Public" { if ($isEnabled) { "Success" } else { "Warning" } }
             default { if ($isEnabled) { "Warning" } else { "Success" } }
         }
-        Write-OutputColor "  $fwProfile : $stateText" -color $color
+        Write-OutputColor "  $fwProfile : $stateText$(if ($fwProfile -in $byPolicy) { ' (group policy)' })" -color $color
     }
+    if ($byPolicy.Count -gt 0) { Write-OutputColor "  What a group policy sets stays that way, whatever you choose here." -color "Warning" }
 
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  [1] Apply recommended (Domain=Off, Private=Off, Public=On)" -color "Success"

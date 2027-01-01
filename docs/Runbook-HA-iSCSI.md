@@ -206,13 +206,11 @@ After MPIO is installed and the server has been rebooted:
 
 **Load balance policies available:**
 
-| Policy | Abbreviation | Description |
-|--------|-------------|-------------|
-| Round Robin | RR | Distributes I/O evenly across paths (recommended) |
-| Least Queue Depth | LQD | Sends I/O to the path with fewest outstanding requests |
-| Failover Only | FOO | Uses one active path, others are standby |
-| Least Blocks | LB | Sends I/O to the path with fewest pending blocks |
-| Weighted Paths | WP | Uses administrator-assigned weights |
+- Round Robin (RR): Distributes I/O evenly across paths (recommended)
+- Least Queue Depth (LQD): Sends I/O to the path with fewest outstanding requests
+- Failover Only (FOO): Uses one active path, others are standby
+- Least Blocks (LB): Sends I/O to the path with fewest pending blocks
+- Weighted Paths (WP): Uses administrator-assigned weights
 
 ---
 
@@ -389,7 +387,7 @@ When VMs are stored on CSV backed by iSCSI:
 1. Check if the SAN is powered on and accessible from any other host.
 2. Verify both iSCSI NICs have link state UP.
 3. Check switch connectivity (both A-side and B-side switches).
-4. Use **Network Diagnostics > [4] Subnet Ping Sweep** on the iSCSI subnet to determine what is reachable.
+4. Use **Network Diagnostics > [5] Subnet Ping Sweep** on the iSCSI subnet to determine what is reachable.
 
 ### Path Flapping
 

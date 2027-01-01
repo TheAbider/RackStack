@@ -309,11 +309,10 @@ function Show-AdapterHealthSummary {
 
             # Check for errors (best-effort — some virtual/loopback adapters don't expose stats)
             try {
-                $stats = Get-NetAdapterStatistics -Name $adapter.Name -ErrorAction Stop
-                if ($null -ne $stats) {
-                    $errors = $stats.InErrors + $stats.OutErrors
+                foreach ($count in Get-AdapterErrorCount -Name $adapter.Name -ErrorAction Stop) {
+                    $errors = $count.InErrors + $count.OutErrors
                     if ($errors -gt 0) {
-                        Write-OutputColor "    Errors: $errors (In: $($stats.InErrors), Out: $($stats.OutErrors))" -color "Warning"
+                        Write-OutputColor "    Errors: $errors (In: $($count.InErrors), Out: $($count.OutErrors))" -color "Warning"
                     }
                 }
             } catch {
@@ -322,6 +321,30 @@ function Show-AdapterHealthSummary {
         }
     } catch {
         Write-OutputColor "  Could not check adapters: $($_.Exception.Message)" -color "Warning"
+    }
+}
+
+# Errors and dropped packets of each adapter since it started. In Windows, they're called
+# ReceivedPacketErrors, OutboundPacketErrors, ReceivedDiscardedPackets, and OutboundDiscardedPackets.
+# A busy adapter drops a packet now and then, so that's only too many from 1 in 1,000.
+function Get-AdapterErrorCount {
+    [CmdletBinding()]
+    param([string]$Name)
+
+    $which = @{ ErrorAction = $ErrorActionPreference }
+    if ($Name) { $which.Name = $Name }
+    foreach ($stat in Get-NetAdapterStatistics @which) {
+        $errors = 0 + $stat.ReceivedPacketErrors + $stat.OutboundPacketErrors
+        $dropped = 0 + $stat.ReceivedDiscardedPackets + $stat.OutboundDiscardedPackets
+        $packets = 0 + $stat.ReceivedUnicastPackets + $stat.ReceivedMulticastPackets + $stat.ReceivedBroadcastPackets + $stat.SentUnicastPackets + $stat.SentMulticastPackets + $stat.SentBroadcastPackets
+        [PSCustomObject]@{
+            Name        = $stat.Name
+            InErrors    = 0 + $stat.ReceivedPacketErrors
+            OutErrors   = 0 + $stat.OutboundPacketErrors
+            InDiscards  = 0 + $stat.ReceivedDiscardedPackets
+            OutDiscards = 0 + $stat.OutboundDiscardedPackets
+            TooMany     = $errors -gt 100 -or ($dropped -gt 100 -and $dropped * 1000 -gt $packets)
+        }
     }
 }
 

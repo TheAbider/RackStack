@@ -439,6 +439,8 @@ function Sync-SystemTime {
         [string]$Reason = ""
     )
 
+    if (Test-DryRunStop 'setting the clock') { return }
+
     $w32timeSvc = Get-Service -Name W32Time -ErrorAction SilentlyContinue
     if ($null -eq $w32timeSvc) {
         Write-OutputColor "  Windows Time service not found on this system." -color "Error"

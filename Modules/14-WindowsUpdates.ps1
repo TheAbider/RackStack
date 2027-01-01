@@ -127,18 +127,17 @@ function Install-WindowsUpdates {
         $needsRedraw = $false
 
         try {
-            # Always ensure NuGet provider is bootstrapped (skip check — the check itself can prompt)
-            $nuget = Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue |
-                Where-Object { $_.Version -ge [version]'2.8.5.201' }
-            if (-not $nuget) {
-                Write-OutputColor "  Installing NuGet provider..." -color "Info"
-                $null = Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ForceBootstrap -Confirm:$false -ErrorAction Stop
-                $needsRedraw = $true
-            }
+            # Checking for updates needs the module, and downloading the module needs the NuGet provider
+            if (-not (Get-Module -ListAvailable -Name PSWindowsUpdate)) {
+                if (Test-DryRunStop 'installing the PSWindowsUpdate module') { return }
 
-            # Install PSWindowsUpdate module if needed
-            $psWindowsUpdate = Get-Module -ListAvailable -Name PSWindowsUpdate
-            if (-not $psWindowsUpdate) {
+                $nuget = Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Version -ge [version]'2.8.5.201' }
+                if (-not $nuget) {
+                    Write-OutputColor "  Installing NuGet provider..." -color "Info"
+                    $null = Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ForceBootstrap -Confirm:$false -ErrorAction Stop
+                }
+
                 Write-OutputColor "  Installing PSWindowsUpdate module..." -color "Info"
                 # Surface a failure to trust PSGallery instead of silently swallowing it — otherwise
                 # the Install-Module below fails or prompts with no visible root cause. Don't abort

@@ -6,9 +6,33 @@ Copy `rackstack.config.example.json` to `rackstack.config.json` and customize fo
 
 > `rackstack.config.json` (and the legacy `defaults.json`) are gitignored, so your secrets never leave your machine.
 
-## Company Config Files
+## Company config files
 
-In addition to the base config, RackStack loads per-company overrides. Name them `<company>.rackstack.config.json` (e.g. `contoso.rackstack.config.json`); the legacy `<company>.defaults.json` name (e.g. `contoso.defaults.json`) is still read as a fallback, per company. When both names exist for the same company, the new name wins. Multiple company files can coexist, and the `_companyDefaults` key in the base config selects which one loads. Saving to the company baseline from the in-tool editor writes to whichever company file is loaded; new company files should use the new naming scheme.
+Several servers or people can share one file with settings and still have their own. RackStack reads three layers, and the later one wins:
+
+1. The values that are built in
+2. The company's file, `<company>.rackstack.config.json`, in the same folder, for example `contoso.rackstack.config.json`
+3. Your own `rackstack.config.json`
+
+Empty values never win. And while a company file is in use, `AgentInstaller` and `AdditionalAgents` only count there, not in your own file.
+
+The old name, `<company>.defaults.json`, still works. If a company has both files, the new name counts.
+
+### Which one is used
+
+With one company file in the folder, RackStack uses it without asking. With several, it uses the one that your own file names in `_companyDefaults`. If it names none, RackStack asks, and with `-Action`, where nobody can answer, it uses none of them and says so. To use another one, go to **Settings > [11] Edit Environment Defaults > [9] Company Defaults**.
+
+On the first start, a company file replaces the setup wizard: RackStack writes a `rackstack.config.json` that only names the company.
+
+### Making one
+
+1. Copy `rackstack.config.example.json` or your own file, and name it `<company>.rackstack.config.json`.
+2. Keep what everybody shares, for example the domain, DNS presets, the agent, the file server, storage, and VM names. Delete everything else.
+3. Put it next to RackStack on each server. If the password of the file server is in there, treat the file like a password.
+
+### Saving
+
+**[S] Save defaults** in the same menu asks which of the two files you mean. Your own file then gets all settings, also those that came from the company's. From then on they count on this server, even when the company's file changes. To follow the company again, delete those lines from your own file.
 
 ---
 
@@ -70,14 +94,14 @@ In addition to the base config, RackStack loads per-company overrides. Name them
 - `CustomRoleTemplates`: Custom server role templates, merged with 10 built-in templates (see [Server Role Templates](Server-Role-Templates.md))
 - `FileServer`: File server credentials for ISO/VHD downloads (see [File Server Setup](FileServer-Setup.md))
 - `CustomVNICs`: Virtual NICs to create on the switch in batch mode (see [Custom vNICs](#custom-vnics-v120))
-- `AdditionalAgents`: More agents to install, with the same fields as `AgentInstaller`
-- `TimeZoneRegion`: Skip the continent picker and go to a region, for example `"North America"` (empty shows the picker)
+- `AdditionalAgents`: Other agents that belong on your servers. RackStack shows whether they're there, but only installs the one in `AgentInstaller` (see [Agent Management](https://github.com/TheAbider/RackStack/wiki/Agent-Management))
+- `TimeZoneRegion`: Go straight to the time zones of one region: `"North America"`, `"South America"`, `"Europe"`, `"Africa"`, `"Asia"`, `"Oceania/Pacific"`, or `"UTC/Manual"`. If it's empty, the menu asks for the region first
 - `MonitoredServices`: Services shown in the Service Manager (`Name` and `DisplayName`)
 - `DryRun`: `true` makes batch mode only show what it would change. Menus and CLI actions aren't affected
 - `NetworkTestDnsTarget` / `NetworkTestHttpsTarget`: What the network test looks up and opens (default: `google.com` and `https://www.microsoft.com`)
 - `DashboardWarningPercent` / `DashboardCriticalPercent`: CPU, memory, and disk thresholds for the colors on the main menu (default: 70 and 90)
 - `Timeouts`: How long to wait, in seconds: `CIMQuery`, `WindowsUpdate`, `FeatureInstall`, `LargeFileDownload`
-- `CLIDefaults`: Defaults for CLI actions, for example the output format or the tier for `Cleanup`
+- `CLIDefaults`: What actions use if the command line doesn't say it (see [CLI defaults](#cli-defaults))
 
 These have pages of their own: [Storage Backends](Storage-Backends.md), [Server Role Templates](Server-Role-Templates.md), [AD DS Promotion](AD-DS-Promotion.md), [Hyper-V Replica](Hyper-V-Replica.md), [File Server Setup](FileServer-Setup.md).
 
@@ -91,7 +115,7 @@ These have pages of their own: [Storage Backends](Storage-Backends.md), [Server 
 "AutoUpdate": true
 ```
 
-When `true`, RackStack automatically downloads and installs updates from GitHub releases on startup without prompting. If the internet is not available at startup, it retries after the network is configured. Default: `false`.
+When `true`, RackStack looks for a new release on GitHub when you open the menus and installs it without asking. Without internet at that point, it tries again once the network is set up. CLI actions skip this. Default: `false`.
 
 ### Domain
 
@@ -215,7 +239,7 @@ Configures the MSP agent installer. Customize for your RMM tool:
 - `SuccessExitCodes`: Exit codes that indicate successful installation
 - `TimeoutSeconds`: Max wait time for installation to complete
 - `SuffixesToStrip`: Endings before `.exe` that don't belong to the site number, without the dot (default: `staging` and `workstations`)
-- `RequireHash`: Only run an installer whose SHA-256 hash is known (default: `true`). If there's no hash, RackStack asks you whether the right size is enough, and with `-Silent` it refuses. `false` skips that question, for RMM tools that make a new installer for each site. An installer with a wrong hash never runs.
+- `RequireHash`: Only run an installer whose SHA-256 hash is known (default: `true`). If there's no hash, RackStack asks you whether the right size is enough. With `-Silent` and in batch mode it refuses. `false` skips that question, for RMM tools that make a new installer for each site. An installer with a wrong hash never runs.
 - `HashManifest`: File names and their hashes. Without an entry, RackStack looks for a file with the same name plus `.sha256` next to the installer on the file server
 
 ### VM Naming
@@ -436,7 +460,7 @@ RackStack supports creating and managing all Hyper-V virtual switch types:
 | **Internal** | Host-only networking, no physical NIC | No | Yes |
 | **Private** | Isolated, VMs only | No | No |
 
-In interactive mode: **Configure Server > Network > Host Network > Virtual Switch Management**.
+In interactive mode: **Configure Server > Network Configuration > Virtualization Host Networking > Virtual Switch Management**.
 
 In batch mode, use these fields:
 
@@ -465,7 +489,7 @@ Array of virtual NICs to create on the External or SET switch during batch mode 
 - `Name` (required): Display name for the vNIC (e.g., "Cluster", "Live Migration")
 - `VLAN` (optional): VLAN ID (1-4094), or `null` for no VLAN tagging
 
-In interactive mode, use **Host Network > Add Virtual NIC to Switch** which offers preset names (Backup, Cluster, Live Migration, Storage) or custom names with optional VLAN and inline IP configuration.
+In interactive mode, use **Virtualization Host Networking > Add Virtual NIC to Switch**, which offers preset names (Backup, Cluster, Live Migration, Storage) or custom names with optional VLAN and inline IP configuration.
 
 > **Note:** Requires an External or SET switch. In batch mode, `CreateVirtualSwitch` must be `true` or an existing external switch must be present.
 
@@ -488,7 +512,7 @@ When using batch mode with `ConfigType: "HOST"`, additional keys control Hyper-V
 - `PromoteToDC` (bool): Promote server to Domain Controller (see [AD DS Promotion](AD-DS-Promotion.md))
 - `DCPromoType` (string): DC promotion type: `"NewForest"`, `"AdditionalDC"`, or `"RODC"`
 - `ForestName` (string/null): Domain FQDN for New Forest promotion
-- `ForestMode` / `DomainMode` (string): Functional level: `"Win2012R2"`, `"WinThreshold"` (default), `"Win2019"`, `"Win2022"`, `"Win2025"`
+- `ForestMode` / `DomainMode` (string): Functional level: `"WinThreshold"` (Server 2016 to 2022, default), `"Win2025"`, or `"Win2012R2"`
 - `StorageBackendType` (string): Storage backend: `"iSCSI"` (default), `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, `"Local"`
 - `ConfigureSharedStorage` (bool): Configure the shared storage backend based on `StorageBackendType`
 - `ConfigureiSCSI` (bool): Configure iSCSI NICs with auto-calculated IPs (deprecated: use `ConfigureSharedStorage`)
@@ -500,3 +524,21 @@ When using batch mode with `ConfigType: "HOST"`, additional keys control Hyper-V
 - `ConfigureDefenderExclusions` (bool): Add Defender exclusions for Hyper-V and VM paths
 
 For full details, default values, and examples, see the [Batch Mode Guide](Batch-Mode.md).
+
+---
+
+## CLI defaults
+
+`CLIDefaults` is for actions only. The menus ignore it, and `-OutputFormat`, `-Tier`, and `-Quiet` on the command line go first:
+
+```json
+"CLIDefaults": {
+    "OutputFormat": "Console",
+    "DefaultTier": "Standard",
+    "QuietMode": false
+}
+```
+
+- `OutputFormat`: `Console` or `JSON`
+- `DefaultTier`: `Light`, `Standard`, or `Aggressive`, for `Cleanup` and `Debloat`
+- `QuietMode`: `true` leaves out the banner, like `-Quiet`

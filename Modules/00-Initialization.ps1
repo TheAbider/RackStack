@@ -258,6 +258,10 @@ $script:CLIListActions = if ($ListActions) { [bool]$ListActions } else { $false 
 # -Quiet auto-enabled when -OutputFormat JSON to ensure clean machine-readable output
 $script:CLIQuiet    = if ($Quiet -or $OutputFormat -eq 'JSON') { $true } else { $false }
 $script:CLIStream   = if ($Stream) { [bool]$Stream } else { $false }
+# Which parameters are on the command line: Tier and OutputFormat always have a value
+$script:CLIGiven = @($PSBoundParameters.Keys)
+# No menus after an action or one of the flags, so maybe nobody's there to answer a question
+if ($Action -or $Version -or $ListActions) { $script:NonInteractive = $true }
 
 # OS version detection (for feature compatibility)
 # 2012/2012 R2 lack SET, Storage Replica, Defender PowerShell module
@@ -268,9 +272,9 @@ $script:OSBuildNumber = try {
     try {
         [int](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber
     } catch {
-        # Both detection paths failed — warn loudly rather than silently pinning to 0.
-        # BuildNumber=0 would make every version-gated feature think we're on a pre-2008R2 OS.
-        Write-OutputColor "[WARN] OS build number detection failed (registry + WMI both unreachable). Feature compatibility checks may misbehave." -color "Warning"
+        # With 0, every check of the version takes this for something older than 2008 R2, so it has to be said.
+        # Write-OutputColor isn't loaded yet.
+        [Console]::Error.WriteLine("WARNING: Windows doesn't say which version it is, neither in the registry nor through WMI. Some features may be missing.")
         0
     }
 }
@@ -312,6 +316,7 @@ $script:UndoStack = [System.Collections.Generic.List[object]]::new()
 # gate and actually execute.
 $script:DryRunMode = $false
 $script:ApplyingDryRunQueue = $false
+$script:StepError = $null              # the first error a queued step printed
 $script:DryRunQueue = [System.Collections.Generic.List[object]]::new()
 
 # QoL Features - Favorites and History (v2.8.0)

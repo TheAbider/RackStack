@@ -3,21 +3,20 @@
 # for 802.1X (wired/wireless NAC), VPN authentication, and as the auth back end
 # for Always-On VPN. This module covers the parts that script cleanly:
 #   * Install the NPAS (Network Policy and Access Services) role (reversible).
-#   * Register RADIUS clients (switches / APs / VPN gateways) via `netsh nps`.
+#   * Register RADIUS clients (switches / APs / VPN gateways).
 #   * Back up / restore the full NPS configuration via `netsh nps export|import`.
 #   * Show the current NPS configuration.
 #
 # Shared secrets are handled like other credentials in RackStack: collected as
 # a SecureString, held only in the Apply closure, and converted to plaintext
-# just long enough for the netsh call — never written to the Dry-Run queue or
-# its JSON export. (netsh does pass the secret on its own command line for the
-# duration of the call; that's a netsh limitation, run in an admin context.)
+# just for the call that hands it to Windows. They never get to the Dry-Run
+# queue or its JSON export, nor to netsh: some servers log command lines.
 #
 # Connection-request / network-policy authoring is left to the NPS console or a
 # restored config backup — those are multi-object policy trees that don't map
 # to a safe one-shot prompt.
 
-# Convert a SecureString to plaintext for the brief netsh call, then free it.
+# Convert a SecureString to plaintext for that call, then free it.
 function ConvertFrom-NPSSecure {
     param([Parameter(Mandatory = $true)][System.Security.SecureString]$Secure)
     $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
@@ -75,7 +74,8 @@ function Install-NPSRole {
             -Apply {
                 # Shared timeout wrapper (runs the install in a job so a hung
                 # feature install can't block the commit indefinitely).
-                Install-WindowsFeatureWithTimeout -FeatureName 'NPAS' -DisplayName 'Network Policy Server' -IncludeManagementTools | Out-Null
+                $done = Install-WindowsFeatureWithTimeout -FeatureName 'NPAS' -DisplayName 'Network Policy Server' -IncludeManagementTools
+                if (-not $done.Success) { throw "the role wasn't installed. $($done.Error)" }
             }.GetNewClosure() `
             -Undo {
                 Uninstall-WindowsFeature -Name NPAS -ErrorAction SilentlyContinue | Out-Null
@@ -134,12 +134,7 @@ function Add-NPSRadiusClient {
         Push-DryRunStep -Label "Add RADIUS client '$capName' ($capAddress)" -Category "Network" -OneWay $false `
             -Params @{ Name = $capName; Address = $capAddress } `
             -Preflight { $true } `
-            -Apply {
-                # Secret lives only here, converted just for the netsh call.
-                $plain = ConvertFrom-NPSSecure -Secure $capSecure
-                [void](Invoke-NetshNps -NetshArgs @("add", "client", "name=$capName", "address=$capAddress", "state=enable", "sharedsecret=$plain"))
-                $plain = $null
-            }.GetNewClosure() `
+            -Apply { $null = New-NpsRadiusClient -Name $capName -Address $capAddress -SharedSecret (ConvertFrom-NPSSecure -Secure $capSecure) -ErrorAction Stop }.GetNewClosure() `
             -Undo {
                 [void](Invoke-NetshNps -NetshArgs @("delete", "client", "name=$capName"))
             }.GetNewClosure()
@@ -148,10 +143,8 @@ function Add-NPSRadiusClient {
         return
     }
 
-    $plain = ConvertFrom-NPSSecure -Secure $secure
-    $ok = Invoke-NetshNps -NetshArgs @("add", "client", "name=$name", "address=$address", "state=enable", "sharedsecret=$plain")
-    $plain = $null
-    if ($ok) {
+    try {
+        $null = New-NpsRadiusClient -Name $name -Address $address -SharedSecret (ConvertFrom-NPSSecure -Secure $secure) -ErrorAction Stop
         Write-OutputColor "  RADIUS client '$name' added." -color "Success"
         Add-SessionChange -Category "Network" -Description "Added RADIUS client '$name' ($address)"
         Add-UndoAction -Category "Network" -Description "Added RADIUS client '$name'" -UndoScript {
@@ -159,6 +152,9 @@ function Add-NPSRadiusClient {
             [void](Invoke-NetshNps -NetshArgs @("delete", "client", "name=$ClientName"))
         } -UndoParams @{ ClientName = $name }
         Clear-MenuCache
+    }
+    catch {
+        Write-OutputColor "  Couldn't add the RADIUS client: $($_.Exception.Message)" -color "Error"
     }
 }
 
@@ -181,21 +177,23 @@ function Export-NPSConfig {
     if (-not (Test-NPSRoleInstalled)) {
         Write-OutputColor "  Install the NPS role first." -color "Error"; return
     }
-    # An export can hold the RADIUS clients' secrets, so it goes where only administrators can read.
+    # An export holds the RADIUS clients' secrets, so it goes where only administrators can read.
     $dir = Get-RackStackSecureStateDir -Sub 'NPSBackups'
     if (-not $dir) { return }
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $file = Join-Path $dir "nps-config-$stamp.xml"
 
-    Write-OutputColor "  Include shared secrets in the export? (the file would then contain" -color "Warning"
-    Write-OutputColor "  RADIUS client secrets in clear text — keep it protected)." -color "Warning"
-    $pskAnswer = Read-Host "  Include secrets? [y/N]"
-    $exportPsk = if ("$pskAnswer".Trim().ToUpper() -eq "Y") { "YES" } else { "NO" }
+    # Windows only exports with the secrets: without exportPSK=YES it refuses
+    Write-OutputColor "  The file will hold the RADIUS clients' shared secrets in clear text." -color "Warning"
+    Write-OutputColor "  Only administrators can open it where it is. Keep it that way if you copy it." -color "Warning"
+    if (-not (Confirm-UserAction -Message "Export the configuration with its secrets?")) {
+        Write-OutputColor "  Cancelled." -color "Info"; return
+    }
 
-    if (Invoke-NetshNps -NetshArgs @("export", "filename=$file", "exportPSK=$exportPsk")) {
+    if (Invoke-NetshNps -NetshArgs @("export", "filename=$file", "exportPSK=YES")) {
         Write-OutputColor "  Exported NPS config to:" -color "Success"
-        Write-OutputColor "    $file  (secrets included: $exportPsk)" -color "Info"
-        Add-SessionChange -Category "Network" -Description "Exported NPS config (PSK=$exportPsk)"
+        Write-OutputColor "    $file" -color "Info"
+        Add-SessionChange -Category "Network" -Description "Exported NPS config with its shared secrets"
     }
 }
 
@@ -234,7 +232,8 @@ function Import-NPSConfig {
                 if (Test-Path -LiteralPath $capFile) { $true } else { "Import file '$capFile' not found" }
             }.GetNewClosure() `
             -Apply {
-                [void](Invoke-NetshNps -NetshArgs @("export", "filename=$capPre", "exportPSK=YES"))
+                # Without that copy there'd be nothing to go back to
+                if (-not (Invoke-NetshNps -NetshArgs @("export", "filename=$capPre", "exportPSK=YES"))) { return }
                 [void](Invoke-NetshNps -NetshArgs @("import", "filename=$capFile"))
             }.GetNewClosure() `
             -Undo {

@@ -467,6 +467,8 @@ function Invoke-RemoteServiceManager {
         }
         Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
 
+        if (Test-DryRunStop 'changing a service on another server' -Pause) { return }
+
         Write-OutputColor "" -color "Info"
         $svcAction = Read-Host "  Enter service name to start/stop/restart (or B to go back)"
         $navResult = Test-NavigationCommand -UserInput $svcAction
@@ -690,7 +692,7 @@ function Import-CompanyDefaults {
     }
 
     try {
-        $companyData = Get-Content -LiteralPath $CompanyFilePath -Raw | ConvertFrom-Json
+        $companyData = Get-Content -LiteralPath $CompanyFilePath -Raw | ConvertFrom-JsonText
         foreach ($prop in $companyData.PSObject.Properties) {
             if ($prop.Name -like "_*") { continue }  # Skip metadata fields
             # Skip only null/empty-string values — not a boolean $false (see the personal-merge
@@ -778,7 +780,7 @@ function Import-Defaults {
             $companyDefaultsResolved = $false
             if (Test-Path -LiteralPath $script:DefaultsPath) {
                 try {
-                    $existingDefaults = Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-Json
+                    $existingDefaults = Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-JsonText
                     if ($existingDefaults._companyDefaults) {
                         $matchingFile = $companyFiles | Where-Object { $_.Name -eq $existingDefaults._companyDefaults } | Select-Object -First 1
                         if ($matchingFile) {
@@ -791,8 +793,11 @@ function Import-Defaults {
                     Write-OutputColor "  Warning: Could not read $(Split-Path -Leaf $script:DefaultsPath) for company defaults: $_" -color "Warning"
                 }
             }
+            if (-not $companyDefaultsResolved -and ($script:NonInteractive -or $script:CLISilent)) {
+                Write-OutputColor "  Warning: There are several company defaults files, and none is used. Start RackStack without -Action once to choose one." -color "Warning"
+            }
             # If not auto-resolved, show picker
-            if (-not $companyDefaultsResolved) {
+            elseif (-not $companyDefaultsResolved) {
                 Write-OutputColor "  Multiple defaults files found." -color "Info"
                 $picked = Show-CompanyDefaultsPicker
                 if ($null -ne $picked -and $picked -ne "__skip__") {
@@ -810,7 +815,7 @@ function Import-Defaults {
     # Tier 3: Merge personal defaults from file if it exists
     if (Test-Path -LiteralPath $script:DefaultsPath) {
         try {
-            $fileDefaults = Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-Json
+            $fileDefaults = Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-JsonText
             foreach ($prop in $fileDefaults.PSObject.Properties) {
                 if ($prop.Name -like "_*") { continue }  # Skip metadata fields
                 # When company defaults are active, don't let personal defaults override agent config
@@ -1213,7 +1218,7 @@ function Import-Defaults {
     # Import custom VM templates and role templates from file (complex nested structures)
     if ((Test-Path -LiteralPath $script:DefaultsPath)) {
         try {
-            $fileData = Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-Json
+            $fileData = Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-JsonText
 
             # Import custom VM templates (merge with built-in StandardVMTemplates)
             if ($null -eq $script:BuiltInVMTemplates) {
@@ -1360,14 +1365,16 @@ function Import-Defaults {
         $script:LargeFileDownloadTimeoutSeconds = $script:Timeouts.LargeFileDownload
     }
 
-    # Apply CLI defaults (only when CLI flags weren't explicitly provided)
-    if ($null -ne $merged.CLIDefaults) {
+    # Apply CLI defaults to an action, unless the command line says something else. The menus don't use them.
+    if ($null -ne $merged.CLIDefaults -and $script:NonInteractive) {
         $cliDef = $merged.CLIDefaults
-        if ($cliDef.OutputFormat -and $script:CLIOutputFormat -eq 'Console' -and -not $OutputFormat) {
-            $script:CLIOutputFormat = "$($cliDef.OutputFormat)"
+        if ($cliDef.OutputFormat -in 'Console', 'JSON' -and 'OutputFormat' -notin $script:CLIGiven) {
+            $script:CLIOutputFormat = $cliDef.OutputFormat
+            if ($script:CLIOutputFormat -eq 'JSON') { $script:CLIQuiet = $true }
         }
-        if ($cliDef.DefaultTier -and $script:CLIProfile -eq 'Standard' -and -not $Tier) {
-            $script:CLIProfile = "$($cliDef.DefaultTier)"
+        # Three other actions use -Tier for a sub-command
+        if ($cliDef.DefaultTier -in 'Light', 'Standard', 'Aggressive' -and 'Tier' -notin $script:CLIGiven -and $script:CLIAction -in 'Cleanup', 'Debloat') {
+            $script:CLIProfile = $cliDef.DefaultTier
         }
         if ($cliDef.QuietMode -eq $true -and -not $script:CLIQuiet) {
             $script:CLIQuiet = $true
@@ -1457,7 +1464,7 @@ function Export-Defaults {
         try {
             $before = Get-Content -LiteralPath $TargetPath -Raw -ErrorAction Stop
             if (-not [string]::IsNullOrWhiteSpace($before)) {
-                foreach ($prop in (ConvertFrom-Json -InputObject $before -ErrorAction Stop).PSObject.Properties) {
+                foreach ($prop in ($before | ConvertFrom-JsonText).PSObject.Properties) {
                     if (-not $defaults.Contains($prop.Name)) { $defaults[$prop.Name] = $prop.Value }
                     elseif ($prop.Value -is [PSCustomObject] -and $defaults[$prop.Name] -is [System.Collections.IDictionary]) {
                         $defaults[$prop.Name] = Join-SettingsNotes -InFile $prop.Value -Values $defaults[$prop.Name]
@@ -2251,6 +2258,8 @@ function Show-FirstRunWizard {
 }
 
 function Remove-BatchVMs {
+    if (Test-DryRunStop 'removing VMs') { return }
+
     # List all VMs with checkbox-style selection
     $vms = Get-VM -ErrorAction SilentlyContinue
     if ($null -eq $vms) {
@@ -2419,7 +2428,7 @@ function Set-SMBServerSecurity {
         Push-DryRunStep -Label "Enforce SMB signing + encryption" -Category "Security" -OneWay $false `
             -Params @{ RequireSigning = $true; EncryptData = $true } `
             -Preflight { $true }.GetNewClosure() `
-            -Apply { Set-SmbServerConfiguration -RequireSecuritySignature $true -EncryptData $true -Force -ErrorAction SilentlyContinue }.GetNewClosure() `
+            -Apply { Set-SmbServerConfiguration -RequireSecuritySignature $true -EncryptData $true -Force -ErrorAction Stop }.GetNewClosure() `
             -Undo { Set-SmbServerConfiguration -RequireSecuritySignature $cs -EncryptData $ce -Force -ErrorAction SilentlyContinue }.GetNewClosure()
         Write-OutputColor "  Queued (Dry-Run): enforce SMB signing + encryption." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued SMB signing+encryption enforcement"
@@ -2471,18 +2480,26 @@ function Start-SmbSecurityCheck {
 
 # CLI: SmbEnforce — apply signing+encryption (headless applies; console is interactive).
 function Start-SmbEnforce {
+    # These two can't ask, so the action itself is the yes
+    $ask = -not ($script:CLISilent -or $script:CLIOutputFormat -eq 'JSON')
+    if ($ask) { Set-SMBServerSecurity }
+    else {
+        try { Set-SmbServerConfiguration -RequireSecuritySignature $true -EncryptData $true -Force -ErrorAction Stop }
+        catch { Write-OutputColor "  ERROR: Couldn't change the SMB server: $($_.Exception.Message)" -color "Error" }
+    }
+
+    $s = Get-SMBServerSecurityStatus
+    $ok = [bool]($s.RequireSecuritySignature -and $s.EncryptData)
     if ($script:CLIOutputFormat -eq 'JSON') {
-        $ok = $true
-        try { Set-SmbServerConfiguration -RequireSecuritySignature $true -EncryptData $true -Force -ErrorAction Stop } catch { $ok = $false }
-        $s = Get-SMBServerSecurityStatus
         Write-Output (@{
             Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SmbEnforce'
             Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME
             Success = $ok; RequireSigning = $s.RequireSecuritySignature; EncryptData = $s.EncryptData
         } | ConvertTo-Json)
-        return $ok
     }
-    Set-SMBServerSecurity
-    return $true
+    elseif (-not $ask) {
+        Write-OutputColor "  SMB signing required: $($s.RequireSecuritySignature)   SMB encryption required: $($s.EncryptData)" -color $(if ($ok) { "Success" } else { "Error" })
+    }
+    return $ok
 }
 #endregion

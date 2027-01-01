@@ -13,6 +13,8 @@ function Export-VMWizard {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'exporting a VM') { return }
+
     # Get list of VMs
     $vmParams = @{}
     if ($ComputerName) { $vmParams['ComputerName'] = $ComputerName }
@@ -326,6 +328,8 @@ function Import-VMWizard {
         [string]$ComputerName = $null,
         [System.Management.Automation.PSCredential]$Credential = $null
     )
+
+    if (Test-DryRunStop 'importing a VM') { return }
 
     # Note: ComputerName/Credential reserved for future remote import support
     $null = $ComputerName

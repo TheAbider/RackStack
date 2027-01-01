@@ -2,36 +2,101 @@
 
 ## v1.123.2
 
-A security fix, and a lot of things that work again. Update soon if people without administrator rights can sign in to your servers.
+Security fixes, and a lot of features that never worked. Update soon if people without administrator rights can sign in to your servers, or if you start RackStack from scripts.
 
 **Security**
 
 - **Installers and updates are in a folder that only administrators can open.** Until now they were in `C:\Temp` or `%TEMP%` between the check and the start. Somebody else who was signed in to the same server could have swapped a file in between. Now they're in `%ProgramData%\RackStack`, and RackStack looks at that folder again each time: who owns it, who has rights to it, and whether it's a link. If there's no safe folder, it stops. This covers Azure Arc, Windows Admin Center, your agents, both ways RackStack updates itself, and `Install-RackStack.ps1`.
-- **The script that removes RackStack after a restart is in there, too.** If it can't be scheduled, nothing is removed and the server doesn't restart.
+- **A typing mistake in a settings or batch file no longer puts its passwords into the log.** Windows PowerShell repeats the whole file in its error message, and RackStack logs what's on the screen. Now the message names the line and nothing else. If you've seen such an error, delete `C:\Temp\RackStackConfig_*.log`, or wait: logs go after 30 days.
+- **The script that removes RackStack after a restart is in the protected folder, too.** If it can't be scheduled, nothing is removed and the server doesn't restart.
 - **Exports with secrets don't end up in `C:\Temp` any more.** NPS, VPN, CIS, SIEM, and cluster exports stop if there's no safe folder.
+- **The secret of a new RADIUS client isn't on a command line any more.** If your servers log command lines (event 4688), look for `netsh nps add client` in their Security logs and change the secrets you find there.
 - **The one-line installer starts a `RackStack.exe` that's already there only if its hash is right.** It used to trust the version number.
 
-**Changed folders**
+**Different from before, so have a look at your scripts**
 
+- **Exit codes.** 18 actions always ended with `0`, whatever happened. They now end with `1` if something went wrong. `DriftCheck` ends with `1` if something differs, as the wiki always said, and `Remediate` if something couldn't be changed.
+- **JSON.** With `-OutputFormat JSON` there's only JSON on stdout. The boxes and status lines were in there as well, so nothing could read it. Those 18 actions had no JSON at all.
+- **Batch mode.** A step that can't be done, because there's no virtual switch for example, now counts as failed. It wasn't counted.
+- **If your batch file asks for an agent, it's now installed.** That never happened: it always said "already installed".
+- **`SmbEnforce` with `-Silent` or JSON** turns on signing and encryption. It did nothing and reported success.
 - `Install-RackStack.ps1` downloads to `C:\ProgramData\RackStack\program` instead of `C:\Temp\RackStack`. If your `rackstack.config.json` is still in the old folder, it tells you.
 - Group policy backups go to `%ProgramData%\RackStack\state\GPOBackups` unless you name another folder.
 
-**Works again**
+**Baselines and profiles**
+
+- **`Remediate` with a baseline turned Remote Desktop and WinRM off,** also where both were on when it was saved. With a file that `DriftCheck` printed, it gave every server the name of the one the file came from. If you can't reach a server any more since you ran it, look there first. Now it reads baselines the way they're written, and never takes a name from one.
+- **`DriftCheck` and `Remediate` with a profile.** One that was just saved could already differ from its own server: with a third DNS server, a second address, WinRM half set up, or no domain. And `Remediate` gave the address to the first network adapter it found. Now it's the one in the profile, or none.
+- **`Remediate` doesn't rename a cluster node,** and a role it leaves alone no longer counts as fixed.
+- **Comparing two baselines** also shows changed addresses and DNS servers now, and adapters, switches, and BitLocker drives that are gone.
+- **Load Configuration Profile** took any JSON file with a name in it for a profile.
+
+**Virtual machines**
+
+- **A VM made with VM Deployment had no network.** Its adapters were never connected to the switch, and the VLAN was never set, in any release. There was only a warning. If you've made VMs with it and didn't connect them yourself, [here's how](https://github.com/TheAbider/RackStack/wiki/Troubleshooting#network-adapter-attach-fails).
+- **VMs on a network share or on a host that needs other credentials** couldn't be made.
+- **Free space** was read from the drive of the computer RackStack runs on, also for a cluster's shared volume or another host. If that one was too full, a VM quietly got an empty disk instead of the sysprepped VHD.
+- **Two things are refused now,** because the VM or its disk ended up on the wrong computer: a cluster from a computer that isn't one of its nodes, and a sysprepped VHD for another host.
+
+**Numbers that were always 0, or wrong**
+
+RackStack asked Windows for things under names that don't exist, and PowerShell says nothing about that.
+
+- **Network adapter errors** were always 0, in the health check, the dashboard, the reports, and every action that shows them. Now they're counted, and dropped packets too, if there are many of them. So a score can go down although nothing has changed.
+- **MPIO.** The number of paths was the number of disks, or 0. `MPIOPathAudit` now has it for each disk.
+- **Uptime** was 0h in the EXE's menus.
+- **`SMBSessionAudit`** called every session stale that was a day old, even if somebody was working in it. Now it's one that nobody has used for a day.
+- **`UserAudit`** and the list of users didn't say which passwords never expire.
+- **Group policies count now.** The checks for the firewall and Remote Desktop only looked at the server's own settings, not at what a group policy makes of them. So the CIS scan failed healthy servers, and a score can change because of that, too.
+- Also right now: missed cycles in `ReplicaLagAudit`, paths in `iSCSIAudit`, portals in `NetMap`, start types in `PatchStatus`, limits in the QoS list, memory demand in `VMResourceWaste`, the VMs that don't fit into a NUMA node, the names of threats that Defender found, and the networks for live migration.
+
+**Dry-run mode**
+
+- **It changes nothing now.** More than a hundred menu entries changed the server even though the mode was on. Each of them now goes into the queue or stops and says so.
+- **The queue works in the EXE.** 27 of the 73 kinds of steps failed there when you applied them, and steps that need a restart didn't say so.
+- **A step that fails counts as failed.** About half of them could go wrong and still be "Applied". Now the queue stops there and undoes the steps before it.
+- `"DryRun": true` in `rackstack.config.json` was ignored.
+
+**Batch mode**
+
+- **`batch_config.json` next to the EXE.** It was never used, in any release.
+- **`-Action Batch`** often ended with exit code `1` after a clean run. With `-Silent`, a question about an earlier batch waited forever.
+- **Agents.** The step takes the installer for the site in the server's name, and only if there's exactly one and its hash is known. Otherwise it fails and says why. [Agent Management](https://github.com/TheAbider/RackStack/wiki/Agent-Management#batch-mode) has the details.
+- **`ValidateCluster`** names what's wrong with the cluster. It always said "0 issue(s) found".
+- **Remote Desktop.** If a group policy keeps it off, the step fails and says so, also in `Remediate`. It reported success.
+
+**Actions**
+
+- **Seven that the EXE refused, although they were in the list:** `NetMap`, `PolicyCheck`, `SLAReport`, `Validate`, `Readiness`, `BaselineDiff`, and `RotateExports`. They're in the [wiki](https://github.com/TheAbider/RackStack/wiki/CLI-Automation#readiness) now.
+- **`ScheduledExport`** made a task that could never start. Its sub-commands, and those of `Baseline` and `Alert`, were refused.
+- **`FleetScan`** came back empty, **`ServerScore`** was always F, and **`FleetReport`** counted critical servers as warnings, so its exit code said that all is well.
+- **`-OutputFile`** works with every action. It only worked with some, and saved the whole log.
+- **`CLIDefaults`** in the settings had no effect.
+- **In PowerShell,** `Invoke-RackStackAction -OutputFormat JSON` and `Get-RackStackActionList` never worked.
+- An action no longer deletes the session you saved in the menus or starts the setup wizard, and with `AutoUpdate` it's no longer lost to an update.
+
+**Also works again**
 
 - **The one-line installer.** It stopped at an invisible character at the start of the file, and after that at the version number. Please use the [new line](https://github.com/TheAbider/RackStack/wiki/CLI-Automation#bootstrap-installer). It also leaves your window open now.
 - **Nine features that never made their folder:** group policy backup, VM deployment, VM export, replica, copying VHDs, JEA, WSUS, NPS, and the Defender test.
+- **Always-On VPN.** RackStack thought that every server has the Remote Access role, so it never installed it. Logins couldn't go to a RADIUS server either, and the profiles for device tunnels lacked what Windows needs.
+- **Windows Admin Center.** Since version 2410, Microsoft's installer is an EXE and the service has another name. RackStack only knew the old ones, so it couldn't install it and didn't see it where it was.
+- **Exporting the NPS configuration.** Windows only does that with the shared secrets in it, but RackStack tried it without. Now it tells you and asks.
+- **Splunk's forwarder** couldn't read the files RackStack wrote for it, because it has had an account of its own since version 9.1. If you set it up with RackStack, do it again. For Windows Event Forwarding, RackStack now shows the step that the Security log needs.
+- **Domain controllers.** The functional levels Win2019 and Win2022 don't exist, so a promotion with one of them failed. They're gone. A queued promotion can be applied now.
 - **Clearing a disk with partitions on it.** It was always refused. A disk in a storage pool or with a cluster volume still is.
-- **Setting up a certificate authority.** It called itself until it failed.
-- **`-Action Validate` and `-Action BaselineDiff`.** The first one never found a baseline if there was only one, and both printed empty values.
-- **Saving settings.** It dropped ten sections and every note, also in the shared company file. Now all of it stays, and a file that can't be read isn't overwritten.
-- **Notes in the settings.** A `_comment` in the DNS presets or license keys was loaded as a preset or a Windows version.
-- **`"DryRun": true` in `rackstack.config.json`.** It was ignored.
+- **`AdditionalAgents`.** With other agents in your settings, Roles & Features shows which of them are on the server. Nothing led to that page.
+- **Giving the CD drive another letter,** and **setting up a certificate authority.**
+- **Starting as administrator from a folder with a space in its name.**
+- **Saving settings.** It dropped ten sections and every note, also in the shared company file. Now all of it stays, and a file that can't be read isn't overwritten. A `_comment` in the DNS presets or license keys is no longer loaded as a preset or a Windows version.
 - **`NetworkTestDnsTarget`, `NetworkTestHttpsTarget`, `SuffixesToStrip`, and the timeouts `WindowsUpdate`, `FeatureInstall`, and `LargeFileDownload`.** They had no effect. Eleven other timeouts never had any, so they're gone from the example.
-- Smaller ones: the domain join no longer warns about a missing agent that's there, questions show the name they're about, and the log of Windows Admin Center's installer is beside the installer.
+- Smaller ones: the domain join no longer warns about a missing agent that's there, questions show the name they're about, the help page has the right numbers, headings no longer say "DRIFT DETECTIOn", **Reset Network Stack** warns that fixed IP addresses are gone afterwards (not firewall rules), the log of Windows Admin Center's installer is beside the installer, and the CIS report no longer sends you to `Harden`, which only checks.
 
-The new `Tests/command-check.ps1` finds calls that can't work, and the tests for all of this run the code instead of reading it.
+**Tests**
 
-No module or CLI action changes (81 modules, 201 actions).
+All of this got through more than 5,000 tests, because they only searched the source for words. Four new scripts in `Tests` look closer: `start-check.ps1` starts RackStack with a stand-in for every command that changes something, `dryrun-check.ps1` follows every way from the menus to a change, `command-check.ps1` finds calls that can't work, and `names-check.ps1` compares every parameter and every field with the ones Windows has.
+
+81 modules and 201 actions, as before.
 
 ## v1.123.1
 

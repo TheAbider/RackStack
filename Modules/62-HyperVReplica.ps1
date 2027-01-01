@@ -226,8 +226,8 @@ function Enable-ReplicaServer {
         Write-OutputColor "  │$($lineStr.PadRight(72))│" -color "Info"
 
         $authType = $replicaConfig.AllowedAuthenticationType.ToString()
-        $httpEnabled = if ($authType -match 'Kerberos|Integrated') { "Port $($replicaConfig.HttpPort)" } else { "Disabled" }
-        $httpsEnabled = if ($authType -match 'Certificate|Integrated') { "Port $($replicaConfig.HttpsPort)" } else { "Disabled" }
+        $httpEnabled = if ($authType -match 'Kerberos|Integrated') { "Port $($replicaConfig.KerberosAuthenticationPort)" } else { "Disabled" }
+        $httpsEnabled = if ($authType -match 'Certificate|Integrated') { "Port $($replicaConfig.CertificateAuthenticationPort)" } else { "Disabled" }
         Write-OutputColor "  │$("  HTTP: $httpEnabled".PadRight(72))│" -color "Info"
         Write-OutputColor "  │$("  HTTPS: $httpsEnabled".PadRight(72))│" -color "Info"
         Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
@@ -1026,6 +1026,8 @@ function Start-TestFailover {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'a test failover') { return }
+
     # Get VMs with replication
     try {
         $replications = Get-VMReplication -ErrorAction Stop | Where-Object { $_.Mode -eq "Primary" -or $_.Mode -eq "Replica" }
@@ -1163,6 +1165,8 @@ function Start-PlannedFailover {
     Write-OutputColor "  ║$(("                        PLANNED FAILOVER").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'a planned failover') { return }
 
     # Get VMs with replication on this host
     try {
@@ -1342,6 +1346,8 @@ function Set-ReverseReplication {
     Write-OutputColor "  original primary becomes the new replica target." -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'reversing a replication') { return }
+
     # Get VMs that have been failed over
     try {
         $replications = Get-VMReplication -ErrorAction Stop | Where-Object {
@@ -1448,6 +1454,8 @@ function Remove-VMReplicationWizard {
     Write-OutputColor "  ║$(("                       REMOVE VM REPLICATION").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'removing a replication') { return }
 
     # Get VMs with replication
     try {

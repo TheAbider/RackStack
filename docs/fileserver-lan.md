@@ -2,7 +2,7 @@
 
 The simplest setup: a web server on your local network, over plain HTTP and without logins. It fits a single site or an air-gapped network.
 
-See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
+See [File Server Setup](FileServer-Setup.md) for how it fits together and the alternatives.
 
 ## Architecture
 

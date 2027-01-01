@@ -247,6 +247,7 @@ function New-SwitchEmbeddedTeam {
             }
         }
 
+        if (Test-DryRunStop 'replacing a switch that is already there') { return }
         if (-not (Confirm-UserAction -Message "`nRemove existing switch and create new SET?")) {
             Write-OutputColor "  Keeping existing configuration." -color "Info"
             return
@@ -717,6 +718,7 @@ function New-StandardVSwitch {
     $existing = Get-VMSwitch -Name $SwitchName -ErrorAction SilentlyContinue
     if ($existing) {
         Write-OutputColor "  A switch named '$SwitchName' already exists." -color "Warning"
+        if (Test-DryRunStop 'replacing a switch that is already there') { return }
         if (-not (Confirm-UserAction -Message "Remove it and create a new one?")) {
             return
         }
@@ -939,6 +941,8 @@ function Show-VirtualSwitches {
 function Remove-VirtualSwitch {
     Clear-Host
     Write-CenteredOutput "Remove Virtual Switch" -color "Info"
+
+    if (Test-DryRunStop 'removing a virtual switch') { return }
 
     if (-not (Test-HyperVReady)) {
         Write-OutputColor "" -color "Info"

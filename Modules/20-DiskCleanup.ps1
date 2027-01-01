@@ -79,6 +79,9 @@ function Start-DiskCleanup {
         $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
 
+        # Everything here deletes files, except the two analyses
+        if ($choice -match '^\d+$' -and $choice -notin '6', '13' -and (Test-DryRunStop 'cleaning up the disk' -Pause)) { continue }
+
         switch ($choice) {
             "1" {
                 if (Confirm-UserAction -Message "Clean temporary files?" -DefaultYes) { Invoke-QuickClean }

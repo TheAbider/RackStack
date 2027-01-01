@@ -1,6 +1,6 @@
 # Storage Manager
 
-The Storage Manager provides disk and volume management for Windows servers, plus Hyper-V host storage initialization. It is accessible from the **Storage & Clustering** menu.
+The Storage Manager provides disk and volume management for Windows servers, plus Hyper-V host storage initialization. It's under **Configure Server > Storage & Clustering > [1] Storage Manager**.
 
 ---
 
@@ -63,7 +63,7 @@ If you select a letter occupied by a CD/DVD drive, RackStack offers to automatic
 
 ## Host Storage Setup
 
-Host Storage Setup (`Initialize-HostStorage`) prepares a Hyper-V host's data drive for VM storage. This is accessed from the **Storage & Clustering** menu or runs as batch step 17 in HOST mode.
+Host Storage Setup (`Initialize-HostStorage`) prepares a Hyper-V host's data drive for VM storage. It's under **Deploy Virtual Machines > [7] Host Storage Setup**, and it's step 17 of batch mode for hosts.
 
 ### What It Does
 
@@ -83,13 +83,11 @@ D:\ISOs\                       # ISO image storage
 
 ### Dynamic Path Generation
 
-All storage paths are dynamically generated based on the selected drive letter. If you choose E: instead of D:, all paths update accordingly:
+All storage paths are dynamically generated based on the selected drive letter. If you choose E: instead of D:, they become:
 
-| Variable | Example (E: selected) |
-|----------|-----------------------|
-| `HostVMStoragePath` | `E:\Virtual Machines` |
-| `VHDCachePath` | `E:\Virtual Machines\_BaseImages` |
-| `HostISOPath` | `E:\ISOs` |
+- `HostVMStoragePath`: `E:\Virtual Machines`
+- `VHDCachePath`: `E:\Virtual Machines\_BaseImages`
+- `HostISOPath`: `E:\ISOs`
 
 You can also pre-configure storage paths in `rackstack.config.json`:
 
@@ -203,7 +201,7 @@ If `DefenderCommonVMPaths` is specified in `rackstack.config.json`, those paths 
 
 ### Interactive Defender Management
 
-From the **Configure Server** menu, **Defender Exclusions** provides:
+**Configure Server > Security & Access > [6] Defender Exclusions** can:
 
 - Add path and process exclusions manually
 - Bulk-add all recommended Hyper-V exclusions

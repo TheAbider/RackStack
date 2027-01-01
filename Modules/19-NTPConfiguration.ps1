@@ -103,6 +103,7 @@ function Set-NTPConfiguration {
                 }
             }
             "5" {
+                if (Test-DryRunStop 'setting the clock') { break }
                 Write-OutputColor "" -color "Info"
                 Write-OutputColor "  Forcing time synchronization..." -color "Info"
                 $result = w32tm /resync /force 2>&1
@@ -135,6 +136,8 @@ function Set-NTPServer {
         [string]$Server,
         [bool]$IsDomainType = $false
     )
+
+    if (Test-DryRunStop 'setting a time server') { return }
 
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Configuring NTP server: $Server" -color "Info"
@@ -397,8 +400,8 @@ function Set-NtpClockTamperProtection {
             -Params @{ CapSeconds = $CapSeconds } `
             -Preflight { Test-Path -Path $path }.GetNewClosure() `
             -Apply {
-                Set-ItemProperty -Path $path -Name MaxPosPhaseCorrection -Value $cap -Type DWord -ErrorAction SilentlyContinue
-                Set-ItemProperty -Path $path -Name MaxNegPhaseCorrection -Value $cap -Type DWord -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $path -Name MaxPosPhaseCorrection -Value $cap -Type DWord -ErrorAction Stop
+                Set-ItemProperty -Path $path -Name MaxNegPhaseCorrection -Value $cap -Type DWord -ErrorAction Stop
                 $null = w32tm /config /update 2>&1
                 Restart-Service w32time -Force -ErrorAction SilentlyContinue
             }.GetNewClosure() `
