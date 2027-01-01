@@ -1,6 +1,8 @@
 # Cluster Management
 
-RackStack provides cluster-aware operations for Windows Server Failover Clusters with Hyper-V. These features are accessible from the **Storage & Clustering** menu under **Cluster Operations**, **VM Checkpoints**, and **VM Export/Import**.
+RackStack has tools for failover clusters with Hyper-V. Those on this page are under **Configure Server > Operations**, **[1]** to **[4]**: checkpoints, export and import, the dashboard, and draining a node.
+
+Creating a cluster, shared volumes, live migration, and the witness are under **Configure Server > Storage & Clustering > [5] Cluster Management** (see [HA iSCSI with MPIO](Runbook-HA-iSCSI.md)).
 
 ---
 
@@ -87,7 +89,7 @@ Space usage is color-coded:
 
 ## VM Checkpoints
 
-VM Checkpoint Management provides full lifecycle control over Hyper-V checkpoints (snapshots). Access it from **Storage & Clustering > VM Checkpoints**.
+VM Checkpoint Management provides full lifecycle control over Hyper-V checkpoints (snapshots). It's under **Operations > [1] VM Checkpoint Management**.
 
 ### Operations
 
@@ -105,11 +107,8 @@ When creating a checkpoint, you choose:
 1. **Target VM**: Select from running or powered-off VMs
 2. **Checkpoint name**: Custom name or auto-generated timestamp (e.g., `Checkpoint_20260223_143052`)
 3. **Checkpoint type:**
-
-| Type | Description | Best For |
-|------|-------------|----------|
-| **Production** (Recommended) | Uses VSS for application-consistent state | Production VMs, databases |
-| **Standard** | Saves current memory state (faster) | Dev/test VMs, quick snapshots |
+   - **Production** (Recommended): Uses VSS for application-consistent state. For production VMs, databases
+   - **Standard**: Saves current memory state (faster). For dev/test VMs, quick snapshots
 
 ### Restoring Checkpoints
 
@@ -154,10 +153,8 @@ Imports a previously exported VM from a folder or `.vmcx` file.
 
 **Import modes:**
 
-| Mode | Description | Use Case |
-|------|-------------|----------|
-| **Copy** (Recommended) | Creates a new VM with a new unique ID, copies all files to the destination | Cloning VMs, importing from another host |
-| **Register** | Uses existing files in place, keeps the original VM ID | Reattaching a VM after host rebuild |
+- **Copy** (Recommended): Creates a new VM with a new unique ID, copies all files to the destination. For cloning VMs, importing from another host
+- **Register**: Uses existing files in place, keeps the original VM ID. For reattaching a VM after host rebuild
 
 **Features:**
 - Accepts a folder path or direct `.vmcx` file path
@@ -171,14 +168,12 @@ Imports a previously exported VM from a folder or `.vmcx` file.
 
 Several RackStack features are cluster-aware and adapt their behavior when running on a cluster node:
 
-| Feature | Cluster Behavior |
-|---------|-----------------|
-| **VM Deployment** | Can deploy to Cluster Shared Volumes instead of local storage |
-| **VHD Cache** | Uses `ClusterVHDCachePath` (e.g., `C:\ClusterStorage\Volume1\_BaseImages`) |
-| **ISO Storage** | Uses `ClusterISOPath` (e.g., `C:\ClusterStorage\Volume1\ISOs`) |
-| **Defender Exclusions** | Auto-adds CSV volume paths to exclusion list |
-| **Host Storage** | Detects CSV volumes and includes them in path generation |
-| **Config Export** | Includes cluster name, node states, and cluster membership in reports |
+- **VM Deployment**: Can deploy to Cluster Shared Volumes instead of local storage
+- **VHD Cache**: Uses `ClusterVHDCachePath` (e.g., `C:\ClusterStorage\Volume1\_BaseImages`)
+- **ISO Storage**: Uses `ClusterISOPath` (e.g., `C:\ClusterStorage\Volume1\ISOs`)
+- **Defender Exclusions**: Auto-adds CSV volume paths to exclusion list
+- **Host Storage**: Detects CSV volumes and includes them in path generation
+- **Config Export**: Includes cluster name, node states, and cluster membership in reports
 
 ### Storage Path Configuration
 
@@ -190,6 +185,18 @@ Configure cluster paths in `rackstack.config.json`:
     "ClusterVHDCachePath": "C:\\ClusterStorage\\Volume1\\_BaseImages"
 }
 ```
+
+---
+
+## Cluster CLI Actions
+
+| Action | Description |
+|--------|-------------|
+| `ClusterHealthScore` | Unified 0-100 cluster health score (nodes, resources, CSVs, quorum) |
+| `CSVSpaceAudit` | Cluster Shared Volume capacity with critical/warning thresholds |
+| `ClusterAudit` | Cluster nodes, resources, and groups inventory |
+| `ClusterQuorumAudit` | Quorum type, witness health, node vote weights |
+| `ClusterNetworkAudit` | Cluster network roles and partition events |
 
 ---
 

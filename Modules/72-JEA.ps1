@@ -73,7 +73,7 @@ function Initialize-JEAModule {
     $root = Get-JEAModuleRoot
     $rolesDir = Join-Path $root "RoleCapabilities"
     if (-not (Test-Path -LiteralPath $rolesDir)) {
-        $null = New-Item -LiteralPath $rolesDir -ItemType Directory -Force -ErrorAction Stop
+        $null = New-Item -Path $rolesDir -ItemType Directory -Force -ErrorAction Stop
     }
     $manifest = Join-Path $root "$(Get-JEAModuleName).psd1"
     if (-not (Test-Path -LiteralPath $manifest)) {
@@ -104,9 +104,9 @@ function Invoke-JEAEndpointBuild {
     # capability file, and removing one never orphans another.
     $psrc = Join-Path (Join-Path $root "RoleCapabilities") "$Endpoint.psrc"
     $configDir = Join-Path $root "SessionConfigs"
-    if (-not (Test-Path -LiteralPath $configDir)) { $null = New-Item -LiteralPath $configDir -ItemType Directory -Force -ErrorAction Stop }
+    if (-not (Test-Path -LiteralPath $configDir)) { $null = New-Item -Path $configDir -ItemType Directory -Force -ErrorAction Stop }
     $transcriptDir = Join-Path (Join-Path $root "Transcripts") $Endpoint
-    if (-not (Test-Path -LiteralPath $transcriptDir)) { $null = New-Item -LiteralPath $transcriptDir -ItemType Directory -Force -ErrorAction Stop }
+    if (-not (Test-Path -LiteralPath $transcriptDir)) { $null = New-Item -Path $transcriptDir -ItemType Directory -Force -ErrorAction Stop }
     $pssc = Join-Path $configDir "$Endpoint.pssc"
 
     New-PSRoleCapabilityFile -Path $psrc -VisibleCmdlets $VisibleCmdlets -ErrorAction Stop

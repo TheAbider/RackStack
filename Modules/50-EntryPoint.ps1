@@ -1,41 +1,29 @@
 ﻿#region ===== SCRIPT ENTRY POINT =====
-# Returns a path under %ProgramData%\<ToolName>\state, creating it with an
-# Administrators+SYSTEM-only DACL on first call. Use this for any persisted
-# state file whose contents will later influence elevated execution (batch
-# undo, CLI action history, replay payloads). The default $script:TempPath
-# (C:\Temp) inherits Users:CreateFiles from C:\ on a fresh Windows install,
-# which lets a non-admin pre-plant attacker-controlled state that the next
-# admin run will trust.
+# Returns %ProgramData%\<ToolName>\state, or the folder -Sub in it, which only Administrators and
+# SYSTEM can open; $null if that can't be had. It's for every file that later has a say in what
+# runs as administrator (batch undo, CLI action history, replay payloads) and for exports that
+# hold secrets. Callers stop on $null: the default $script:TempPath (C:\Temp) is no place for those, it inherits
+# Users:CreateFiles from C:\, so anyone who is signed in could put a file there first.
+# Get-ProtectedDirectory in 35-Utilities has the details.
 function Get-RackStackSecureStateDir {
-    $stateDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath 'state'
-    if (-not (Test-Path -LiteralPath $stateDir)) {
-        try {
-            $null = New-Item -Path $stateDir -ItemType Directory -Force -ErrorAction Stop
-            # Lock down ACL: Administrators + SYSTEM full control, inherit; no Users.
-            $acl = Get-Acl -LiteralPath $stateDir
-            $acl.SetAccessRuleProtection($true, $false)
-            $acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
-            $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-            $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            Set-Acl -LiteralPath $stateDir -AclObject $acl -ErrorAction SilentlyContinue
-        } catch {
-            # Best effort — if ProgramData write fails, return $null so callers can fall back.
-            return $null
-        }
-    }
-    return $stateDir
+    param([string]$Sub = '')
+    $subDir = if ($Sub) { "state\$Sub" } else { 'state' }
+    $dir = Get-ProtectedDirectory -SubDir $subDir
+    if (-not $dir -and $Sub) { Write-OutputColor "  Stopped: couldn't prepare the folder '$Sub' so that only administrators can open it." -color "Error" }
+    return $dir
 }
 
 # Defense-in-depth: refuse to load a state file whose ACL grants write to a
-# non-admin principal. Returns $true if the file is safe to load, $false if a
-# non-admin can write to it.
+# non-admin principal, or that belongs to one: an owner can change the rights
+# at any time. Returns $true if the file is safe to load.
 function Test-RackStackStateFileAcl {
     param([Parameter(Mandatory=$true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $true }
     try {
         $fileAcl = Get-Acl -LiteralPath $Path
+        # Administrators, SYSTEM, or the administrator who is running this.
+        $owner = $fileAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        if ($owner -notin @('S-1-5-32-544', 'S-1-5-18', [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) { return $false }
         foreach ($ace in $fileAcl.Access) {
             if ($ace.AccessControlType -ne 'Allow') { continue }
             $sid = $null
@@ -144,49 +132,68 @@ function Remove-OldTranscripts {
 }
 
 # Function to ensure the script is running with elevated privileges
+# Program and arguments that start RackStack again: the EXE itself, or powershell.exe with the script.
+# Start-Process in Windows PowerShell puts nothing in quotes, so a path with a space would arrive in pieces.
+function Get-RestartCommand {
+    param (
+        [string[]]$Arguments = @(),
+        [string]$Program = $script:ScriptPath
+    )
+
+    if (-not $Program -or -not (Test-Path -LiteralPath $Program)) { throw "RackStack can't find its own file, so it can't start again" }
+    if ($Program -notmatch '\.exe$') {
+        $Arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Program) + $Arguments
+        $Program = 'powershell.exe'
+    }
+    $command = @{ FilePath = $Program }
+    $words = foreach ($argument in $Arguments) {
+        # It would end the quoted value early, and the rest would run as administrator
+        if ($argument -match '"') { throw "there's a quote in $argument" }
+        # Backslashes right before the closing quote count as half
+        if ($argument -match '\s') { '"' + ($argument -replace '(\\+)$', '$1$1') + '"' } else { $argument }
+    }
+    # -ArgumentList refuses an empty text
+    if ($words) { $command.ArgumentList = $words -join ' ' }
+    return $command
+}
+
 function Assert-Elevation {
     if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")) {
+        if ($script:NonInteractive -and $script:CLIOutputFormat -eq 'JSON' -and -not $script:CLIOutputFile) {
+            [Console]::Error.WriteLine("ERROR: -OutputFormat JSON needs a console that runs as administrator. The result of a second one can't come back to this one.")
+            [Environment]::Exit(1)
+        }
         Write-RackStackError -Code "RS-1001"
         $elevationFailed = $false
         try {
-            # Use Start-Process with ArgumentList AS AN ARRAY, not a single string. The prior
-            # string-concat form passed the joined command line verbatim through to powershell.exe,
-            # which re-parses it — meaning a quote (`"`) inside $script:CLIConfig terminated the
-            # quoted argument early and let an attacker inject statements that ran at the
-            # elevated medium→high IL boundary after the UAC consent. Array form makes PowerShell
-            # call CommandLineToArgv-quote each element, blocking the injection class entirely.
-            # Also reject obvious injection metacharacters in -Config defensively.
+            # No way in for a second command through -Config: Get-RestartCommand refuses quotes, and these
+            # characters have no business in there either.
             if ($script:CLIConfig -and ($script:CLIConfig -match '["`;&|]')) {
                 Write-OutputColor "  Refusing to elevate: -Config value contains disallowed characters." -color "Error"
                 throw "Invalid -Config value (contains quote/semicolon/backtick/ampersand/pipe)"
             }
             $cliArgs = @()
             if ($script:CLIAction)  { $cliArgs += @('-Action', $script:CLIAction) }
-            if ($script:CLIProfile -ne 'Standard') { $cliArgs += @('-Tier', $script:CLIProfile) }
+            if ('Tier' -in $script:CLIGiven) { $cliArgs += @('-Tier', $script:CLIProfile) }
             if ($script:CLIConfig)  { $cliArgs += @('-Config', $script:CLIConfig) }
             if ($script:CLISilent)  { $cliArgs += '-Silent' }
             if ($script:CLIQuiet)   { $cliArgs += '-Quiet' }
-            if ($script:CLIOutputFormat -ne 'Console') { $cliArgs += @('-OutputFormat', $script:CLIOutputFormat) }
-            if ($PSCommandPath) {
-                # Script file: relaunch it under an elevated powershell.exe.
-                $elevateArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath) + $cliArgs
-                Start-Process powershell -ArgumentList $elevateArgs -Verb RunAs -ErrorAction Stop
-            }
-            else {
-                # Compiled EXE: $PSCommandPath is empty, so relaunch the executable itself.
-                # Its manifest already requests elevation; this path only runs when UAC is
-                # off or the caller bypassed the manifest. -ArgumentList rejects an empty
-                # array, so pass it only when there is something to forward.
-                $exePath = $script:ScriptPath
-                if (-not $exePath -or -not (Test-Path -LiteralPath $exePath)) { throw "Cannot locate the running executable to relaunch it elevated." }
-                if ($cliArgs.Count -gt 0) { Start-Process -FilePath $exePath -ArgumentList $cliArgs -Verb RunAs -ErrorAction Stop }
-                else { Start-Process -FilePath $exePath -Verb RunAs -ErrorAction Stop }
-            }
+            if ($script:CLIStream)  { $cliArgs += '-Stream' }
+            if ($script:CLIVersion) { $cliArgs += '-Version' }
+            if ($script:CLIListActions) { $cliArgs += '-ListActions' }
+            if ('OutputFormat' -in $script:CLIGiven) { $cliArgs += @('-OutputFormat', $script:CLIOutputFormat) }
+            # The new one starts in another folder
+            if ($script:CLIOutputFile) { $cliArgs += @('-OutputFile', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($script:CLIOutputFile)) }
+
+            # The EXE asks for administrator rights by itself, so it only gets here when UAC is off or
+            # something started it around its manifest.
+            $again = Get-RestartCommand -Arguments $cliArgs
+            Start-Process @again -Verb RunAs -ErrorAction Stop
         }
         catch {
             Write-OutputColor "  Failed to elevate: $_" -color "Error"
             Write-OutputColor "  Please right-click and 'Run as Administrator'." -color "Warning"
-            Read-Host "  Press Enter to exit"
+            if (-not $script:NonInteractive) { Read-Host "  Press Enter to exit" }
             $elevationFailed = $true
         }
         [Environment]::Exit($(if ($elevationFailed) { 1 } else { 0 }))
@@ -195,17 +202,144 @@ function Assert-Elevation {
         # Size and maximize console window before any output
         Initialize-ConsoleWindow
 
-        # Start transcript logging
-        $transcriptStarted = Start-ScriptTranscript
-        if ($transcriptStarted -and $script:TranscriptPath) {
-            Write-OutputColor "Transcript logging to: $($script:TranscriptPath)" -color "Debug"
+        # A plain start with batch_config.json next to the tool sets up the server from that, without the
+        # menus. Not any earlier: batch mode needs functions from modules that load after this one.
+        $batchFile = if ($script:ModuleRoot) { Join-Path $script:ModuleRoot "batch_config.json" }
+        if ($script:NonInteractive -or -not $batchFile -or -not (Test-Path -LiteralPath $batchFile)) { $batchFile = $null }
+        if ($batchFile) { $script:NonInteractive = $true }
+
+        if (-not $script:NonInteractive) {
+            # The menus are for people
+            $script:CLIOutputFormat = 'Console'
+            Start-Tool
+            return
         }
 
-        # Clean up old transcripts (older than 30 days)
-        Remove-OldTranscripts -DaysToKeep 30
+        # CLIDefaults can ask for JSON too, so the settings come first, and what loading them says has to wait
+        $said = @(Import-Defaults 3>&1 6>&1)
+        if ($script:CLIOutputFormat -eq 'JSON' -or $script:CLIOutputFile) {
+            # Nobody's screen to clear
+            function Clear-Host { }
+            & { $said; Start-Tool -BatchFile $batchFile } 3>&1 6>&1 | Write-CLIOutput
+        }
+        else {
+            $said | Write-CLIOutput
+            Start-Tool -BatchFile $batchFile
+        }
+    }
+}
 
-        Write-OutputColor "  Script is running with elevated privileges." -color "Success"
+# What's printed without the menus, on its way out. With -OutputFormat JSON, stdout gets the JSON and nothing
+# else, so a program can read it: text only goes to the transcript, and errors go to stderr (see
+# Write-OutputColor). -OutputFile gets the same as stdout, line by line, because most actions end the program.
+function Write-CLIOutput {
+    begin {
+        $json = $script:CLIOutputFormat -eq 'JSON'
+        $file = $null
+        if ($script:CLIOutputFile) {
+            try {
+                $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($script:CLIOutputFile)
+                # Text gets a BOM, because Windows PowerShell and Notepad guess wrong without one. JSON must not have one.
+                $file = New-Object System.IO.StreamWriter($path, $false, (New-Object System.Text.UTF8Encoding(-not $json)))
+                $file.AutoFlush = $true
+            }
+            catch {
+                # Before anything is done, because whoever asked for a file wouldn't get the result
+                $why = $_.Exception
+                while ($why.InnerException) { $why = $why.InnerException }
+                [Console]::Error.WriteLine("ERROR: Can't write to $($script:CLIOutputFile): $($why.Message)")
+                [Environment]::Exit(1)
+            }
+        }
+    }
+    process {
+        $text = $null
+        $color = $null
+        $newLine = $true
+        if ($_ -is [System.Management.Automation.InformationRecord]) {
+            $shown = $_.MessageData
+            if ($shown -isnot [System.Management.Automation.HostInformationMessage]) { return }
+            $text = "$($shown.Message)"
+            $newLine = -not $shown.NoNewLine
+            $color = $shown.ForegroundColor
+        }
+        elseif ($_ -is [System.Management.Automation.WarningRecord]) {
+            $text = "WARNING: $($_.Message)"
+            $color = 'Yellow'
+        }
 
+        if ($json) {
+            # Other programs' text can come along here too, such as "[SC] SUCCESS"
+            if ($null -eq $text -and $_ -is [string] -and $_ -match '^\s*(\{\s*["}]|\[\s*[\[\]{"])') {
+                # Nothing but ASCII, so it doesn't matter which code page the reader expects
+                $line = [regex]::Replace($_, '[^\x00-\x7F]', { '\u{0:x4}' -f [int][char]$args[0].Value })
+                $line
+                if ($file) { $file.WriteLine($line) }
+            }
+            return
+        }
+
+        if ($null -eq $text) {
+            $_
+            $text = if ($_ -is [string]) { $_ } else { ($_ | Out-String).TrimEnd() }
+        }
+        else {
+            # Not with Write-Host: the transcript already has this line
+            if ($null -ne $color) { [Console]::ForegroundColor = $color }
+            [Console]::Write($text)
+            [Console]::ResetColor()
+            if ($newLine) { [Console]::WriteLine() }
+        }
+        if ($file) { if ($newLine) { $file.WriteLine($text) } else { $file.Write($text) } }
+    }
+    end {
+        if ($file) { $file.Dispose() }
+    }
+}
+
+# Ends an action with the exit code that belongs to its result: 0 for $true, 1 for $false. The JSON of the
+# function that did the work comes through the same pipeline and goes on to stdout.
+function Exit-CLIAction {
+    begin {
+        $ok = $false
+        $hasJson = $false
+    }
+    process {
+        if ($_ -is [string]) { $_; $hasJson = $true }
+        else { $ok = [bool]$_ }
+    }
+    end {
+        if ($script:CLIOutputFormat -eq 'JSON' -and -not $hasJson) {
+            Write-Output (@{
+                Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = $script:CLIAction
+                Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Success = $ok
+            } | ConvertTo-Json)
+        }
+        [Environment]::Exit([int](-not $ok))
+    }
+}
+
+# What a start as administrator leads to: the steps of a batch file, an action, or the menus
+function Start-Tool {
+    param ([string]$BatchFile)
+
+    # This ends the program
+    if ($BatchFile) { Start-BatchFile -Path $BatchFile -Pause:(-not $script:CLISilent) }
+
+    # Start transcript logging
+    $transcriptStarted = Start-ScriptTranscript
+    if ($transcriptStarted -and $script:TranscriptPath) {
+        Write-OutputColor "Transcript logging to: $($script:TranscriptPath)" -color "Debug"
+    }
+
+    # Clean up old transcripts (older than 30 days)
+    Remove-OldTranscripts -DaysToKeep 30
+
+    Write-OutputColor "  Script is running with elevated privileges." -color "Success"
+
+    # Only for the menus: an action has its settings already, somebody else's saved session is none of its
+    # business, and an update would start RackStack again without it.
+    if (-not $script:NonInteractive) {
         # Check for session to restore (v2.8.0)
         $null = Restore-SessionState
 
@@ -225,239 +359,240 @@ function Assert-Elevation {
                 Write-OutputColor "  Auto-update failed: $($_.Exception.Message)" -color "Warning"
             }
         }
-
-        # CLI quick flags: -Version and -ListActions exit immediately
-        if ($script:CLIVersion) {
-            Write-Output "$($script:ToolFullName) v$($script:ScriptVersion)"
-            [Environment]::Exit(0)
-        }
-        if ($script:CLIListActions) {
-            $actionList = @(
-                @{ Action = 'Cleanup';          Description = 'Disk cleanup (Light/Standard/Aggressive)' }
-                @{ Action = 'Debloat';          Description = 'Remove bloatware and telemetry' }
-                @{ Action = 'HealthCheck';      Description = 'System health report' }
-                @{ Action = 'QuickScan';        Description = 'Health + disk + debloat analysis' }
-                @{ Action = 'Inventory';        Description = 'Server inventory for CMDB' }
-                @{ Action = 'DriftCheck';       Description = 'Configuration drift detection' }
-                @{ Action = 'Snapshot';         Description = 'Performance metric capture' }
-                @{ Action = 'Compliance';       Description = 'Unified health + readiness + drift report' }
-                @{ Action = 'Harden';           Description = 'CIS-lite security hardening audit' }
-                @{ Action = 'Remediate';        Description = 'Auto-fix drifted settings' }
-                @{ Action = 'Aggregate';        Description = 'Fleet-wide report aggregation' }
-                @{ Action = 'Compare';          Description = 'Side-by-side host comparison' }
-                @{ Action = 'Export';            Description = 'Comprehensive server profile export' }
-                @{ Action = 'Trend';            Description = 'Performance trend analysis' }
-                @{ Action = 'CertCheck';        Description = 'Certificate expiry audit' }
-                @{ Action = 'ReportHTML';       Description = 'Generate HTML reports' }
-                @{ Action = 'ListeningPorts';   Description = 'TCP listening port inventory' }
-                @{ Action = 'SoftwareList';     Description = 'Installed software audit' }
-                @{ Action = 'Uptime';           Description = 'Uptime + reboot history' }
-                @{ Action = 'ServiceAudit';     Description = 'Key service status audit' }
-                @{ Action = 'EventAudit';       Description = 'Critical/error event log summary' }
-                @{ Action = 'NetInfo';          Description = 'Network adapter configuration' }
-                @{ Action = 'ScheduledExport';  Description = 'Automated export scheduling' }
-                @{ Action = 'ValidateConfig';   Description = 'Batch config file validation' }
-                @{ Action = 'Watch';            Description = 'Threshold-based monitoring gate' }
-                @{ Action = 'Query';            Description = 'Search fleet export archive' }
-                @{ Action = 'Diff';             Description = 'Full-profile change detection' }
-                @{ Action = 'Baseline';         Description = 'Capture known-good profile' }
-                @{ Action = 'Alert';            Description = 'Webhook/email/event log alerting' }
-                @{ Action = 'FleetScan';        Description = 'Run any action across fleet via WinRM' }
-                @{ Action = 'PatchStatus';      Description = 'Patch currency + pending reboot' }
-                @{ Action = 'UserAudit';        Description = 'Local account security hygiene' }
-                @{ Action = 'FirewallAudit';    Description = 'Firewall profile + rule analysis' }
-                @{ Action = 'TaskAudit';        Description = 'Scheduled task health check' }
-                @{ Action = 'DiskAudit';        Description = 'Physical disk + volume utilization' }
-                @{ Action = 'TLSAudit';         Description = 'TLS/SSL protocol configuration' }
-                @{ Action = 'SMBAudit';         Description = 'SMB protocol + share security' }
-                @{ Action = 'DriverAudit';      Description = 'Driver signing audit' }
-                @{ Action = 'TimeAudit';        Description = 'NTP sync + time drift detection' }
-                @{ Action = 'BootAudit';        Description = 'Firmware + secure boot + reboot status' }
-                @{ Action = 'GPOAudit';         Description = 'Applied Group Policy inventory' }
-                @{ Action = 'MemoryAudit';      Description = 'RAM + DIMM + page file audit' }
-                @{ Action = 'ProcessAudit';     Description = 'Top CPU/memory + unsigned processes' }
-                @{ Action = 'BackupAudit';      Description = 'VSS writers + shadow copies + WSB' }
-                @{ Action = 'ShareAudit';       Description = 'SMB + NTFS share permissions' }
-                @{ Action = 'DNSAudit';         Description = 'DNS config + resolution tests' }
-                @{ Action = 'PowerAudit';       Description = 'Power plan + sleep configuration' }
-                @{ Action = 'RegistryAudit';    Description = 'Security hardening baseline' }
-                @{ Action = 'ProfileAudit';     Description = 'User profile size + staleness' }
-                @{ Action = 'HyperVAudit';      Description = 'VM inventory + checkpoints + replication' }
-                @{ Action = 'NetworkAudit';     Description = 'Adapter config + IP + routing' }
-                @{ Action = 'StorageAudit';     Description = 'Storage pools + virtual disks' }
-                @{ Action = 'FeatureAudit';     Description = 'Installed roles + features' }
-                @{ Action = 'AutoStartAudit';   Description = 'Registry Run keys + startup + services' }
-                @{ Action = 'BIOSAudit';        Description = 'BIOS/firmware + serial numbers' }
-                @{ Action = 'ClusterAudit';     Description = 'Failover cluster nodes + resources' }
-                @{ Action = 'AuditPolicyAudit'; Description = 'Windows security audit policies' }
-                @{ Action = 'EnvAudit';         Description = 'Environment variables + PATH analysis' }
-                @{ Action = 'CrashAudit';       Description = 'BSOD/crash dump history' }
-                @{ Action = 'LocalGroupAudit';  Description = 'Local groups + membership' }
-                @{ Action = 'WMIAudit';         Description = 'WMI repository health' }
-                @{ Action = 'TempAudit';        Description = 'Temp file + reclaimable space analysis' }
-                @{ Action = 'UpdatePolicyAudit'; Description = 'Windows Update policy + WSUS config' }
-                @{ Action = 'IISAudit';         Description = 'IIS sites + app pools' }
-                @{ Action = 'SSHAudit';         Description = 'OpenSSH server config + keys' }
-                @{ Action = 'BitLockerAudit';  Description = 'BitLocker encryption status' }
-                @{ Action = 'PrintAudit';      Description = 'Printer inventory + queue status' }
-                @{ Action = 'CredGuardAudit';  Description = 'Credential Guard + VBS + HVCI' }
-                @{ Action = 'PortAudit';       Description = 'Outbound connectivity tests' }
-                @{ Action = 'AntivirusAudit';  Description = 'Windows Defender + AV status' }
-                @{ Action = 'DotNetAudit';     Description = '.NET Framework + Runtime versions' }
-                @{ Action = 'RDPAudit';        Description = 'RDP config + active sessions' }
-                @{ Action = 'VPNAudit';        Description = 'VPN connections + RRAS status' }
-                @{ Action = 'HostsFileAudit'; Description = 'Hosts file entries + suspicious redirects' }
-                @{ Action = 'NetStatAudit';   Description = 'Established TCP connections' }
-                @{ Action = 'LicenseAudit';   Description = 'Windows activation + licensing' }
-                @{ Action = 'USBDeviceAudit'; Description = 'USB devices + storage policy' }
-                @{ Action = 'AppLockerAudit'; Description = 'AppLocker policy + rules' }
-                @{ Action = 'EventSubAudit';  Description = 'WMI event subscriptions (persistence)' }
-                @{ Action = 'HotfixAudit';    Description = 'Installed hotfix/KB inventory' }
-                @{ Action = 'SysInfoAudit';   Description = 'Comprehensive system snapshot' }
-                @{ Action = 'LogonAudit';     Description = 'Recent logons + failed attempts' }
-                @{ Action = 'ACLAudit';       Description = 'Critical folder permissions' }
-                @{ Action = 'RecoveryAudit';  Description = 'Restore points + recovery options' }
-                @{ Action = 'ServiceAccountAudit'; Description = 'Services with custom accounts' }
-                @{ Action = 'ProxyAudit';     Description = 'System/WinHTTP proxy config' }
-                @{ Action = 'PendingRebootAudit'; Description = 'Comprehensive reboot detection' }
-                @{ Action = 'PageFileAudit';  Description = 'Page file config + utilization' }
-                @{ Action = 'CPUAudit';       Description = 'CPU topology + utilization' }
-                @{ Action = 'DefenderExclusionAudit'; Description = 'Defender exclusion paths/processes' }
-                @{ Action = 'KerberosAudit';  Description = 'Kerberos tickets + config' }
-                @{ Action = 'DHCPAudit';      Description = 'DHCP client lease details' }
-                @{ Action = 'NUMAAudit';      Description = 'NUMA topology' }
-                @{ Action = 'SymlinkAudit';   Description = 'Symlinks in system directories' }
-                @{ Action = 'StartupScriptAudit'; Description = 'GPO startup/shutdown scripts' }
-                @{ Action = 'SecureChannelAudit'; Description = 'Domain secure channel health' }
-                @{ Action = 'ComObjectAudit'; Description = 'Non-system COM object persistence' }
-                @{ Action = 'FirewallLogAudit'; Description = 'Firewall log analysis + drops' }
-                @{ Action = 'ScheduledRebootAudit'; Description = 'Scheduled reboots + history' }
-                @{ Action = 'PowerShellAudit'; Description = 'PS exec policy + logging + CLM' }
-                @{ Action = 'RouteTableAudit'; Description = 'Full routing table' }
-                @{ Action = 'TokenPrivilegeAudit'; Description = 'Current process privileges' }
-                @{ Action = 'WindowsCapabilityAudit'; Description = 'Installed capabilities + RSAT' }
-                @{ Action = 'ARPTableAudit';  Description = 'ARP neighbor cache' }
-                @{ Action = 'LocaleAudit';    Description = 'Language + region + timezone' }
-                @{ Action = 'TaskHistoryAudit'; Description = 'Scheduled task run history' }
-                @{ Action = 'NTFSAudit';      Description = 'NTFS volume health + features' }
-                @{ Action = 'Win11Cleanup';    Description = 'Apply Windows 10-style UI tweaks (Win11/2025)' }
-                @{ Action = 'DarkMode';        Description = 'Set OS to dark theme' }
-                @{ Action = 'LightMode';       Description = 'Set OS to light theme' }
-                @{ Action = 'iSCSIAudit';      Description = 'iSCSI sessions, targets, MPIO paths' }
-                @{ Action = 'NICTeamAudit';    Description = 'SET/LBFO team health + member status' }
-                @{ Action = 'SMBSessionAudit'; Description = 'Active SMB sessions + open files' }
-                @{ Action = 'WindowsUpdateAudit'; Description = 'List pending updates (no install)' }
-                @{ Action = 'ClusterQuorumAudit'; Description = 'Cluster quorum config + witness health' }
-                @{ Action = 'S2DAudit';         Description = 'Storage Spaces Direct health + cache' }
-                @{ Action = 'VirtualSwitchAudit'; Description = 'Hyper-V virtual switch + vNIC audit' }
-                @{ Action = 'MPIOPathAudit';   Description = 'MPIO path health + load balance policy' }
-                @{ Action = 'ServiceRecoveryAudit'; Description = 'Service recovery actions audit' }
-                @{ Action = 'VMOvercommitAudit'; Description = 'Hyper-V CPU/RAM/storage overcommit ratios' }
-                @{ Action = 'DedupAudit';       Description = 'Dedup savings, job health, corruption' }
-                @{ Action = 'ClusterNetworkAudit'; Description = 'Cluster network roles + partition events' }
-                @{ Action = 'ReplicaLagAudit'; Description = 'Hyper-V Replica lag + missed cycles' }
-                @{ Action = 'HandleLeakAudit'; Description = 'Process handle/thread count anomalies' }
-                @{ Action = 'ShadowCopyAudit'; Description = 'VSS shadow copy schedule + storage audit' }
-                @{ Action = 'QoSPolicyAudit'; Description = 'Network QoS policies + bandwidth reservations' }
-                @{ Action = 'LiveMigrationAudit'; Description = 'Hyper-V live migration config + failures' }
-                @{ Action = 'DomainTrustAudit'; Description = 'AD trust relationships + secure channel' }
-                @{ Action = 'DiskLatencyAudit'; Description = 'Physical disk latency + queue lengths' }
-                @{ Action = 'NICOffloadAudit'; Description = 'NIC offload settings (RSS/VMQ/RDMA/RSC)' }
-                @{ Action = 'StorageTimeoutAudit'; Description = 'Disk timeout + iSCSI + MPIO retry settings' }
-                @{ Action = 'EventLogCapacityAudit'; Description = 'Event log sizes + retention + capacity warnings' }
-                @{ Action = 'TcpSettingsAudit'; Description = 'TCP auto-tuning + chimney + congestion + RSS global' }
-                @{ Action = 'WinRMAudit'; Description = 'WinRM listeners + auth + trusted hosts + HTTPS' }
-                @{ Action = 'ClusterHealthScore'; Description = 'Unified 0-100 cluster health score' }
-                @{ Action = 'VMInventoryExport'; Description = 'Full VM inventory with resources + state' }
-                @{ Action = 'VMSnapshotAudit'; Description = 'Checkpoint age, size, count per VM' }
-                @{ Action = 'StorageHealthScore'; Description = 'Unified 0-100 storage health score' }
-                @{ Action = 'CSVSpaceAudit'; Description = 'Cluster Shared Volume capacity + free space' }
-                @{ Action = 'SMBConnectionAudit'; Description = 'Active SMB sessions + open files + shares' }
-                @{ Action = 'VolumeLabelAudit'; Description = 'Volume labels + unlabeled drive detection' }
-                @{ Action = 'NICErrorAudit'; Description = 'Network adapter errors, resets, discards' }
-                @{ Action = 'VMResourceWaste'; Description = 'VMs with oversized RAM/CPU allocations' }
-                @{ Action = 'HealthDashboard'; Description = 'All-in-one health summary for monitoring' }
-                @{ Action = 'SCCMClientAudit'; Description = 'SCCM/MECM client health + cache + policy' }
-                @{ Action = 'SCOMAgentAudit'; Description = 'SCOM agent status + management groups' }
-                @{ Action = 'WACConnectivityAudit'; Description = 'Windows Admin Center readiness check' }
-                @{ Action = 'AzureADAudit'; Description = 'Azure AD / Entra ID join + Intune enrollment' }
-                @{ Action = 'ServerScore'; Description = 'Unified 0-100 server health + compliance score' }
-                @{ Action = 'FleetReport'; Description = 'Aggregate health reports from multiple servers' }
-                @{ Action = 'PasswordPolicy'; Description = 'Local password policy + lockout settings' }
-                @{ Action = 'FirewallRuleAudit'; Description = 'Firewall rule summary + overly permissive rules' }
-                @{ Action = 'GPResultAudit'; Description = 'Applied Group Policy results (computer + user)' }
-                @{ Action = 'DNSCacheAudit'; Description = 'DNS client cache entries + stale/suspicious records' }
-                @{ Action = 'InsecureServiceAudit'; Description = 'Unquoted service paths + non-system LocalSystem services' }
-                @{ Action = 'TPMAudit'; Description = 'TPM presence, version, readiness, and attestation' }
-                @{ Action = 'SecureBootAudit'; Description = 'UEFI Secure Boot status + boot mode' }
-                @{ Action = 'TimeSkewAudit'; Description = 'NTP sync accuracy + time source + skew detection' }
-                @{ Action = 'NetworkProfileAudit'; Description = 'Network profile (Domain/Private/Public) per adapter' }
-                @{ Action = 'NetMap';           Description = 'Network dependency inventory' }
-                @{ Action = 'PolicyCheck';     Description = 'Custom compliance policy validation' }
-                @{ Action = 'SLAReport';        Description = 'Uptime SLA compliance report' }
-                @{ Action = 'Validate';         Description = 'Pre/post change validation diff' }
-                @{ Action = 'Readiness';        Description = 'Pre-deployment readiness checklist' }
-                @{ Action = 'BaselineDiff';     Description = 'Compare two saved baselines' }
-                @{ Action = 'RotateExports';    Description = 'Prune old export files by retention count' }
-                @{ Action = 'SelfTest';         Description = 'Tool self-diagnostic (modules, version, defaults, FileServer)' }
-                @{ Action = 'CheckForUpdate';   Description = 'Compare running version to latest GitHub release (exit 2 if newer)' }
-                @{ Action = 'UpdateSelf';       Description = 'In-place upgrade of the installed EXE (SHA256-verified, atomic swap)' }
-                @{ Action = 'Rollback';         Description = 'Restore the previous version from the .old backup after UpdateSelf' }
-                @{ Action = 'ScheduleUpdateCheck'; Description = 'Register a weekly scheduled task that runs CheckForUpdate and writes JSON to disk' }
-                @{ Action = 'ExportLogs';       Description = 'Bundle transcripts + session state + env snapshot into a support zip' }
-                @{ Action = 'Dashboard';        Description = 'Serve HealthDashboard as HTML + JSON via HttpListener (default 127.0.0.1:8080)' }
-                @{ Action = 'History';          Description = 'Show the last N CLI invocations (rolling log of 50 entries)' }
-                @{ Action = 'Replay';           Description = 'Re-run a prior invocation by index (1 = most recent; see History)' }
-                @{ Action = 'AzureArcEnroll';   Description = 'Onboard this server to Azure Arc (service-principal auth; config from rackstack.config.json AzureArc)' }
-                @{ Action = 'DefenderEndpointOnboard'; Description = 'Onboard this server to Microsoft Defender for Endpoint (runs the onboarding .cmd from rackstack.config.json DefenderEndpoint)' }
-                @{ Action = 'WSUSSetup';        Description = 'Install + post-install + default-configure the WSUS update server (config from rackstack.config.json WSUS)' }
-                @{ Action = 'ADCSSetup';        Description = 'Install the AD CS role (CA configuration is interactive-only — it needs a typed confirmation)' }
-                @{ Action = 'StorageMigrationSetup'; Description = 'Install the Storage Migration Service orchestrator role (+proxy if StorageMigration.InstallProxy is set)' }
-                @{ Action = 'GPOBackup';        Description = 'Back up all GPOs (+reports +manifest) to -Config <folder> (default: <TempPath>\GPOBackups)' }
-                @{ Action = 'GPODrift';         Description = 'Compare live GPOs against a baseline backup folder given in -Config <folder>' }
-                @{ Action = 'JEAList';          Description = 'List the registered JEA (Just Enough Administration) constrained endpoints on this host' }
-                @{ Action = 'NPSSetup';         Description = 'Install the Network Policy Server (NPAS / RADIUS) role' }
-                @{ Action = 'AlwaysOnVPNSetup'; Description = 'Install the Remote Access role and configure RRAS as a VPN server' }
-                @{ Action = 'CISScan';          Description = 'Read-only CIS Windows Server L1 benchmark scan (scored subset; HTML + JSON report)' }
-                @{ Action = 'SIEMSetup';        Description = 'Configure SIEM log forwarding (WEF / Splunk / Winlogbeat); interactive, JSON-aware status' }
-                @{ Action = 'SIEMStatus';       Description = 'Show SIEM log-forwarder readiness (WEF / WinRM / agents / Arc)' }
-                @{ Action = 'WACSetup';         Description = 'Install + configure the Windows Admin Center gateway (verified MSI, port, certificate)' }
-                @{ Action = 'WACStatus';        Description = 'Show Windows Admin Center gateway status (service, port, listening)' }
-                @{ Action = 'VHDXEncryptionAudit'; Description = 'Read-only: report whether each VM virtual disk sits on a BitLocker-protected volume' }
-                @{ Action = 'ADRecycleBin';     Description = 'Show AD Recycle Bin status (JSON) or enable it interactively (irreversible)' }
-                @{ Action = 'ClusterValidationReport'; Description = 'Run a non-disruptive failover-cluster validation and archive the HTML report (JSON-aware)' }
-                @{ Action = 'SmbSecurityCheck'; Description = 'Read-only: report SMB server signing/encryption posture (JSON-aware)' }
-                @{ Action = 'SmbEnforce';       Description = 'Enforce SMB server signing + encryption (reversible)' }
-                @{ Action = 'PrintServerAudit'; Description = 'Read-only: report print-spooler posture, queue depth, orphaned ports + unused drivers (JSON-aware)' }
-                @{ Action = 'NtpHardeningAudit'; Description = 'Read-only: report W32Time clock-tamper posture (phase-correction limits, auth mode) (JSON-aware)' }
-                @{ Action = 'CertBindingAudit'; Description = 'Read-only: report RDP/WinRM listener certificate bindings + expiry (JSON-aware)' }
-                @{ Action = 'DFSAudit';         Description = 'Read-only: report DFS namespace/replication role state, namespaces + replication groups (JSON-aware)' }
-                @{ Action = 'RDSAudit';         Description = 'Read-only: report RDS role state + licensing mode/servers (JSON-aware)' }
-                @{ Action = 'Batch';            Description = 'JSON-driven full configuration' }
-            )
-            if ($script:CLIOutputFormat -eq 'JSON') {
-                Write-Output ($actionList | ConvertTo-Json -Depth 10)
-            } else {
-                Write-OutputColor "  $($script:ToolFullName) v$($script:ScriptVersion) - Available Actions ($(@($actionList).Count))" -color "Info"
-                Write-OutputColor "" -color "Info"
-                foreach ($a in $actionList) {
-                    Write-OutputColor "  $($a.Action.PadRight(22)) $($a.Description)" -color "Info"
-                }
-            }
-            [Environment]::Exit(0)
-        }
-
-        # CLI headless mode: dispatch action instead of interactive menu
-        if ($script:HeadlessMode) {
-            Invoke-CLIAction
-        }
-        else {
-            Start-Show-Mainmenu
-        }
-
-        # Stop transcript when done
-        Stop-ScriptTranscript
     }
+
+    # CLI quick flags: -Version and -ListActions exit immediately
+    if ($script:CLIVersion) {
+        if ($script:CLIOutputFormat -eq 'JSON') { Write-Output (@{ Tool = $script:ToolFullName; Version = $script:ScriptVersion } | ConvertTo-Json) }
+        else { Write-Output "$($script:ToolFullName) v$($script:ScriptVersion)" }
+        [Environment]::Exit(0)
+    }
+    if ($script:CLIListActions) {
+        $actionList = @(
+            @{ Action = 'Cleanup';          Description = 'Disk cleanup (Light/Standard/Aggressive)' }
+            @{ Action = 'Debloat';          Description = 'Remove bloatware and telemetry' }
+            @{ Action = 'HealthCheck';      Description = 'System health report' }
+            @{ Action = 'QuickScan';        Description = 'Health + disk + debloat analysis' }
+            @{ Action = 'Inventory';        Description = 'Server inventory for CMDB' }
+            @{ Action = 'DriftCheck';       Description = 'Configuration drift detection' }
+            @{ Action = 'Snapshot';         Description = 'Performance metric capture' }
+            @{ Action = 'Compliance';       Description = 'Unified health + readiness + drift report' }
+            @{ Action = 'Harden';           Description = 'CIS-lite security hardening audit' }
+            @{ Action = 'Remediate';        Description = 'Auto-fix drifted settings' }
+            @{ Action = 'Aggregate';        Description = 'Fleet-wide report aggregation' }
+            @{ Action = 'Compare';          Description = 'Side-by-side host comparison' }
+            @{ Action = 'Export';            Description = 'Comprehensive server profile export' }
+            @{ Action = 'Trend';            Description = 'Performance trend analysis' }
+            @{ Action = 'CertCheck';        Description = 'Certificate expiry audit' }
+            @{ Action = 'ReportHTML';       Description = 'Generate HTML reports' }
+            @{ Action = 'ListeningPorts';   Description = 'TCP listening port inventory' }
+            @{ Action = 'SoftwareList';     Description = 'Installed software audit' }
+            @{ Action = 'Uptime';           Description = 'Uptime + reboot history' }
+            @{ Action = 'ServiceAudit';     Description = 'Key service status audit' }
+            @{ Action = 'EventAudit';       Description = 'Critical/error event log summary' }
+            @{ Action = 'NetInfo';          Description = 'Network adapter configuration' }
+            @{ Action = 'ScheduledExport';  Description = 'Automated export scheduling' }
+            @{ Action = 'ValidateConfig';   Description = 'Batch config file validation' }
+            @{ Action = 'Watch';            Description = 'Threshold-based monitoring gate' }
+            @{ Action = 'Query';            Description = 'Search fleet export archive' }
+            @{ Action = 'Diff';             Description = 'Full-profile change detection' }
+            @{ Action = 'Baseline';         Description = 'Capture known-good profile' }
+            @{ Action = 'Alert';            Description = 'Webhook/email/event log alerting' }
+            @{ Action = 'FleetScan';        Description = 'Run any action across fleet via WinRM' }
+            @{ Action = 'PatchStatus';      Description = 'Patch currency + pending reboot' }
+            @{ Action = 'UserAudit';        Description = 'Local account security hygiene' }
+            @{ Action = 'FirewallAudit';    Description = 'Firewall profile + rule analysis' }
+            @{ Action = 'TaskAudit';        Description = 'Scheduled task health check' }
+            @{ Action = 'DiskAudit';        Description = 'Physical disk + volume utilization' }
+            @{ Action = 'TLSAudit';         Description = 'TLS/SSL protocol configuration' }
+            @{ Action = 'SMBAudit';         Description = 'SMB protocol + share security' }
+            @{ Action = 'DriverAudit';      Description = 'Driver signing audit' }
+            @{ Action = 'TimeAudit';        Description = 'NTP sync + time drift detection' }
+            @{ Action = 'BootAudit';        Description = 'Firmware + secure boot + reboot status' }
+            @{ Action = 'GPOAudit';         Description = 'Applied Group Policy inventory' }
+            @{ Action = 'MemoryAudit';      Description = 'RAM + DIMM + page file audit' }
+            @{ Action = 'ProcessAudit';     Description = 'Top CPU/memory + unsigned processes' }
+            @{ Action = 'BackupAudit';      Description = 'VSS writers + shadow copies + WSB' }
+            @{ Action = 'ShareAudit';       Description = 'SMB + NTFS share permissions' }
+            @{ Action = 'DNSAudit';         Description = 'DNS config + resolution tests' }
+            @{ Action = 'PowerAudit';       Description = 'Power plan + sleep configuration' }
+            @{ Action = 'RegistryAudit';    Description = 'Security hardening baseline' }
+            @{ Action = 'ProfileAudit';     Description = 'User profile size + staleness' }
+            @{ Action = 'HyperVAudit';      Description = 'VM inventory + checkpoints + replication' }
+            @{ Action = 'NetworkAudit';     Description = 'Adapter config + IP + routing' }
+            @{ Action = 'StorageAudit';     Description = 'Storage pools + virtual disks' }
+            @{ Action = 'FeatureAudit';     Description = 'Installed roles + features' }
+            @{ Action = 'AutoStartAudit';   Description = 'Registry Run keys + startup + services' }
+            @{ Action = 'BIOSAudit';        Description = 'BIOS/firmware + serial numbers' }
+            @{ Action = 'ClusterAudit';     Description = 'Failover cluster nodes + resources' }
+            @{ Action = 'AuditPolicyAudit'; Description = 'Windows security audit policies' }
+            @{ Action = 'EnvAudit';         Description = 'Environment variables + PATH analysis' }
+            @{ Action = 'CrashAudit';       Description = 'BSOD/crash dump history' }
+            @{ Action = 'LocalGroupAudit';  Description = 'Local groups + membership' }
+            @{ Action = 'WMIAudit';         Description = 'WMI repository health' }
+            @{ Action = 'TempAudit';        Description = 'Temp file + reclaimable space analysis' }
+            @{ Action = 'UpdatePolicyAudit'; Description = 'Windows Update policy + WSUS config' }
+            @{ Action = 'IISAudit';         Description = 'IIS sites + app pools' }
+            @{ Action = 'SSHAudit';         Description = 'OpenSSH server config + keys' }
+            @{ Action = 'BitLockerAudit';  Description = 'BitLocker encryption status' }
+            @{ Action = 'PrintAudit';      Description = 'Printer inventory + queue status' }
+            @{ Action = 'CredGuardAudit';  Description = 'Credential Guard + VBS + HVCI' }
+            @{ Action = 'PortAudit';       Description = 'Outbound connectivity tests' }
+            @{ Action = 'AntivirusAudit';  Description = 'Windows Defender + AV status' }
+            @{ Action = 'DotNetAudit';     Description = '.NET Framework + Runtime versions' }
+            @{ Action = 'RDPAudit';        Description = 'RDP config + active sessions' }
+            @{ Action = 'VPNAudit';        Description = 'VPN connections + RRAS status' }
+            @{ Action = 'HostsFileAudit'; Description = 'Hosts file entries + suspicious redirects' }
+            @{ Action = 'NetStatAudit';   Description = 'Established TCP connections' }
+            @{ Action = 'LicenseAudit';   Description = 'Windows activation + licensing' }
+            @{ Action = 'USBDeviceAudit'; Description = 'USB devices + storage policy' }
+            @{ Action = 'AppLockerAudit'; Description = 'AppLocker policy + rules' }
+            @{ Action = 'EventSubAudit';  Description = 'WMI event subscriptions (persistence)' }
+            @{ Action = 'HotfixAudit';    Description = 'Installed hotfix/KB inventory' }
+            @{ Action = 'SysInfoAudit';   Description = 'Comprehensive system snapshot' }
+            @{ Action = 'LogonAudit';     Description = 'Recent logons + failed attempts' }
+            @{ Action = 'ACLAudit';       Description = 'Critical folder permissions' }
+            @{ Action = 'RecoveryAudit';  Description = 'Restore points + recovery options' }
+            @{ Action = 'ServiceAccountAudit'; Description = 'Services with custom accounts' }
+            @{ Action = 'ProxyAudit';     Description = 'System/WinHTTP proxy config' }
+            @{ Action = 'PendingRebootAudit'; Description = 'Comprehensive reboot detection' }
+            @{ Action = 'PageFileAudit';  Description = 'Page file config + utilization' }
+            @{ Action = 'CPUAudit';       Description = 'CPU topology + utilization' }
+            @{ Action = 'DefenderExclusionAudit'; Description = 'Defender exclusion paths/processes' }
+            @{ Action = 'KerberosAudit';  Description = 'Kerberos tickets + config' }
+            @{ Action = 'DHCPAudit';      Description = 'DHCP client lease details' }
+            @{ Action = 'NUMAAudit';      Description = 'NUMA topology' }
+            @{ Action = 'SymlinkAudit';   Description = 'Symlinks in system directories' }
+            @{ Action = 'StartupScriptAudit'; Description = 'GPO startup/shutdown scripts' }
+            @{ Action = 'SecureChannelAudit'; Description = 'Domain secure channel health' }
+            @{ Action = 'ComObjectAudit'; Description = 'Non-system COM object persistence' }
+            @{ Action = 'FirewallLogAudit'; Description = 'Firewall log analysis + drops' }
+            @{ Action = 'ScheduledRebootAudit'; Description = 'Scheduled reboots + history' }
+            @{ Action = 'PowerShellAudit'; Description = 'PS exec policy + logging + CLM' }
+            @{ Action = 'RouteTableAudit'; Description = 'Full routing table' }
+            @{ Action = 'TokenPrivilegeAudit'; Description = 'Current process privileges' }
+            @{ Action = 'WindowsCapabilityAudit'; Description = 'Installed capabilities + RSAT' }
+            @{ Action = 'ARPTableAudit';  Description = 'ARP neighbor cache' }
+            @{ Action = 'LocaleAudit';    Description = 'Language + region + timezone' }
+            @{ Action = 'TaskHistoryAudit'; Description = 'Scheduled task run history' }
+            @{ Action = 'NTFSAudit';      Description = 'NTFS volume health + features' }
+            @{ Action = 'Win11Cleanup';    Description = 'Apply Windows 10-style UI tweaks (Win11/2025)' }
+            @{ Action = 'DarkMode';        Description = 'Set OS to dark theme' }
+            @{ Action = 'LightMode';       Description = 'Set OS to light theme' }
+            @{ Action = 'iSCSIAudit';      Description = 'iSCSI sessions, targets, MPIO paths' }
+            @{ Action = 'NICTeamAudit';    Description = 'SET/LBFO team health + member status' }
+            @{ Action = 'SMBSessionAudit'; Description = 'Active SMB sessions + open files' }
+            @{ Action = 'WindowsUpdateAudit'; Description = 'List pending updates (no install)' }
+            @{ Action = 'ClusterQuorumAudit'; Description = 'Cluster quorum config + witness health' }
+            @{ Action = 'S2DAudit';         Description = 'Storage Spaces Direct health + cache' }
+            @{ Action = 'VirtualSwitchAudit'; Description = 'Hyper-V virtual switch + vNIC audit' }
+            @{ Action = 'MPIOPathAudit';   Description = 'MPIO path health + load balance policy' }
+            @{ Action = 'ServiceRecoveryAudit'; Description = 'Service recovery actions audit' }
+            @{ Action = 'VMOvercommitAudit'; Description = 'Hyper-V CPU/RAM/storage overcommit ratios' }
+            @{ Action = 'DedupAudit';       Description = 'Dedup savings, job health, corruption' }
+            @{ Action = 'ClusterNetworkAudit'; Description = 'Cluster network roles + partition events' }
+            @{ Action = 'ReplicaLagAudit'; Description = 'Hyper-V Replica lag + missed cycles' }
+            @{ Action = 'HandleLeakAudit'; Description = 'Process handle/thread count anomalies' }
+            @{ Action = 'ShadowCopyAudit'; Description = 'VSS shadow copy schedule + storage audit' }
+            @{ Action = 'QoSPolicyAudit'; Description = 'Network QoS policies + bandwidth reservations' }
+            @{ Action = 'LiveMigrationAudit'; Description = 'Hyper-V live migration config + failures' }
+            @{ Action = 'DomainTrustAudit'; Description = 'AD trust relationships + secure channel' }
+            @{ Action = 'DiskLatencyAudit'; Description = 'Physical disk latency + queue lengths' }
+            @{ Action = 'NICOffloadAudit'; Description = 'NIC offload settings (RSS/VMQ/RDMA/RSC)' }
+            @{ Action = 'StorageTimeoutAudit'; Description = 'Disk timeout + iSCSI + MPIO retry settings' }
+            @{ Action = 'EventLogCapacityAudit'; Description = 'Event log sizes + retention + capacity warnings' }
+            @{ Action = 'TcpSettingsAudit'; Description = 'TCP auto-tuning + chimney + congestion + RSS global' }
+            @{ Action = 'WinRMAudit'; Description = 'WinRM listeners + auth + trusted hosts + HTTPS' }
+            @{ Action = 'ClusterHealthScore'; Description = 'Unified 0-100 cluster health score' }
+            @{ Action = 'VMInventoryExport'; Description = 'Full VM inventory with resources + state' }
+            @{ Action = 'VMSnapshotAudit'; Description = 'Checkpoint age, size, count per VM' }
+            @{ Action = 'StorageHealthScore'; Description = 'Unified 0-100 storage health score' }
+            @{ Action = 'CSVSpaceAudit'; Description = 'Cluster Shared Volume capacity + free space' }
+            @{ Action = 'SMBConnectionAudit'; Description = 'Active SMB sessions + open files + shares' }
+            @{ Action = 'VolumeLabelAudit'; Description = 'Volume labels + unlabeled drive detection' }
+            @{ Action = 'NICErrorAudit'; Description = 'Network adapter errors and dropped packets' }
+            @{ Action = 'VMResourceWaste'; Description = 'VMs with oversized RAM/CPU allocations' }
+            @{ Action = 'HealthDashboard'; Description = 'All-in-one health summary for monitoring' }
+            @{ Action = 'SCCMClientAudit'; Description = 'SCCM/MECM client health + cache + policy' }
+            @{ Action = 'SCOMAgentAudit'; Description = 'SCOM agent status + management groups' }
+            @{ Action = 'WACConnectivityAudit'; Description = 'Windows Admin Center readiness check' }
+            @{ Action = 'AzureADAudit'; Description = 'Azure AD / Entra ID join + Intune enrollment' }
+            @{ Action = 'ServerScore'; Description = 'Unified 0-100 server health + compliance score' }
+            @{ Action = 'FleetReport'; Description = 'Aggregate health reports from multiple servers' }
+            @{ Action = 'PasswordPolicy'; Description = 'Local password policy + lockout settings' }
+            @{ Action = 'FirewallRuleAudit'; Description = 'Firewall rule summary + overly permissive rules' }
+            @{ Action = 'GPResultAudit'; Description = 'Applied Group Policy results (computer + user)' }
+            @{ Action = 'DNSCacheAudit'; Description = 'DNS client cache entries + stale/suspicious records' }
+            @{ Action = 'InsecureServiceAudit'; Description = 'Unquoted service paths + non-system LocalSystem services' }
+            @{ Action = 'TPMAudit'; Description = 'TPM presence, version, readiness, and attestation' }
+            @{ Action = 'SecureBootAudit'; Description = 'UEFI Secure Boot status + boot mode' }
+            @{ Action = 'TimeSkewAudit'; Description = 'NTP sync accuracy + time source + skew detection' }
+            @{ Action = 'NetworkProfileAudit'; Description = 'Network profile (Domain/Private/Public) per adapter' }
+            @{ Action = 'NetMap';           Description = 'What this server talks to: DNS, gateways, domain controllers, time, iSCSI, SMB' }
+            @{ Action = 'PolicyCheck';     Description = 'Check the server against your own rules in -Config <policy.json>' }
+            @{ Action = 'SLAReport';        Description = 'Uptime in percent and every outage, for the last -Config <days> (30)' }
+            @{ Action = 'Validate';         Description = 'What a change changed: -Config pre before it, -Config post after it' }
+            @{ Action = 'Readiness';        Description = 'Pre-deployment readiness checklist' }
+            @{ Action = 'BaselineDiff';     Description = 'Compare two drift baselines: -Config <old.json>,<new.json>' }
+            @{ Action = 'RotateExports';    Description = 'Delete old exports: -Config <folder>,<how many to keep of each server>' }
+            @{ Action = 'SelfTest';         Description = 'Tool self-diagnostic (modules, version, defaults, FileServer)' }
+            @{ Action = 'CheckForUpdate';   Description = 'Compare running version to latest GitHub release (exit 2 if newer)' }
+            @{ Action = 'UpdateSelf';       Description = 'In-place upgrade of the installed EXE (SHA256-verified, atomic swap)' }
+            @{ Action = 'Rollback';         Description = 'Restore the previous version from the .old backup after UpdateSelf' }
+            @{ Action = 'ScheduleUpdateCheck'; Description = 'Register a weekly scheduled task that runs CheckForUpdate and writes JSON to disk' }
+            @{ Action = 'ExportLogs';       Description = 'Bundle transcripts + session state + env snapshot into a support zip' }
+            @{ Action = 'Dashboard';        Description = 'Serve HealthDashboard as HTML + JSON via HttpListener (default 127.0.0.1:8080)' }
+            @{ Action = 'History';          Description = 'Show the last N CLI invocations (rolling log of 50 entries)' }
+            @{ Action = 'Replay';           Description = 'Re-run a prior invocation by index (1 = most recent; see History)' }
+            @{ Action = 'AzureArcEnroll';   Description = 'Onboard this server to Azure Arc (service-principal auth; config from rackstack.config.json AzureArc)' }
+            @{ Action = 'DefenderEndpointOnboard'; Description = 'Onboard this server to Microsoft Defender for Endpoint (runs the onboarding .cmd from rackstack.config.json DefenderEndpoint)' }
+            @{ Action = 'WSUSSetup';        Description = 'Install + post-install + default-configure the WSUS update server (config from rackstack.config.json WSUS)' }
+            @{ Action = 'ADCSSetup';        Description = 'Install the AD CS role (CA configuration is interactive-only, because it needs a typed confirmation)' }
+            @{ Action = 'StorageMigrationSetup'; Description = 'Install the Storage Migration Service orchestrator role (+proxy if StorageMigration.InstallProxy is set)' }
+            @{ Action = 'GPOBackup';        Description = 'Back up all GPOs (+reports +manifest) to -Config <folder> (default: %ProgramData%\RackStack\state\GPOBackups)' }
+            @{ Action = 'GPODrift';         Description = 'Compare live GPOs against a baseline backup folder given in -Config <folder>' }
+            @{ Action = 'JEAList';          Description = 'List the registered JEA (Just Enough Administration) constrained endpoints on this host' }
+            @{ Action = 'NPSSetup';         Description = 'Install the Network Policy Server (NPAS / RADIUS) role' }
+            @{ Action = 'AlwaysOnVPNSetup'; Description = 'Install the Remote Access role and configure RRAS as a VPN server' }
+            @{ Action = 'CISScan';          Description = 'Read-only CIS Windows Server L1 benchmark scan (scored subset; HTML report)' }
+            @{ Action = 'SIEMSetup';        Description = 'Configure SIEM log forwarding (WEF / Splunk / Winlogbeat); interactive, JSON-aware status' }
+            @{ Action = 'SIEMStatus';       Description = 'Show SIEM log-forwarder readiness (WEF / WinRM / agents / Arc)' }
+            @{ Action = 'WACSetup';         Description = 'Install + configure the Windows Admin Center gateway (verified installer, port, certificate)' }
+            @{ Action = 'WACStatus';        Description = 'Show Windows Admin Center gateway status (service, port, listening)' }
+            @{ Action = 'VHDXEncryptionAudit'; Description = 'Read-only: report whether each VM virtual disk sits on a BitLocker-protected volume' }
+            @{ Action = 'ADRecycleBin';     Description = 'Show AD Recycle Bin status (JSON) or enable it interactively (irreversible)' }
+            @{ Action = 'ClusterValidationReport'; Description = 'Run a non-disruptive failover-cluster validation and archive the HTML report (JSON-aware)' }
+            @{ Action = 'SmbSecurityCheck'; Description = 'Read-only: report SMB server signing/encryption posture (JSON-aware)' }
+            @{ Action = 'SmbEnforce';       Description = 'Enforce SMB server signing + encryption (reversible)' }
+            @{ Action = 'PrintServerAudit'; Description = 'Read-only: report print-spooler posture, queue depth, orphaned ports + unused drivers (JSON-aware)' }
+            @{ Action = 'NtpHardeningAudit'; Description = 'Read-only: report W32Time clock-tamper posture (phase-correction limits, auth mode) (JSON-aware)' }
+            @{ Action = 'CertBindingAudit'; Description = 'Read-only: report RDP/WinRM listener certificate bindings + expiry (JSON-aware)' }
+            @{ Action = 'DFSAudit';         Description = 'Read-only: report DFS namespace/replication role state, namespaces + replication groups (JSON-aware)' }
+            @{ Action = 'RDSAudit';         Description = 'Read-only: report RDS role state + licensing mode/servers (JSON-aware)' }
+            @{ Action = 'Batch';            Description = 'JSON-driven full configuration' }
+        )
+        if ($script:CLIOutputFormat -eq 'JSON') {
+            Write-Output ($actionList | ConvertTo-Json -Depth 10)
+        } else {
+            Write-OutputColor "  $($script:ToolFullName) v$($script:ScriptVersion) - Available Actions ($(@($actionList).Count))" -color "Info"
+            Write-OutputColor "" -color "Info"
+            foreach ($a in $actionList) {
+                Write-OutputColor "  $($a.Action.PadRight(22)) $($a.Description)" -color "Info"
+            }
+        }
+        [Environment]::Exit(0)
+    }
+
+    # CLI headless mode: dispatch action instead of interactive menu
+    if ($script:HeadlessMode) {
+        Invoke-CLIAction
+    }
+    else {
+        Start-Show-Mainmenu
+    }
+
+    # Stop transcript when done
+    Stop-ScriptTranscript
 }
 
 # Append an entry to the rolling CLI action history log. Keeps the last 50 entries.
@@ -519,7 +654,7 @@ function Invoke-CLIAction {
         Write-OutputColor "  Action:  $($script:CLIAction)" -color "Info"
         Write-OutputColor "  Profile: $($script:CLIProfile)" -color "Info"
         if ($script:CLISilent) {
-            Write-OutputColor "  Mode:    Silent (prompts auto-confirmed)" -color "Info"
+            Write-OutputColor "  Mode:    Silent (asks nothing)" -color "Info"
         }
         if ($script:CLIOutputFormat -eq 'JSON') {
             Write-OutputColor "  Output: JSON" -color "Info"
@@ -662,7 +797,7 @@ function Invoke-CLIAction {
                     if ($null -ne $svc -and $svc.Status -eq 'Running') {
                         $sessions = @(Get-IscsiSession -ErrorAction SilentlyContinue)
                         foreach ($sess in $sessions) {
-                            $iscsiList += @{ Target = "$($sess.TargetNodeAddress)"; Address = "$($sess.TargetAddress)" }
+                            $iscsiList += @{ Target = "$($sess.TargetNodeAddress)"; Address = @(Get-iSCSISessionPortal $sess) -join ', ' }
                         }
                     }
                 } catch { }
@@ -736,53 +871,34 @@ function Invoke-CLIAction {
             }
         }
         'SLAReport' {
-            $periodDays = if ($script:CLIConfig -and $script:CLIConfig -match '^\d+$') { [int]$script:CLIConfig } else { 30 }
+            $periodDays = if ($script:CLIConfig) { $script:CLIConfig -as [int] } else { 30 }
+            if ($periodDays -lt 1) {
+                Write-OutputColor "  ERROR: -Config has to be a number of days, such as 90." -color "Error"
+                [Environment]::Exit(1)
+            }
             Write-OutputColor "  Calculating SLA report for last $periodDays days..." -color "Info"
             Write-OutputColor "" -color "Info"
 
             try {
                 $now = Get-Date
                 $periodStart = $now.AddDays(-$periodDays)
-                $totalMinutes = $periodDays * 24 * 60
+                $oldestEvent = Get-WinEvent -LogName System -Oldest -MaxEvents 1 -ErrorAction Stop
+                if ($oldestEvent.TimeCreated -gt $periodStart) {
+                    $periodStart = $oldestEvent.TimeCreated
+                    Write-OutputColor "  The event log only goes back to $($periodStart.ToString('yyyy-MM-dd HH:mm')), so the report starts there." -color "Warning"
+                    Write-OutputColor "" -color "Info"
+                }
+                $totalMinutes = ($now - $periodStart).TotalMinutes
 
-                # Collect all reboot events in period
-                $allReboots = [System.Collections.Generic.List[object]]::new()
-                try {
-                    $plannedEvents = @(Get-WinEvent -FilterHashtable @{ LogName = "System"; Id = 1074; StartTime = $periodStart } -ErrorAction SilentlyContinue)
-                    foreach ($e in $plannedEvents) { $null = $allReboots.Add(@{ Time = $e.TimeCreated; Type = "Planned" }) }
-                } catch { }
-                try {
-                    $unexpectedEvents = @(Get-WinEvent -FilterHashtable @{ LogName = "System"; Id = 6008; StartTime = $periodStart } -ErrorAction SilentlyContinue)
-                    foreach ($e in $unexpectedEvents) { $null = $allReboots.Add(@{ Time = $e.TimeCreated; Type = "Unexpected" }) }
-                } catch { }
-                try {
-                    $startupEvents = @(Get-WinEvent -FilterHashtable @{ LogName = "System"; Id = 6005; StartTime = $periodStart } -ErrorAction SilentlyContinue)
-                } catch { $startupEvents = @() }
-
-                # Calculate downtime: pair shutdowns with next startup
-                $sortedReboots = @($allReboots | Sort-Object { $_.Time })
-                $sortedStartups = @($startupEvents | Sort-Object TimeCreated)
+                $incidents = @(Get-ServerOutage -From $periodStart)
                 $totalDowntimeMinutes = 0
-                $incidents = [System.Collections.Generic.List[object]]::new()
                 $longestOutage = 0
-
-                foreach ($reboot in $sortedReboots) {
-                    $nextStartup = $sortedStartups | Where-Object { $_.TimeCreated -gt $reboot.Time } | Select-Object -First 1
-                    $downMinutes = if ($nextStartup) {
-                        [math]::Round(($nextStartup.TimeCreated - $reboot.Time).TotalMinutes, 1)
-                    } else { 15 }  # Assume 15 min if no startup event found
-                    if ($downMinutes -gt 480) { $downMinutes = 15 }  # Cap at 8h — likely stale event
-                    $totalDowntimeMinutes += $downMinutes
-                    if ($downMinutes -gt $longestOutage) { $longestOutage = $downMinutes }
-                    $null = $incidents.Add(@{
-                        Time = $reboot.Time.ToString("yyyy-MM-dd HH:mm")
-                        Type = $reboot.Type
-                        DowntimeMinutes = $downMinutes
-                    })
+                foreach ($incident in $incidents) {
+                    $totalDowntimeMinutes += $incident.DowntimeMinutes
+                    if ($incident.DowntimeMinutes -gt $longestOutage) { $longestOutage = $incident.DowntimeMinutes }
                 }
 
-                $uptimeMinutes = $totalMinutes - $totalDowntimeMinutes
-                $uptimePct = if ($totalMinutes -gt 0) { [math]::Round(($uptimeMinutes / $totalMinutes) * 100, 3) } else { 100 }
+                $uptimePct = [math]::Round(($totalMinutes - $totalDowntimeMinutes) / $totalMinutes * 100, 3)
                 $downtimeHours = [math]::Round($totalDowntimeMinutes / 60, 1)
                 $longestHours = [math]::Round($longestOutage / 60, 1)
 
@@ -798,12 +914,12 @@ function Invoke-CLIAction {
                 Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
 
                 # SLA thresholds
-                $slaTargets = @(@{Target="99.9%"; MaxDown=43.2}, @{Target="99.5%"; MaxDown=216}, @{Target="99.0%"; MaxDown=432})
+                $slaTargets = @(foreach ($percent in "99.9", "99.5", "99.0") { @{ Target = "$percent%"; MaxDown = $totalMinutes * (100 - [double]$percent) / 100 } })
                 foreach ($sla in $slaTargets) {
                     $met = $totalDowntimeMinutes -le $sla.MaxDown
                     $tag = if ($met) { "PASS" } else { "FAIL" }
                     $color = if ($met) { "Success" } else { "Error" }
-                    Write-OutputColor "  │$("  SLA $($sla.Target): [$tag] (max $([math]::Round($sla.MaxDown / 60, 1))h downtime/month)".PadRight(72))│" -color $color
+                    Write-OutputColor "  │$("  SLA $($sla.Target): [$tag] (max $([math]::Round($sla.MaxDown / 60, 1))h downtime in this period)".PadRight(72))│" -color $color
                 }
                 Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
 
@@ -820,14 +936,14 @@ function Invoke-CLIAction {
                     $jsonResult = @{
                         Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'SLAReport'
                         Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME
-                        PeriodDays = $periodDays; UptimePercent = $uptimePct
+                        PeriodDays = $periodDays; From = $periodStart.ToString("yyyy-MM-ddTHH:mm:ss"); UptimePercent = $uptimePct
                         TotalDowntimeHours = $downtimeHours; LongestOutageHours = $longestHours
                         IncidentCount = $incidents.Count; UnexpectedCount = @($incidents | Where-Object { $_.Type -eq "Unexpected" }).Count
                         Incidents = @($incidents)
                         SLACompliance = @{
-                            "99.9" = $totalDowntimeMinutes -le 43.2
-                            "99.5" = $totalDowntimeMinutes -le 216
-                            "99.0" = $totalDowntimeMinutes -le 432
+                            "99.9" = $totalDowntimeMinutes -le $slaTargets[0].MaxDown
+                            "99.5" = $totalDowntimeMinutes -le $slaTargets[1].MaxDown
+                            "99.0" = $totalDowntimeMinutes -le $slaTargets[2].MaxDown
                         }
                     }
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
@@ -839,7 +955,7 @@ function Invoke-CLIAction {
         }
         'Validate' {
             if (-not $script:CLIConfig) {
-                Write-OutputColor "  ERROR: -Action Validate requires -Config 'pre|post|diff'" -color "Error"
+                Write-OutputColor "  ERROR: -Action Validate requires -Config pre or -Config post" -color "Error"
                 Write-OutputColor "  Usage:" -color "Info"
                 Write-OutputColor "    Step 1: RackStack.exe -Action Validate -Config pre" -color "Info"
                 Write-OutputColor "    Step 2: (make your changes)" -color "Info"
@@ -856,9 +972,17 @@ function Invoke-CLIAction {
                 'pre' {
                     Write-OutputColor "  Capturing pre-change baseline..." -color "Info"
                     try {
-                        Save-DriftBaseline -BaselinePath $preFile -Description "Pre-change validation snapshot"
+                        if (-not (Save-DriftBaseline -BaselinePath $preFile -Description "Pre-change validation snapshot")) { throw "the baseline could not be written" }
                         Write-OutputColor "  Pre-change baseline saved." -color "Success"
                         Write-OutputColor "  Now make your changes, then run: -Action Validate -Config post" -color "Info"
+                        if ($script:CLIOutputFormat -eq 'JSON') {
+                            $jsonResult = @{
+                                Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'Validate'
+                                Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME
+                                Mode = 'pre'; BaselinePath = $preFile
+                            }
+                            Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
+                        }
                     } catch {
                         Write-OutputColor "  Failed to save pre-change baseline: $_" -color "Error"
                         [Environment]::Exit(1)
@@ -871,20 +995,21 @@ function Invoke-CLIAction {
                     }
                     Write-OutputColor "  Capturing post-change baseline..." -color "Info"
                     try {
-                        Save-DriftBaseline -BaselinePath $postFile -Description "Post-change validation snapshot"
+                        if (-not (Save-DriftBaseline -BaselinePath $postFile -Description "Post-change validation snapshot")) { throw "the baseline could not be written" }
                         Write-OutputColor "  Post-change baseline saved. Comparing..." -color "Info"
                         Write-OutputColor "" -color "Info"
 
                         $diffResult = Compare-DriftHistory -Baseline1Path $preFile -Baseline2Path $postFile
+                        if ($null -eq $diffResult) { throw "the two baselines could not be compared" }
                         if ($diffResult.HasChanges) {
                             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
                             Write-OutputColor "  │$("  CHANGE VALIDATION: $(@($diffResult.Changes).Count) change(s) detected".PadRight(72))│" -color "Warning"
                             Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
                             foreach ($change in $diffResult.Changes) {
-                                $chgLine = "  [$($change.Category)] $($change.Setting)"
+                                $chgLine = "  $($change.Setting)"
                                 if ($chgLine.Length -gt 72) { $chgLine = $chgLine.Substring(0, 69) + "..." }
                                 Write-OutputColor "  │$($chgLine.PadRight(72))│" -color "Warning"
-                                $valLine = "    $($change.OldValue) -> $($change.NewValue)"
+                                $valLine = "    $($change.Before) -> $($change.After)"
                                 if ($valLine.Length -gt 72) { $valLine = $valLine.Substring(0, 69) + "..." }
                                 Write-OutputColor "  │$($valLine.PadRight(72))│" -color "Info"
                             }
@@ -918,14 +1043,14 @@ function Invoke-CLIAction {
             Write-OutputColor "" -color "Info"
             try {
                 $checks = Get-ReadinessChecks
-                $passCount = @($checks | Where-Object { $_.Status -eq 'Pass' }).Count
+                $passCount = @($checks | Where-Object { $_.Status -eq 'OK' }).Count
                 $failCount = @($checks | Where-Object { $_.Status -eq 'Fail' }).Count
                 $warnCount = @($checks | Where-Object { $_.Status -eq 'Warn' }).Count
                 $totalCount = @($checks).Count
 
                 foreach ($chk in $checks) {
-                    $color = switch ($chk.Status) { 'Pass' { 'Success' } 'Fail' { 'Error' } 'Warn' { 'Warning' } default { 'Info' } }
-                    $tag = switch ($chk.Status) { 'Pass' { 'OK  ' } 'Fail' { 'FAIL' } 'Warn' { 'WARN' } default { '    ' } }
+                    $color = switch ($chk.Status) { 'OK' { 'Success' } 'Fail' { 'Error' } 'Warn' { 'Warning' } default { 'Info' } }
+                    $tag = switch ($chk.Status) { 'OK' { 'OK  ' } 'Fail' { 'FAIL' } 'Warn' { 'WARN' } default { '    ' } }
                     Write-OutputColor "  [$tag] $($chk.Name): $($chk.Value)" -color $color
                 }
                 Write-OutputColor "" -color "Info"
@@ -962,10 +1087,11 @@ function Invoke-CLIAction {
             if (-not (Test-Path -LiteralPath $path2)) { Write-OutputColor "  ERROR: File not found: $path2" -color "Error"; [Environment]::Exit(1) }
             try {
                 $diffResult = Compare-DriftHistory -Baseline1Path $path1 -Baseline2Path $path2
+                if ($null -eq $diffResult) { throw "the two files could not be compared" }
                 if ($diffResult.HasChanges) {
                     Write-OutputColor "  Changes detected between baselines:" -color "Warning"
                     foreach ($change in $diffResult.Changes) {
-                        Write-OutputColor "  [$($change.Category)] $($change.Setting): $($change.OldValue) -> $($change.NewValue)" -color "Warning"
+                        Write-OutputColor "  $($change.Setting): $($change.Before) -> $($change.After)" -color "Warning"
                     }
                 } else {
                     Write-OutputColor "  No differences found between baselines." -color "Success"
@@ -993,7 +1119,8 @@ function Invoke-CLIAction {
             }
             $parts = $script:CLIConfig -split ','
             $exportDir = $parts[0].Trim().Trim('"')
-            $keepCount = if ($parts.Count -ge 2 -and $parts[1].Trim() -match '^\d+$') { [int]$parts[1].Trim() } else { 30 }
+            $keepCount = if ($parts.Count -ge 2) { $parts[1].Trim() -as [int] } else { 30 }
+            if ($keepCount -lt 1) { Write-OutputColor "  ERROR: How many to keep has to be a number from 1 up, not '$($parts[1].Trim())'." -color "Error"; [Environment]::Exit(1) }
             if (-not (Test-Path -LiteralPath $exportDir)) { Write-OutputColor "  ERROR: Directory not found: $exportDir" -color "Error"; [Environment]::Exit(1) }
             try {
                 $rotResult = Invoke-ExportRotation -OutputDir $exportDir -KeepCount $keepCount
@@ -1029,7 +1156,7 @@ function Invoke-CLIAction {
             $installedRegKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
             if (-not (Test-Path -LiteralPath $installedRegKey)) {
                 Write-OutputColor "  UpdateSelf requires a prior -Install. Current version is not registered under Programs and Features." -color "Error"
-                Write-OutputColor "  Install with:  irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1 | iex" -color "Info"
+                Write-OutputColor "  Install with:  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1) -replace '^\uFEFF')) -Install" -color "Info"
                 [Environment]::Exit(1)
             }
             $installProps = Get-ItemProperty -Path $installedRegKey -ErrorAction SilentlyContinue
@@ -1077,16 +1204,16 @@ function Invoke-CLIAction {
                     if ($m.Success) { $expectedHash = $m.Groups[1].Value.ToLower() }
                 }
 
-                $stageDir = Join-Path $env:TEMP "RackStackUpdate_$([guid]::NewGuid().ToString('N').Substring(0,8))"
-                New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
-                $stageExe = Join-Path $stageDir 'RackStack.exe'
+                # Downloaded and checked where only administrators can write, so nobody can swap it in between.
+                $stageExe = New-ProtectedFilePath -SubDir 'update' -FileName 'RackStack.exe'
+                if (-not $stageExe) { [Environment]::Exit(1) }
                 Write-OutputColor "  Downloading $latestTag ($([math]::Round($exeAsset.size / 1MB, 1)) MB)..." -color "Info"
                 Invoke-WebRequest -Uri $exeAsset.browser_download_url -OutFile $stageExe -UseBasicParsing -TimeoutSec 300 -ErrorAction Stop
 
                 if ($expectedHash) {
                     $actual = (Get-FileHash -LiteralPath $stageExe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
                     if ($actual -ne $expectedHash) {
-                        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                        Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
                         Write-OutputColor "  SHA256 mismatch — aborting update (expected $expectedHash, got $actual)" -color "Error"
                         [Environment]::Exit(1)
                     }
@@ -1097,7 +1224,7 @@ function Invoke-CLIAction {
                     # This replaces the running EXE, so an update whose integrity cannot be
                     # established must not be installed. (The interactive updater in 35-Utilities
                     # had the same fail-open shape and was fixed in v1.122.1.)
-                    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
                     Write-OutputColor "  No SHA256 for RackStack.exe in the release body — refusing to install an unverified update." -color "Error"
                     Write-OutputColor "  Download and verify manually from: https://github.com/TheAbider/RackStack/releases/tag/$latestTag" -color "Info"
                     [Environment]::Exit(1)
@@ -1113,7 +1240,7 @@ function Invoke-CLIAction {
                 Rename-Item -LiteralPath $targetExe -NewName 'RackStack.exe.old' -Force -ErrorAction Stop
                 # Copy new EXE into place
                 Copy-Item -LiteralPath $stageExe -Destination $targetExe -Force -ErrorAction Stop
-                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
 
                 # Update registry DisplayVersion + EstimatedSize so Programs and Features reflects the new state
                 try {
@@ -1195,9 +1322,9 @@ function Invoke-CLIAction {
                 [Environment]::Exit(1)
             }
             $installLoc = (Get-ItemProperty -Path $installedRegKey -ErrorAction SilentlyContinue).InstallLocation
-            $installedExe = Join-Path $installLoc 'RackStack.exe'
-            if (-not (Test-Path -LiteralPath $installedExe)) {
-                Write-OutputColor "  Installed EXE not found at $installedExe" -color "Error"
+            $installedExe = Get-InstalledExePath
+            if (-not $installedExe) {
+                Write-OutputColor "  ERROR: There's no RackStack.exe in $installLoc" -color "Error"
                 [Environment]::Exit(1)
             }
             # Validate $installLoc against shell metacharacters before embedding in any command
@@ -1226,7 +1353,7 @@ function Invoke-CLIAction {
             }
             # Use cmd.exe redirection so the EXE's stdout JSON lands on disk. Both paths
             # validated above; cmd embedding is safe with the guard.
-            $cmdLine = "/c `"`"$installedExe`" -Action CheckForUpdate -OutputFormat JSON > `"$outputJsonPath`" 2>&1`""
+            $cmdLine = "/c `"`"$installedExe`" -Action CheckForUpdate -OutputFormat JSON > `"$outputJsonPath`" 2>nul`""
             try {
                 # Remove any existing task with the same name so this is idempotent
                 $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
@@ -1344,7 +1471,6 @@ function Invoke-CLIAction {
             }
             # Newest is last element; 1-based index from newest means count - idx
             $target = $entries[$entries.Count - $idx]
-            $replayExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
             $argList = @('-Action', [string]$target.Action)
             if ($target.Tier -and $target.Tier -ne 'Standard') { $argList += @('-Tier', [string]$target.Tier) }
             if ($target.Config) { $argList += @('-Config', [string]$target.Config) }
@@ -1356,7 +1482,8 @@ function Invoke-CLIAction {
             Write-OutputColor "  (originally run $($target.Timestamp) by $($target.User))" -color "Debug"
             Write-OutputColor "" -color "Info"
             try {
-                $p = Start-Process -FilePath $replayExe -ArgumentList $argList -Wait -PassThru -NoNewWindow -ErrorAction Stop
+                $again = Get-RestartCommand -Arguments $argList
+                $p = Start-Process @again -Wait -PassThru -NoNewWindow -ErrorAction Stop
                 [Environment]::Exit($p.ExitCode)
             } catch {
                 Write-OutputColor "  Replay failed: $($_.Exception.Message)" -color "Error"
@@ -1807,7 +1934,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $defDetail = 'Not present (optional)'
             if ($script:DefaultsPath -and (Test-Path -LiteralPath $script:DefaultsPath)) {
                 try {
-                    $null = Get-Content -LiteralPath $script:DefaultsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                    $null = Get-Content -LiteralPath $script:DefaultsPath -Raw -ErrorAction Stop | ConvertFrom-JsonText
                     $defDetail = 'Parses as JSON'
                 } catch {
                     $defOk = $false
@@ -2023,105 +2150,87 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
         }
         'GPOBackup' {
             # Back up all GPOs (+per-GPO reports +manifest) to -Config <folder>,
-            # or <TempPath>\GPOBackups when -Config is omitted. Exit 0 on success.
-            $gpoOk = Start-GPOBackup -ConfigPath $script:CLIConfig
-            [Environment]::Exit([int](-not $gpoOk))
+            # or %ProgramData%\RackStack\state\GPOBackups when -Config is omitted. Exit 0 on success.
+            Start-GPOBackup -ConfigPath $script:CLIConfig | Exit-CLIAction
         }
         'GPODrift' {
             # Compare the live GPOs against the baseline backup folder given in
             # -Config and print the drift summary. Exit 0 when the compare ran.
-            $gpoOk = Start-GPODrift -ConfigPath $script:CLIConfig
-            [Environment]::Exit([int](-not $gpoOk))
+            Start-GPODrift -ConfigPath $script:CLIConfig | Exit-CLIAction
         }
         'JEAList' {
             # List the registered JEA constrained endpoints (JSON-aware).
-            $jeaOk = Start-JEAList
-            [Environment]::Exit([int](-not $jeaOk))
+            Start-JEAList | Exit-CLIAction
         }
         'NPSSetup' {
             # Install the Network Policy Server (NPAS / RADIUS) role.
-            $npsOk = Start-NPSSetup
-            [Environment]::Exit([int](-not $npsOk))
+            Start-NPSSetup | Exit-CLIAction
         }
         'AlwaysOnVPNSetup' {
             # Install the Remote Access role and configure RRAS as a VPN server.
-            $aovpnOk = Start-AlwaysOnVPNSetup
-            [Environment]::Exit([int](-not $aovpnOk))
+            Start-AlwaysOnVPNSetup | Exit-CLIAction
         }
         'CISScan' {
             # Read-only CIS L1 (subset) compliance scan; exit 1 when grade < C (pct < 70).
-            $cisPct = Start-CISScan
+            $cisPct = 0
+            Start-CISScan | ForEach-Object { if ($_ -is [string]) { $_ } else { $cisPct = $_ } }
             [Environment]::Exit([int]($cisPct -lt 70))
         }
         'SIEMStatus' {
             # Read-only SIEM forwarder readiness (JSON-aware).
-            $siemOk = Start-SIEMStatus
-            [Environment]::Exit([int](-not $siemOk))
+            Start-SIEMStatus | Exit-CLIAction
         }
         'SIEMSetup' {
             # Configure SIEM log forwarding (interactive console; JSON status headless).
-            $siemOk = Start-SIEMSetup
-            [Environment]::Exit([int](-not $siemOk))
+            Start-SIEMSetup | Exit-CLIAction
         }
         'WACStatus' {
             # Read-only Windows Admin Center gateway status (JSON-aware).
-            $wacOk = Start-WACStatus
-            [Environment]::Exit([int](-not $wacOk))
+            Start-WACStatus | Exit-CLIAction
         }
         'WACSetup' {
             # Install/configure the WAC gateway (interactive console; JSON status headless).
-            $wacOk = Start-WACSetup
-            [Environment]::Exit([int](-not $wacOk))
+            Start-WACSetup | Exit-CLIAction
         }
         'VHDXEncryptionAudit' {
             # Read-only: which VM virtual disks sit on BitLocker-protected volumes (JSON-aware).
-            $vhdxOk = Start-VHDXEncryptionAudit
-            [Environment]::Exit([int](-not $vhdxOk))
+            Start-VHDXEncryptionAudit | Exit-CLIAction
         }
         'ADRecycleBin' {
             # AD Recycle Bin status (JSON) / interactive enable (console).
-            $adrbOk = Start-ADRecycleBin
-            [Environment]::Exit([int](-not $adrbOk))
+            Start-ADRecycleBin | Exit-CLIAction
         }
         'ClusterValidationReport' {
             # Non-disruptive cluster validation + archived HTML report (JSON-aware).
-            $cvrOk = Start-ClusterValidationReport
-            [Environment]::Exit([int](-not $cvrOk))
+            Start-ClusterValidationReport | Exit-CLIAction
         }
         'SmbSecurityCheck' {
             # Read-only SMB signing/encryption posture (JSON-aware).
-            $smbChkOk = Start-SmbSecurityCheck
-            [Environment]::Exit([int](-not $smbChkOk))
+            Start-SmbSecurityCheck | Exit-CLIAction
         }
         'SmbEnforce' {
             # Enforce SMB signing + encryption (reversible; headless applies, console interactive).
-            $smbEnfOk = Start-SmbEnforce
-            [Environment]::Exit([int](-not $smbEnfOk))
+            Start-SmbEnforce | Exit-CLIAction
         }
         'PrintServerAudit' {
             # Read-only print-server posture (JSON-aware).
-            $psAuditOk = Start-PrintServerAudit
-            [Environment]::Exit([int](-not $psAuditOk))
+            Start-PrintServerAudit | Exit-CLIAction
         }
         'NtpHardeningAudit' {
             # Read-only W32Time clock-tamper / auth posture (JSON-aware).
-            $ntpAuditOk = Start-NtpHardeningAudit
-            [Environment]::Exit([int](-not $ntpAuditOk))
+            Start-NtpHardeningAudit | Exit-CLIAction
         }
         'CertBindingAudit' {
             # Read-only RDP/WinRM listener certificate bindings (JSON-aware).
-            $certAuditOk = Start-CertBindingAudit
-            [Environment]::Exit([int](-not $certAuditOk))
+            Start-CertBindingAudit | Exit-CLIAction
         }
         'DFSAudit' {
             # Read-only DFS namespace/replication posture (JSON-aware).
-            $dfsAuditOk = Start-DFSAudit
-            [Environment]::Exit([int](-not $dfsAuditOk))
+            Start-DFSAudit | Exit-CLIAction
         }
         'RDSAudit' {
             # Read-only RDS role + licensing posture (JSON-aware).
-            $rdsAuditOk = Start-RDSAudit
-            [Environment]::Exit([int](-not $rdsAuditOk))
+            Start-RDSAudit | Exit-CLIAction
         }
         'Batch' {
             if (-not $script:CLIConfig) {
@@ -2132,25 +2241,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  ERROR: Config file not found: $($script:CLIConfig)" -color "Error"
                 [Environment]::Exit(1)
             }
-            try {
-                $batchConfig = Get-Content -LiteralPath $script:CLIConfig -Raw | ConvertFrom-Json
-                if ($null -eq $batchConfig) {
-                    Write-OutputColor "  ERROR: Config file is empty or null." -color "Error"
-                    [Environment]::Exit(1)
-                }
-                $configHash = @{}
-                $batchConfig.PSObject.Properties | ForEach-Object { $configHash[$_.Name] = $_.Value }
-                if ($configHash.Count -eq 0) {
-                    Write-OutputColor "  ERROR: Config file contains no properties." -color "Error"
-                    [Environment]::Exit(1)
-                }
-                $batchErrors = Start-BatchMode -Config $configHash
-                [Environment]::Exit([int]([int]$batchErrors -gt 0))
-            }
-            catch {
-                Write-OutputColor "  ERROR: Failed to load config: $_" -color "Error"
-                [Environment]::Exit(1)
-            }
+            Start-BatchFile -Path $script:CLIConfig
         }
         'QuickScan' {
             Write-OutputColor "  Running quick scan (health + disk + debloat analysis)..." -color "Info"
@@ -2320,6 +2411,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     [Environment]::Exit(1)
                 }
                 Show-DriftReport -DriftResults $driftResults
+                $driftCount = @($driftResults.Keys | Where-Object { -not $driftResults[$_].Match }).Count
 
                 if ($script:CLIOutputFormat -eq 'JSON') {
                     $driftItems = @()
@@ -2332,7 +2424,6 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                             Match    = $item.Match
                         }
                     }
-                    $driftCount = @($driftItems | Where-Object { -not $_.Match }).Count
                     $jsonResult = @{
                         Tool       = $script:ToolFullName
                         Version    = $script:ScriptVersion
@@ -2346,6 +2437,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
                 }
+                if ($driftCount -gt 0) { [Environment]::Exit(1) }
             } else {
                 # No baseline — capture current state
                 Write-OutputColor "  Capturing server baseline..." -color "Info"
@@ -2456,6 +2548,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             if ($remediationResult.RebootRequired) {
                 $script:RebootNeeded = $true
             }
+            if ($remediationResult.Failed -gt 0) { [Environment]::Exit(1) }
         }
         'Aggregate' {
             if (-not $script:CLIConfig) {
@@ -2554,8 +2647,12 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             # Parse -Config for section filter (comma-separated, case-insensitive)
             $exportSections = $exportAllSections
-            if ($script:CLIConfig) {
-                $requested = @($script:CLIConfig -split ',' | ForEach-Object { $_.Trim() })
+            $exportFilter = $script:CLIConfig
+            # A folder can come first, and then the export is saved in there
+            $exportDir = $null
+            if ($exportFilter -match '^([A-Za-z]:|\\\\)') { $exportDir, $exportFilter = $exportFilter -split '\s*,\s*', 2 }
+            if ($exportFilter) {
+                $requested = @($exportFilter -split ',' | ForEach-Object { $_.Trim() })
                 $invalid = @($requested | Where-Object { $_ -notin $exportAllSections })
                 if ($invalid.Count -gt 0) {
                     Write-OutputColor "  ERROR: Unknown Export section(s): $($invalid -join ', ')" -color "Error"
@@ -2835,7 +2932,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         } else { $exportNetDown++ }
                         try { $vlanId = $adapter.VlanID } catch { }
                         $inErrors = 0; $outErrors = 0
-                        try { $stats = Get-NetAdapterStatistics -Name $adapter.Name -ErrorAction SilentlyContinue; if ($null -ne $stats) { $inErrors = if ($null -ne $stats.InErrors) { $stats.InErrors } else { 0 }; $outErrors = if ($null -ne $stats.OutErrors) { $stats.OutErrors } else { 0 }; if ($inErrors -gt 0 -or $outErrors -gt 0) { $exportNetNicErrors++ } } } catch { }
+                        foreach ($count in Get-AdapterErrorCount -Name $adapter.Name -ErrorAction SilentlyContinue) { $inErrors = $count.InErrors; $outErrors = $count.OutErrors; if ($inErrors -gt 0 -or $outErrors -gt 0) { $exportNetNicErrors++ } }
                         $speed = if ($adapter.LinkSpeed) { "$($adapter.LinkSpeed)" } else { "N/A" }
                         $exportNetList.Add(@{ Name = $adapter.Name; Description = $adapter.InterfaceDescription; Status = "$($adapter.Status)"; MacAddress = $adapter.MacAddress; Speed = $speed; IPv4 = $ipv4Addrs; Gateway = $gateway; DNS = $dnsServers; VlanID = $vlanId; InErrors = $inErrors; OutErrors = $outErrors })
                     }
@@ -2846,7 +2943,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "" -color "Info"
             Write-OutputColor "  Export complete ($totalSteps section$(if ($totalSteps -ne 1) { 's' }))." -color "Success"
 
-            if ($script:CLIOutputFormat -eq 'JSON') {
+            if ($script:CLIOutputFormat -eq 'JSON' -or $exportDir) {
                 $jsonResult = @{
                     Tool      = $script:ToolFullName
                     Version   = $script:ScriptVersion
@@ -2881,7 +2978,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 if ($exportSections -contains 'Services') { $jsonResult.Services = @{ Total = $exportSvcItems.Count; Running = $exportSvcRunning; Stopped = $exportSvcStopped; Misconfigured = $exportSvcMisconfigured; Items = $exportSvcItems } }
                 if ($exportSections -contains 'Events') { $jsonResult.Events = @{ TimeWindowHours = 24; Critical = $exportEvtCritical; Error = $exportEvtError; TopSources = $exportEvtSources; Items = $exportEvtItems } }
                 if ($exportSections -contains 'Network') { $jsonResult.Network = @{ Total = $exportNetItems.Count; Up = $exportNetUp; Down = $exportNetDown; NICErrors = $exportNetNicErrors; Adapters = $exportNetItems } }
-                Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
+                if ($script:CLIOutputFormat -eq 'JSON') { Write-Output ($jsonResult | ConvertTo-Json -Depth 10) }
+                if ($exportDir -and -not (Save-Export -OutputDir $exportDir -ExportData $jsonResult)) { [Environment]::Exit(1) }
             }
         }
         'Trend' {
@@ -3553,14 +3651,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     # NIC error counters
                     $inErrors = 0
                     $outErrors = 0
-                    try {
-                        $stats = Get-NetAdapterStatistics -Name $adapter.Name -ErrorAction SilentlyContinue
-                        if ($null -ne $stats) {
-                            $inErrors = if ($null -ne $stats.InErrors) { $stats.InErrors } else { 0 }
-                            $outErrors = if ($null -ne $stats.OutErrors) { $stats.OutErrors } else { 0 }
-                            if ($inErrors -gt 0 -or $outErrors -gt 0) { $nicErrors++ }
-                        }
-                    } catch { }
+                    foreach ($count in Get-AdapterErrorCount -Name $adapter.Name -ErrorAction SilentlyContinue) {
+                        $inErrors = $count.InErrors
+                        $outErrors = $count.OutErrors
+                        if ($inErrors -gt 0 -or $outErrors -gt 0) { $nicErrors++ }
+                    }
 
                     $speed = if ($adapter.LinkSpeed) { "$($adapter.LinkSpeed)" } else { "N/A" }
 
@@ -3787,7 +3882,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             # Parse the JSON file
             try {
                 $rawContent = Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop
-                $batchConfig = $rawContent | ConvertFrom-Json -ErrorAction Stop
+                $batchConfig = $rawContent | ConvertFrom-JsonText
             } catch {
                 Write-OutputColor "  ERROR: Invalid JSON: $($_.Exception.Message)" -color "Error"
                 if ($script:CLIOutputFormat -eq 'JSON') {
@@ -3903,7 +3998,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $thresholds = Get-DefaultWatchThresholds
             if ($script:CLIConfig -and (Test-Path -LiteralPath $script:CLIConfig)) {
                 try {
-                    $customThresholds = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                    $customThresholds = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-JsonText
                     # Merge custom thresholds over defaults
                     foreach ($prop in $customThresholds.PSObject.Properties) {
                         if ($prop.Name -eq 'CPU' -and $null -ne $prop.Value.MaxPercent) {
@@ -4243,7 +4338,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             }
 
             try {
-                $alertConfig = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                $alertConfig = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-JsonText
                 # Convert PSObject to hashtable for Channels
                 $alertHashConfig = @{ Channels = $alertConfig.Channels }
             } catch {
@@ -4371,7 +4466,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             }
 
             try {
-                $fleetConfig = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                $fleetConfig = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop | ConvertFrom-JsonText
             } catch {
                 Write-OutputColor "  ERROR: Failed to parse fleet config: $($_.Exception.Message)" -color "Error"
                 [Environment]::Exit(1)
@@ -4500,7 +4595,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $wuService = $null
             try {
                 $svc = Get-Service -Name wuauserv -ErrorAction Stop
-                $wuService = @{ Status = "$($svc.Status)"; StartType = "$($svc.StartupType)" }
+                $wuService = @{ Status = "$($svc.Status)"; StartType = "$($svc.StartType)" }
             } catch { }
 
             # Recent update history via COM
@@ -4633,9 +4728,10 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         $flags += 'NO LOGIN'
                     }
 
+                    # A password that never expires has no date
                     $pwdExpires = 'N/A'
-                    if ($user.PasswordNeverExpires) { $pwdExpires = 'Never' }
-                    elseif ($null -ne $user.PasswordExpires) { $pwdExpires = $user.PasswordExpires.ToString("yyyy-MM-dd") }
+                    if ($null -ne $user.PasswordExpires) { $pwdExpires = $user.PasswordExpires.ToString("yyyy-MM-dd") }
+                    elseif ($null -ne $user.PasswordLastSet) { $pwdExpires = 'Never' }
 
                     if ($user.Enabled -and $null -ne $user.PasswordExpires -and $user.PasswordExpires -lt (Get-Date)) {
                         $flags += 'EXPIRED'
@@ -4711,7 +4807,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             # Check firewall profiles
             try {
-                $fwProfiles = @(Get-NetFirewallProfile -ErrorAction Stop)
+                $fwProfiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
                 foreach ($p in $fwProfiles) {
                     $enabled = $p.Enabled -eq $true
                     $status = 'OK'
@@ -6258,7 +6354,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $baselineChecks = @(
                 @{ Name = 'UAC Enabled';           Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Key = 'EnableLUA';                  Expected = 1;  Critical = $true }
                 @{ Name = 'UAC Prompt Admin';       Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Key = 'ConsentPromptBehaviorAdmin'; Expected = 2;  Critical = $false }
-                @{ Name = 'RDP NLA Required';       Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'; Key = 'UserAuthentication'; Expected = 1; Critical = $true }
+                @{ Name = 'RDP NLA Required';       Path = $(if ($null -ne (Get-RDPSetting -Name 'UserAuthentication' -Policy)) { 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' } else { 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' }); Key = 'UserAuthentication'; Expected = 1; Critical = $true }
                 @{ Name = 'AutoPlay Disabled';      Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; Key = 'NoDriveTypeAutoRun'; Expected = 255; Critical = $false }
                 @{ Name = 'WDigest Disabled';       Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest'; Key = 'UseLogonCredential'; Expected = 0; Critical = $true }
                 @{ Name = 'LSASS Protection';       Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'; Key = 'RunAsPPL'; Expected = 1; Critical = $true }
@@ -8091,13 +8187,10 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $nlaRequired = $false
             $rdpPort = 3389
             try {
-                $rdpReg = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction SilentlyContinue
-                $rdpEnabled = $null -ne $rdpReg -and $rdpReg.fDenyTSConnections -eq 0
+                $rdpEnabled = (Get-RDPSetting -Name 'fDenyTSConnections') -eq 0
+                $nlaRequired = (Get-RDPSetting -Name 'UserAuthentication') -eq 1
                 $rdpTcpReg = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -ErrorAction SilentlyContinue
-                if ($null -ne $rdpTcpReg) {
-                    $nlaRequired = $rdpTcpReg.UserAuthentication -eq 1
-                    if ($null -ne $rdpTcpReg.PortNumber) { $rdpPort = $rdpTcpReg.PortNumber }
-                }
+                if ($null -ne $rdpTcpReg -and $null -ne $rdpTcpReg.PortNumber) { $rdpPort = $rdpTcpReg.PortNumber }
                 if ($rdpEnabled -and -not $nlaRequired) { $rdpIssues++ }
             } catch { }
 
@@ -8189,10 +8282,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             # RRAS (server-side)
             $rrasInstalled = $false
-            try {
-                $rrasSvc = Get-Service -Name RemoteAccess -ErrorAction SilentlyContinue
-                if ($null -ne $rrasSvc) { $rrasInstalled = $true }
-            } catch { }
+            try { $rrasInstalled = Test-RemoteAccessRoleInstalled } catch { $null = $_ }
 
             # Console output
             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -9736,8 +9826,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             }
             else {
                 Write-OutputColor "" -color "Info"
+                # Every connection of every session to a target is a path to it
+                $paths = @{}
+                foreach ($s in $sessions) { $paths["$($s.TargetNodeAddress)"] += @(Get-iSCSISessionPortal $s).Count }
                 foreach ($s in $sessions) {
-                    $pathCount = @($connections | Where-Object { $_.SessionIdentifier -eq $s.SessionIdentifier }).Count
+                    $pathCount = $paths["$($s.TargetNodeAddress)"]
                     $color = if ($s.IsConnected) { "Success" } else { "Error" }
                     Write-OutputColor "  Target: $($s.TargetNodeAddress)" -color $color
                     Write-OutputColor "    Connected: $($s.IsConnected)   Persistent: $($s.IsPersistent)   Paths: $pathCount" -color "Info"
@@ -9746,7 +9839,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 }
             }
             # MPIO check
-            $mpioDevices = @(Get-MSDSMSupportedHW -ErrorAction SilentlyContinue)
+            $mpioDevices = @(if (Get-Command Get-MSDSMSupportedHW -ErrorAction SilentlyContinue) { Get-MSDSMSupportedHW -ErrorAction SilentlyContinue })
             Write-OutputColor "" -color "Info"
             Write-OutputColor "  MPIO Claimed Devices: $($mpioDevices.Count)" -color $(if ($mpioDevices.Count -gt 0) { "Success" } else { "Info" })
             if ($script:CLIOutputFormat -eq 'JSON') {
@@ -9814,11 +9907,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     $clientFiles = @($openFiles | Where-Object { $_.ClientComputerName -eq $g.Name }).Count
                     Write-OutputColor "  Client: $($g.Name)  Sessions: $($g.Count)  Open Files: $clientFiles" -color "Info"
                 }
-                # Check for stale sessions (connected > 24h)
-                $stale = @($sessions | Where-Object { $null -ne $_.SecondsActive -and $_.SecondsActive -gt (24 * 3600) })
+                # Nothing done for over a day. Just being connected for long is normal for a server.
+                $stale = @($sessions | Where-Object { $_.SecondsIdle -gt (24 * 3600) })
                 if ($stale.Count -gt 0) {
                     Write-OutputColor "" -color "Info"
-                    Write-OutputColor "  Stale sessions (>24h): $($stale.Count)" -color "Warning"
+                    Write-OutputColor "  Stale sessions (idle for over 24 hours): $($stale.Count)" -color "Warning"
                     $smbIssues++
                 }
             }
@@ -10037,32 +10130,32 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  Auditing MPIO paths..." -color "Info"
             Write-OutputColor "" -color "Info"
             $mpioIssues = 0
-            $mpioDisks = @(Get-MSDSMAutomaticClaimSettings -ErrorAction SilentlyContinue)
-            $supportedHW = @(Get-MSDSMSupportedHW -ErrorAction SilentlyContinue)
+            $mpioDisks = @(if (Get-Command Get-MSDSMAutomaticClaimSettings -ErrorAction SilentlyContinue) { Get-MSDSMAutomaticClaimSettings -ErrorAction SilentlyContinue })
+            $supportedHW = @(if (Get-Command Get-MSDSMSupportedHW -ErrorAction SilentlyContinue) { Get-MSDSMSupportedHW -ErrorAction SilentlyContinue })
             Write-OutputColor "  Claimed HW IDs: $($supportedHW.Count)" -color "Info"
             # Check MPIO disks
-            $mpioDevices = @(Get-CimInstance -Namespace root\wmi -ClassName MPIO_DISK_INFO -ErrorAction SilentlyContinue)
+            $mpioDevices = @(Get-MPIODiskPath)
             if ($mpioDevices.Count -eq 0) {
                 Write-OutputColor "  No MPIO devices found." -color "Info"
             }
             else {
                 Write-OutputColor "  MPIO Devices: $($mpioDevices.Count)" -color "Success"
                 foreach ($dev in $mpioDevices) {
-                    $pathCount = if ($dev.NumberPaths) { $dev.NumberPaths } else { 0 }
+                    $pathCount = $dev.Paths
                     $color = if ($pathCount -ge 2) { "Success" } elseif ($pathCount -eq 1) { "Warning" } else { "Error" }
-                    $devName = if ($dev.DeviceName) { $dev.DeviceName } else { "Unknown" }
+                    $devName = $dev.Name
                     if ($devName.Length -gt 50) { $devName = $devName.Substring(0, 47) + "..." }
                     Write-OutputColor "    $devName — Paths: $pathCount" -color $color
                     if ($pathCount -lt 2) { $mpioIssues++ }
                 }
             }
             # Check load balance policy
-            $lbPolicy = (Get-MSDSMGlobalDefaultLoadBalancePolicy -ErrorAction SilentlyContinue)
+            $lbPolicy = if (Get-Command Get-MSDSMGlobalDefaultLoadBalancePolicy -ErrorAction SilentlyContinue) { Get-MSDSMGlobalDefaultLoadBalancePolicy -ErrorAction SilentlyContinue }
             if ($lbPolicy) {
                 Write-OutputColor "  Global LB Policy: $lbPolicy" -color "Info"
             }
             if ($script:CLIOutputFormat -eq 'JSON') {
-                $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'MPIOPathAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ClaimedHW = $supportedHW.Count; Devices = $mpioDevices.Count; Issues = $mpioIssues; LBPolicy = "$lbPolicy" } }
+                $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'MPIOPathAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ClaimedHW = $supportedHW.Count; Devices = $mpioDevices.Count; Issues = $mpioIssues; LBPolicy = "$lbPolicy" }; Disks = @($mpioDevices | ForEach-Object { @{ Name = $_.Name; Paths = $_.Paths } }) }
                 Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
             if ($mpioIssues -gt 0) { [Environment]::Exit(1) }
@@ -10106,6 +10199,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  Auditing Hyper-V resource overcommit..." -color "Info"
             Write-OutputColor "" -color "Info"
             $ocIssues = 0
+            $vms = @(); $physCores = $physRAMGB = $totalVCPU = $totalRAMGB = $cpuRatio = $ramRatio = 0
+            $failed = $null
             try {
                 $vmHost = Get-VMHost -ErrorAction Stop
                 $physCores = (Get-CimInstance Win32_Processor -OperationTimeoutSec 8 -ErrorAction Stop | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
@@ -10129,14 +10224,16 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  RAM Overcommit:  ${ramRatio}:1 $(if ($ramRatio -gt 1.5) { '(CRITICAL - exceeds physical)' } elseif ($ramRatio -gt 1) { '(Overcommitted)' } else { '(OK)' })" -color $ramColor
                 if ($cpuRatio -gt 8) { $ocIssues++ }
                 if ($ramRatio -gt 1.5) { $ocIssues++ }
-                if ($script:CLIOutputFormat -eq 'JSON') {
-                    $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'VMOvercommitAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ PhysicalCores = $physCores; PhysicalRAMGB = $physRAMGB; AllocatedVCPU = $totalVCPU; AllocatedRAMGB = $totalRAMGB; RunningVMs = $vms.Count; CPURatio = $cpuRatio; RAMRatio = $ramRatio; Issues = $ocIssues } }
-                    Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
-                }
             }
             catch {
-                Write-OutputColor "  Hyper-V not available: $($_.Exception.Message)" -color "Warning"
+                $failed = "$($_.Exception.Message)"
+                Write-OutputColor "  Hyper-V not available: $failed" -color "Warning"
                 $ocIssues++
+            }
+            if ($script:CLIOutputFormat -eq 'JSON') {
+                $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'VMOvercommitAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ PhysicalCores = $physCores; PhysicalRAMGB = $physRAMGB; AllocatedVCPU = $totalVCPU; AllocatedRAMGB = $totalRAMGB; RunningVMs = $vms.Count; CPURatio = $cpuRatio; RAMRatio = $ramRatio; Issues = $ocIssues } }
+                if ($failed) { $jsonResult.Error = $failed }
+                Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
             if ($ocIssues -gt 0) { [Environment]::Exit(1) }
         }
@@ -10144,6 +10241,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  Auditing Data Deduplication..." -color "Info"
             Write-OutputColor "" -color "Info"
             $ddIssues = 0
+            $dedupVols = @()
+            $failed = $null
             try {
                 $dedupVols = @(Get-DedupVolume -ErrorAction Stop)
                 if ($dedupVols.Count -eq 0) {
@@ -10168,13 +10267,15 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         Write-OutputColor "  Active jobs: $($jobs.Count)" -color "Info"
                     }
                 }
-                if ($script:CLIOutputFormat -eq 'JSON') {
-                    $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DedupAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Volumes = $dedupVols.Count; Issues = $ddIssues } }
-                    Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
-                }
             }
             catch {
-                Write-OutputColor "  Deduplication not available: $($_.Exception.Message)" -color "Warning"
+                $failed = "$($_.Exception.Message)"
+                Write-OutputColor "  Deduplication not available: $failed" -color "Warning"
+            }
+            if ($script:CLIOutputFormat -eq 'JSON') {
+                $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'DedupAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Volumes = $dedupVols.Count; Issues = $ddIssues } }
+                if ($failed) { $jsonResult.Error = $failed }
+                Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
             if ($ddIssues -gt 0) { [Environment]::Exit(1) }
         }
@@ -10182,6 +10283,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  Auditing cluster networks..." -color "Info"
             Write-OutputColor "" -color "Info"
             $cnIssues = 0
+            $networks = @(); $partEvents = @()
+            $failed = $null
             try {
                 $networks = @(Get-ClusterNetwork -ErrorAction Stop)
                 Write-OutputColor "  Cluster Networks: $($networks.Count)" -color "Info"
@@ -10219,13 +10322,15 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     $cnIssues += $partEvents.Count
                 }
-                if ($script:CLIOutputFormat -eq 'JSON') {
-                    $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ClusterNetworkAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Networks = $networks.Count; PartitionEvents = $partEvents.Count; Issues = $cnIssues } }
-                    Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
-                }
             }
             catch {
-                Write-OutputColor "  Cluster not available: $($_.Exception.Message)" -color "Warning"
+                $failed = "$($_.Exception.Message)"
+                Write-OutputColor "  Cluster not available: $failed" -color "Warning"
+            }
+            if ($script:CLIOutputFormat -eq 'JSON') {
+                $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ClusterNetworkAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ Networks = $networks.Count; PartitionEvents = $partEvents.Count; Issues = $cnIssues } }
+                if ($failed) { $jsonResult.Error = $failed }
+                Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
             if ($cnIssues -gt 0) { [Environment]::Exit(1) }
         }
@@ -10233,6 +10338,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "  Auditing Hyper-V Replica lag..." -color "Info"
             Write-OutputColor "" -color "Info"
             $rlIssues = 0
+            $replicas = @()
+            $failed = $null
             try {
                 $replicas = @(Get-VMReplication -ErrorAction Stop)
                 if ($replicas.Count -eq 0) {
@@ -10241,6 +10348,9 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 else {
                     Write-OutputColor "  Replicated VMs: $($replicas.Count)" -color "Info"
                     Write-OutputColor "" -color "Info"
+                    # Missed cycles are counted by Hyper-V for its monitoring interval, not in the replication itself
+                    $missed = @{}
+                    foreach ($measured in Measure-VMReplication -ErrorAction SilentlyContinue) { $missed["$($measured.VMName)"] += $measured.MissedReplicationCount }
                     foreach ($r in $replicas) {
                         $lagMins = if ($r.LastReplicationTime) { [math]::Round(((Get-Date) - $r.LastReplicationTime).TotalMinutes, 1) } else { 999 }
                         $health = "$($r.Health)"
@@ -10248,21 +10358,23 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         $color = if ($health -eq "Normal" -and $lagMins -lt 15) { "Success" } elseif ($lagMins -lt 60) { "Warning" } else { "Error" }
                         $vmName = "$($r.VMName)"; if ($vmName.Length -gt 30) { $vmName = $vmName.Substring(0, 27) + "..." }
                         Write-OutputColor "  $vmName — $state  Health: $health  Lag: ${lagMins}m" -color $color
-                        if ($r.MissedReplicationCount -gt 0) {
-                            Write-OutputColor "    Missed cycles: $($r.MissedReplicationCount)" -color "Warning"
+                        if ($missed["$($r.VMName)"] -gt 0) {
+                            Write-OutputColor "    Missed cycles: $($missed["$($r.VMName)"])" -color "Warning"
                             $rlIssues++
                         }
                         if ($lagMins -gt 60) { $rlIssues++ }
                         if ($health -ne "Normal") { $rlIssues++ }
                     }
                 }
-                if ($script:CLIOutputFormat -eq 'JSON') {
-                    $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ReplicaLagAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ReplicatedVMs = $replicas.Count; Issues = $rlIssues }; Replicas = @($replicas | ForEach-Object { @{ VM = "$($_.VMName)"; State = "$($_.State)"; Health = "$($_.Health)"; LagMinutes = if ($_.LastReplicationTime) { [math]::Round(((Get-Date) - $_.LastReplicationTime).TotalMinutes, 1) } else { -1 }; MissedCycles = $_.MissedReplicationCount } }) }
-                    Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
-                }
             }
             catch {
-                Write-OutputColor "  Hyper-V Replica not available: $($_.Exception.Message)" -color "Warning"
+                $failed = "$($_.Exception.Message)"
+                Write-OutputColor "  Hyper-V Replica not available: $failed" -color "Warning"
+            }
+            if ($script:CLIOutputFormat -eq 'JSON') {
+                $jsonResult = @{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ReplicaLagAudit'; Timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"); Hostname = $env:COMPUTERNAME; Summary = @{ ReplicatedVMs = $replicas.Count; Issues = $rlIssues }; Replicas = @($replicas | ForEach-Object { @{ VM = "$($_.VMName)"; State = "$($_.State)"; Health = "$($_.Health)"; LagMinutes = if ($_.LastReplicationTime) { [math]::Round(((Get-Date) - $_.LastReplicationTime).TotalMinutes, 1) } else { -1 }; MissedCycles = [int]$missed["$($_.VMName)"] } }) }
+                if ($failed) { $jsonResult.Error = $failed }
+                Write-Output ($jsonResult | ConvertTo-Json -Depth 10)
             }
             if ($rlIssues -gt 0) { [Environment]::Exit(1) }
         }
@@ -10365,13 +10477,13 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             foreach ($pol in $policies) {
                 $detail = @()
                 if ($pol.DSCPAction -ge 0) { $detail += "DSCP=$($pol.DSCPAction)" }
-                if ($pol.ThrottleRateActionBitsPerSecond -gt 0) { $detail += "Throttle=$([math]::Round($pol.ThrottleRateActionBitsPerSecond/1MB,0))Mbps" }
+                if ($pol.ThrottleRateAction -gt 0) { $detail += "Throttle=$([math]::Round($pol.ThrottleRateAction / 1e6, 1))Mbps" }
                 if ($pol.MinBandwidthWeightAction -gt 0) { $detail += "MinBW=$($pol.MinBandwidthWeightAction)%" }
                 $detailStr = if ($detail.Count -gt 0) { $detail -join ', ' } else { "No actions" }
                 Write-OutputColor "    $($pol.Name): $detailStr" -color "Info"
             }
             # Traffic Classes (DCB)
-            $trafficClasses = @(Get-NetQosTrafficClass -ErrorAction SilentlyContinue)
+            $trafficClasses = @(if (Get-Command Get-NetQosTrafficClass -ErrorAction SilentlyContinue) { Get-NetQosTrafficClass -ErrorAction SilentlyContinue })
             if ($trafficClasses.Count -gt 0) {
                 Write-OutputColor "" -color "Info"
                 Write-OutputColor "  DCB Traffic Classes: $($trafficClasses.Count)" -color "Info"
@@ -10600,7 +10712,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     # Checksum offload
                     $cso = Get-NetAdapterChecksumOffload -Name $nic.Name -ErrorAction SilentlyContinue
                     if ($null -ne $cso) {
-                        Write-OutputColor "    Checksum: IPv4Rx=$($cso.IPv4Receive) IPv4Tx=$($cso.IPv4Transmit) TCPRx=$($cso.TcpIPv4Receive) TCPTx=$($cso.TcpIPv4Transmit)" -color "Info"
+                        Write-OutputColor "    Checksum: IPv4=$($cso.IpIPv4Enabled) TCP=$($cso.TcpIPv4Enabled) UDP=$($cso.UdpIPv4Enabled)" -color "Info"
                     }
                     # LSO (Large Send Offload)
                     $lso = Get-NetAdapterLso -Name $nic.Name -ErrorAction SilentlyContinue
@@ -11279,9 +11391,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             $mpioInstalled = $null -ne (Get-Command Get-MSDSMGlobalDefaultLoadBalancePolicy -ErrorAction SilentlyContinue)
             if ($mpioInstalled) {
                 try {
-                    $mpioDevs = @(Get-CimInstance -Namespace root\wmi -ClassName MPIO_DISK_INFO -OperationTimeoutSec 8 -ErrorAction SilentlyContinue)
-                    $singlePath = 0
-                    foreach ($dev in $mpioDevs) { if ($dev.NumberPaths -and $dev.NumberPaths -lt 2) { $singlePath++ } }
+                    $mpioDevs = @(Get-MPIODiskPath)
+                    $singlePath = @($mpioDevs | Where-Object { $_.Paths -lt 2 }).Count
                     if ($singlePath -gt 0) { $mpioScore = [math]::Max(0, 10 - ($singlePath * 5)) }
                     $sChecks += @{ Check = "Redundancy"; Score = $mpioScore; Max = 10; Detail = "MPIO: $($mpioDevs.Count) devices, $singlePath single-path" }
                     Write-OutputColor "  Redundancy: MPIO $($mpioDevs.Count) devices ($mpioScore/10)" -color $(if ($mpioScore -eq 10) { "Success" } else { "Warning" })
@@ -11446,22 +11557,20 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             Write-OutputColor "" -color "Info"
             $neIssues = 0
             try {
-                $stats = @(Get-NetAdapterStatistics -ErrorAction Stop)
+                $stats = @(Get-AdapterErrorCount -ErrorAction Stop)
                 $nicData = @()
                 foreach ($nic in $stats) {
                     $totalErrors = $nic.InErrors + $nic.OutErrors + $nic.InDiscards + $nic.OutDiscards
-                    $resets = try { (Get-NetAdapter -Name $nic.Name -ErrorAction SilentlyContinue).DriverResetCount } catch { 0 }
-                    $color = if ($totalErrors -gt 100) { "Error" } elseif ($totalErrors -gt 0) { "Warning" } else { "Success" }
+                    $color = if ($nic.TooMany) { "Error" } elseif ($totalErrors -gt 0) { "Warning" } else { "Success" }
                     $nicName = $nic.Name
                     if ($nicName.Length -gt 25) { $nicName = $nicName.Substring(0, 22) + "..." }
                     Write-OutputColor "  $nicName" -color "Info"
                     Write-OutputColor "    InErrors: $($nic.InErrors)  OutErrors: $($nic.OutErrors)  InDiscards: $($nic.InDiscards)  OutDiscards: $($nic.OutDiscards)" -color $color
-                    if ($resets -and $resets -gt 0) { Write-OutputColor "    Driver Resets: $resets" -color "Warning" }
-                    if ($totalErrors -gt 100) { $neIssues++ }
-                    $nicData += @{ Name = $nic.Name; InErrors = $nic.InErrors; OutErrors = $nic.OutErrors; InDiscards = $nic.InDiscards; OutDiscards = $nic.OutDiscards; TotalErrors = $totalErrors; Resets = $resets }
+                    if ($nic.TooMany) { $neIssues++ }
+                    $nicData += @{ Name = $nic.Name; InErrors = $nic.InErrors; OutErrors = $nic.OutErrors; InDiscards = $nic.InDiscards; OutDiscards = $nic.OutDiscards; TotalErrors = $totalErrors }
                 }
                 Write-OutputColor "" -color "Info"
-                $totalAllErrors = ($nicData | Measure-Object -Property TotalErrors -Sum).Sum
+                $totalAllErrors = ($nicData | ForEach-Object { $_.TotalErrors } | Measure-Object -Sum).Sum
                 Write-OutputColor "  Total errors across all adapters: $totalAllErrors" -color $(if ($totalAllErrors -gt 0) { "Warning" } else { "Success" })
             }
             catch {
@@ -11490,7 +11599,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         if ($vm.DynamicMemoryEnabled) {
                             $assignedGB = [math]::Round($vm.MemoryAssigned / 1GB, 1)
                             $maxGB = [math]::Round($vm.MemoryMaximum / 1GB, 1)
-                            $demandMB = try { (Get-VMMemory -VM $vm -ErrorAction SilentlyContinue).Demand / 1MB } catch { 0 }
+                            $demandMB = $vm.MemoryDemand / 1MB
                             $startupGB = [math]::Round($vm.MemoryStartup / 1GB, 1)
                             if ($startupGB -gt 16 -and $demandMB -gt 0 -and $demandMB -lt ($startupGB * 1024 * 0.3)) {
                                 $issues += "Startup RAM ${startupGB}GB but demand is only $([math]::Round($demandMB/1024, 1))GB"
@@ -11601,10 +11710,10 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             } catch { }
             # NIC errors
             try {
-                $nicStats = @(Get-NetAdapterStatistics -ErrorAction SilentlyContinue)
-                $totalNicErrors = ($nicStats | ForEach-Object { $_.InErrors + $_.OutErrors + $_.InDiscards } | Measure-Object -Sum).Sum
+                $nicStats = @(Get-AdapterErrorCount -ErrorAction SilentlyContinue)
+                $totalNicErrors = ($nicStats | ForEach-Object { $_.InErrors + $_.OutErrors + $_.InDiscards + $_.OutDiscards } | Measure-Object -Sum).Sum
                 $dashboard.NICErrors = @{ Total = $totalNicErrors; Adapters = $nicStats.Count }
-                if ($totalNicErrors -gt 100) { $hdIssues++ }
+                if ($nicStats | Where-Object { $_.TooMany }) { $hdIssues++ }
             } catch { }
             # Key services
             try {
@@ -11762,7 +11871,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                 Write-OutputColor "  CredSSP: $credSSP" -color $(if ("$credSSP" -eq "true") { "Info" } else { "Info" })
             } catch { }
             # WAC gateway detection
-            $wacService = Get-Service -Name ServerManagementGateway -ErrorAction SilentlyContinue
+            $wacService = Get-WACService
             if ($null -ne $wacService) {
                 Write-OutputColor "  WAC Gateway: $($wacService.Status)" -color $(if ($wacService.Status -eq 'Running') { "Success" } else { "Warning" })
             } else {
@@ -11902,17 +12011,15 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
             # 7. Network (10 points)
             $netScore = 10
             try {
-                # Removed dead `$nicErrs = ($categories | Out-Null)` — it was a copy-paste artifact
-                # that did nothing (assigned $null to a variable that's never read again).
-                $stats = @(Get-NetAdapterStatistics -ErrorAction SilentlyContinue)
+                $stats = @(Get-AdapterErrorCount -ErrorAction SilentlyContinue)
                 $totalErrs = ($stats | ForEach-Object { $_.InErrors + $_.OutErrors } | Measure-Object -Sum).Sum
                 if ($totalErrs -gt 1000) { $netScore = 0 } elseif ($totalErrs -gt 100) { $netScore = 5 }
                 $categories += @{ Name = "Network"; Score = $netScore; Max = 10; Detail = "$totalErrs NIC errors" }
                 Write-OutputColor "  Network: $totalErrs errors ($netScore/10)" -color $(if ($netScore -ge 7) { "Success" } else { "Warning" })
             } catch { $categories += @{ Name = "Network"; Score = 0; Max = 10; Detail = "Query failed (probe unavailable)"; Status = "Unavailable" } }
             # Calculate total
-            $totalScore = ($categories | Measure-Object -Property Score -Sum).Sum
-            $maxScore = ($categories | Measure-Object -Property Max -Sum).Sum
+            $totalScore = ($categories | ForEach-Object { $_.Score } | Measure-Object -Sum).Sum
+            $maxScore = ($categories | ForEach-Object { $_.Max } | Measure-Object -Sum).Sum
             $pct = if ($maxScore -gt 0) { [math]::Round(($totalScore / $maxScore) * 100) } else { 0 }
             $grade = if ($pct -ge 95) { "A+" } elseif ($pct -ge 90) { "A" } elseif ($pct -ge 80) { "B" } elseif ($pct -ge 70) { "C" } elseif ($pct -ge 60) { "D" } else { "F" }
             $color = if ($pct -ge 90) { "Success" } elseif ($pct -ge 70) { "Warning" } else { "Error" }
@@ -11952,11 +12059,11 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     $data = Get-Content -LiteralPath $jf.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                     $hostname = if ($data.Hostname) { $data.Hostname } else { $jf.BaseName }
                     $status = if ($data.Status) { $data.Status } elseif ($data.Grade) { $data.Grade } else { "Unknown" }
-                    $score = if ($data.Score -or $data.Percent) { if ($data.Percent) { $data.Percent } else { $data.Score } } else { -1 }
+                    $score = if ($null -ne $data.Percent) { $data.Percent } elseif ($null -ne $data.Score) { $data.Score } else { -1 }
                     $issues = if ($data.Issues) { $data.Issues } else { 0 }
                     $servers += @{ Hostname = $hostname; Status = $status; Score = $score; Issues = $issues; File = $jf.Name }
-                    if ($status -match 'Healthy|A\+|A$|B') { $healthy++ }
-                    elseif ($status -match 'Warning|C') { $warning++ }
+                    if ($status -in 'Healthy', 'A+', 'A', 'B') { $healthy++ }
+                    elseif ($status -in 'Warning', 'C') { $warning++ }
                     else { $critical++ }
                 } catch { $parseErrors++ }
             }
@@ -12500,7 +12607,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
             try {
                 $policyRaw = Get-Content -LiteralPath $script:CLIConfig -Raw -ErrorAction Stop
-                $policy = $policyRaw | ConvertFrom-Json -ErrorAction Stop
+                $policy = $policyRaw | ConvertFrom-JsonText
             } catch {
                 Write-OutputColor "  ERROR: Invalid JSON in policy file: $($_.Exception.Message)" -color "Error"
                 [Environment]::Exit(1)
@@ -12569,7 +12676,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     'RDPEnabled' {
                         try {
-                            $rdpKey = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop).fDenyTSConnections
+                            $rdpKey = Get-RDPSetting -Name 'fDenyTSConnections'
+                            if ($null -eq $rdpKey) { throw 'no value' }
                             if ($rdpKey -eq 0) {
                                 $status = "Pass"; $actual = "Enabled"
                             } else {
@@ -12579,7 +12687,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     'RDPDisabled' {
                         try {
-                            $rdpKey = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop).fDenyTSConnections
+                            $rdpKey = Get-RDPSetting -Name 'fDenyTSConnections'
+                            if ($null -eq $rdpKey) { throw 'no value' }
                             if ($rdpKey -eq 1) {
                                 $status = "Pass"; $actual = "Disabled"
                             } else {
@@ -12589,7 +12698,8 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     'NLAEnabled' {
                         try {
-                            $nla = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'UserAuthentication' -ErrorAction Stop).UserAuthentication
+                            $nla = Get-RDPSetting -Name 'UserAuthentication'
+                            if ($null -eq $nla) { throw 'no value' }
                             if ($nla -eq 1) {
                                 $status = "Pass"; $actual = "Required"
                             } else {
@@ -12728,17 +12838,18 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                     }
                     'GuestAccountDisabled' {
                         try {
-                            $guest = Get-LocalUser -Name "Guest" -ErrorAction Stop
+                            # By its number, because it can have another name
+                            $guest = Get-LocalUser -ErrorAction Stop | Where-Object { $_.SID.Value -like 'S-1-5-21-*-501' }
                             if ($guest.Enabled) {
                                 $status = "Fail"; $actual = "Enabled"
                             } else {
-                                $status = "Pass"; $actual = "Disabled"
+                                $status = "Pass"; $actual = if ($guest) { "Disabled" } else { "Not found" }
                             }
-                        } catch { $status = "Pass"; $actual = "Not found" }
+                        } catch { $status = "Warn"; $actual = "Unable to check" }
                     }
                     'AdminAccountDisabled' {
                         try {
-                            $adminAcct = Get-LocalUser -Name "Administrator" -ErrorAction Stop
+                            $adminAcct = Get-LocalUser -ErrorAction Stop | Where-Object { $_.SID.Value -like 'S-1-5-21-*-500' }
                             if ($adminAcct.Enabled) {
                                 $status = "Fail"; $actual = "Enabled"
                             } else {
@@ -12792,23 +12903,26 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
                         } catch { $status = "Warn"; $actual = "Unable to check" }
                     }
                     default {
-                        $status = "Warn"; $actual = "Unknown check: $checkName"
+                        $status = "Unknown"; $actual = "There's no check with this name"
                     }
                 }
 
+                # "Required": false turns a failure into a warning, true also fails what couldn't be checked.
+                # A name that doesn't exist always fails, or a typing mistake would pass.
+                if ($status -eq "Unknown") { $status = "Fail" }
+                elseif ($status -eq "Fail" -and $rule.Required -eq $false) { $status = "Warn" }
+                elseif ($status -eq "Warn" -and $rule.Required -eq $true) { $status = "Fail" }
+
                 # Determine required/expected for display
                 $expected = switch ($checkName) {
-                    'PasswordMinLength' { "Min $($rule.Min)" }
-                    'PasswordMaxAge' { "Max $($rule.Max) days" }
-                    'LockoutThreshold' { "Max $($rule.Max) attempts" }
-                    'UptimeDays' { "Max $($rule.Max) days" }
-                    default { if ($rule.Required -eq $true) { "Required" } else { "Not required" } }
+                    'PasswordMinLength' { "Min $(if ($null -ne $rule.Min) { $rule.Min } else { 8 })" }
+                    'PasswordMaxAge' { "Max $(if ($null -ne $rule.Max) { $rule.Max } else { 90 }) days" }
+                    'LockoutThreshold' { "Max $(if ($null -ne $rule.Max) { $rule.Max } else { 5 }) attempts" }
+                    'UptimeDays' { "Max $(if ($null -ne $rule.Max) { $rule.Max } else { 90 }) days" }
+                    default { if ($rule.Required -eq $false) { "Not required" } else { "Required" } }
                 }
 
-                # Treat warnings as failures if the rule is strictly required
-                $rulePass = ($status -eq "Pass")
-
-                if ($rulePass) { $pcPass++ }
+                if ($status -eq "Pass") { $pcPass++ }
                 elseif ($status -eq "Warn") { $pcWarn++ }
                 else { $pcFail++ }
 
@@ -12886,17 +13000,6 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
 
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  CLI action completed successfully." -color "Success"
-
-    # Save output to file if -OutputFile was specified
-    if ($script:CLIOutputFile -and $script:TranscriptPath -and (Test-Path -LiteralPath $script:TranscriptPath)) {
-        try {
-            Copy-Item -LiteralPath $script:TranscriptPath -Destination $script:CLIOutputFile -Force -ErrorAction Stop
-            Write-OutputColor "  Output saved: $($script:CLIOutputFile)" -color "Info"
-        }
-        catch {
-            Write-OutputColor "  Failed to save output: $($_.Exception.Message)" -color "Warning"
-        }
-    }
 
     # Exit with proper code for automation consumers
     if ($script:HeadlessMode) {
@@ -13044,8 +13147,23 @@ function Test-BatchConfig {
         if ($promoType -eq "NewForest" -and -not $Config.ForestName) {
             $null = $errors.Add("ForestName is required for NewForest DC promotion.")
         }
+        if ($promoType -eq "NewForest") {
+            foreach ($levelKey in "ForestMode", "DomainMode") {
+                if ($Config.$levelKey -and $Config.$levelKey -notin $script:ValidFunctionalLevels) {
+                    $null = $errors.Add("$levelKey '$($Config.$levelKey)' is invalid. Valid options: '$($script:ValidFunctionalLevels -join "', '")'.")
+                }
+            }
+        }
         if ($promoType -in @("AdditionalDC", "RODC") -and -not $Config.ForestName -and -not $Config.DomainName) {
             $null = $errors.Add("ForestName or DomainName is required for $promoType DC promotion.")
+        }
+    }
+
+    # Names of agents
+    if ($Config.InstallAgents) {
+        $agentNames = @(Get-AllAgentConfigs | ForEach-Object { $_.ToolName })
+        foreach ($name in @($Config.InstallAgents)) {
+            if ($name -notin $agentNames) { $null = $errors.Add("InstallAgents '$name' is invalid. Agents in rackstack.config.json: '$($agentNames -join "', '")'.") }
         }
     }
 
@@ -13135,8 +13253,45 @@ function Test-BatchConfig {
     }
 }
 
-# Check for batch mode parameters passed via environment variables or a config file
-# This is a simpler approach than full param() block which has issues with functions
+# Sets up this server from a batch file and ends the program. The exit code is 0 if every step worked.
+function Start-BatchFile {
+    param (
+        [Parameter(Mandatory=$true)]
+        [string]$Path,
+        # Without it, the window of a double-clicked EXE closes before anybody can read the result
+        [switch]$Pause
+    )
+
+    $batchErrors = 1
+    try {
+        $batchConfig = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-JsonText
+        $configHash = @{}
+        if ($null -ne $batchConfig) { $batchConfig.PSObject.Properties | ForEach-Object { $configHash[$_.Name] = $_.Value } }
+        if ($configHash.Count -eq 0) { throw "there are no settings in $Path" }
+
+        # The number of errors comes last. Before it come the lines of -OutputFormat JSON and whatever the
+        # steps returned: New-NetIPAddress and Install-WindowsFeature return an object, for example.
+        Start-BatchMode -Config $configHash | ForEach-Object {
+            if ($_ -is [int]) { $batchErrors = $_ }
+            elseif ($_ -is [string] -and $_.StartsWith('{')) { $_ }
+        }
+    }
+    catch {
+        Write-OutputColor "  ERROR: Batch mode stopped: $($_.Exception.Message)" -color "Error"
+    }
+
+    if ($Pause) { Write-PressEnter -Message "  Press Enter to close this window..." }
+    [Environment]::Exit([int]($batchErrors -gt 0))
+}
+
+# Two steps of a batch ask for a password. In a task nobody sees the question, and it would wait for days.
+function Assert-SomebodyThere {
+    param ([bool]$Somebody = [Environment]::UserInteractive)
+
+    if ($script:CLISilent -and -not $Somebody) { throw "This step asks for a password, and there's nobody to type it" }
+}
+
+# Goes through the steps of a batch file. What it returns last is the number of errors.
 function Start-BatchMode {
     param(
         [hashtable]$Config
@@ -13144,9 +13299,6 @@ function Start-BatchMode {
 
     # Start transcript for batch mode too
     $null = Start-ScriptTranscript
-
-    # Load environment defaults and custom licenses from rackstack.config.json (no wizard in batch mode)
-    Import-Defaults
 
     Write-OutputColor "" -color "Info"
     Write-OutputColor ("=" * 65) -color "Info"
@@ -13176,8 +13328,8 @@ function Start-BatchMode {
 
     $configType = if ($Config.ConfigType) { $Config.ConfigType.ToUpper() } else { "VM" }
 
-    # Dry-run mode detection
-    if ($Config.DryRun -eq $true) {
+    # Dry-run mode detection: either file can ask for it
+    if ($Config.DryRun -eq $true -or $script:BatchDryRun) {
         $script:DryRunMode = $true
         Write-OutputColor "`n  *** DRY RUN MODE ***" -color "Warning"
         Write-OutputColor "  No changes will be made. Actions will be logged only.`n" -color "Warning"
@@ -13276,65 +13428,26 @@ function Start-BatchMode {
     $errors = 0
     $script:BatchUndoStack = [System.Collections.Generic.List[object]]::new()
 
-    # Persist batch-undo state under ProgramData with admin-only ACLs. The prior location
-    # ($script:TempPath, default C:\Temp) is world-writable on default ACL inheritance from C:\.
-    # A non-admin local user could pre-plant a malicious batch-undo.json with an UndoScript
-    # containing `Add-LocalGroupMember Administrators attacker` — when the admin operator next
-    # answered Y to "Attempt rollback of previous session?", that script would execute elevated.
-    # Moving to %ProgramData%\<Tool>\state with explicit DACL of Administrators+SYSTEM only
-    # blocks the pre-plant entirely. Also verify the ACL at load time as defense-in-depth.
-    $stateDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath 'state'
-    if (-not (Test-Path -LiteralPath $stateDir)) {
-        try {
-            $null = New-Item -Path $stateDir -ItemType Directory -Force -ErrorAction Stop
-            # Lock down ACL: Administrators + SYSTEM full control, inherit; no Users/Authenticated Users.
-            $acl = Get-Acl -LiteralPath $stateDir
-            $acl.SetAccessRuleProtection($true, $false)  # disable inheritance, remove inherited ACEs
-            $acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
-            $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-            $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            Set-Acl -LiteralPath $stateDir -AclObject $acl -ErrorAction SilentlyContinue
-        } catch {
-            Write-OutputColor "  Warning: could not create or lock down state directory: $($_.Exception.Message)" -color "Warning"
-        }
-    }
-    $batchUndoPath = Join-Path $stateDir "batch-undo.json"
-
-    # Defense-in-depth: refuse to load if the file or directory's ACL grants write to a
-    # non-admin principal. Detect any ACE for a SID outside {Administrators, SYSTEM} with
-    # WriteData/Modify/FullControl.
+    # What undoes this batch is kept on disk, so a batch that was cut short can still be taken back.
+    # That file holds PowerShell code and runs as administrator, so only administrators may be able
+    # to write it. Without such a folder the batch runs without the file.
+    $stateDir = Get-RackStackSecureStateDir
+    $batchUndoPath = if ($stateDir) { Join-Path $stateDir "batch-undo.json" } else { $null }
+    $hasUndoFile = $batchUndoPath -and (Test-Path -LiteralPath $batchUndoPath)
     $aclSafe = $true
-    if (Test-Path -LiteralPath $batchUndoPath) {
-        try {
-            $fileAcl = Get-Acl -LiteralPath $batchUndoPath
-            foreach ($ace in $fileAcl.Access) {
-                if ($ace.AccessControlType -ne 'Allow') { continue }
-                $sid = $null
-                try { $sid = (New-Object System.Security.Principal.NTAccount($ace.IdentityReference.Value)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { }
-                if ($sid -in @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-32-549')) { continue }  # Admins/SYSTEM/Server Operators
-                if ($ace.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]::WriteData -bor
-                                                 [System.Security.AccessControl.FileSystemRights]::Modify -bor
-                                                 [System.Security.AccessControl.FileSystemRights]::FullControl)) {
-                    $aclSafe = $false
-                    Write-OutputColor "  REFUSING to load batch-undo state: $($ace.IdentityReference.Value) has write access to $batchUndoPath." -color "Error"
-                    Write-OutputColor "  This is a privilege-escalation guard. Delete the file manually if you trust its origin." -color "Warning"
-                    break
-                }
-            }
-        } catch {
-            $aclSafe = $false
-            Write-OutputColor "  Refusing to load batch-undo state: could not verify ACL ($($_.Exception.Message))." -color "Warning"
-        }
+    if (-not $batchUndoPath) {
+        Write-OutputColor "  Warning: no protected folder for the undo list. If this batch is cut short, it can't be rolled back later." -color "Warning"
+    }
+    elseif ($hasUndoFile -and -not (Test-RackStackStateFileAcl -Path $batchUndoPath)) {
+        $aclSafe = $false
+        Write-OutputColor "  REFUSING to load the undo list of an earlier batch: someone who isn't an administrator can change $batchUndoPath." -color "Error"
+        Write-OutputColor "  Delete that file after a look at it." -color "Warning"
     }
 
     # Check for previous batch session recovery data (skip in dry-run mode)
-    if (-not $script:DryRunMode -and $aclSafe -and (Test-Path -LiteralPath $batchUndoPath)) {
+    if (-not $script:DryRunMode -and $aclSafe -and $hasUndoFile) {
         Write-OutputColor "  Previous batch session recovery data found at: $batchUndoPath" -color "Warning"
-        Write-OutputColor "  Attempt rollback of previous session? [y/N]: " -color "Warning"
-        $recoveryChoice = Read-Host
-        if ($recoveryChoice -eq 'y' -or $recoveryChoice -eq 'Y') {
+        if (Confirm-UserAction -Message "  Attempt rollback of previous session?") {
             try {
                 $recoveredData = Get-Content -LiteralPath $batchUndoPath -Raw | ConvertFrom-Json
                 $recoveredStack = [System.Collections.Generic.List[object]]::new()
@@ -13364,6 +13477,8 @@ function Start-BatchMode {
 
     # Helper: persist undo stack to disk for crash recovery
     function Save-BatchUndoState {
+        # Nowhere safe to put it, or a file there that isn't ours: leave it alone.
+        if (-not $batchUndoPath -or -not $aclSafe) { return }
         try {
             $serializableStack = @($script:BatchUndoStack | ForEach-Object {
                 @{
@@ -13608,7 +13723,7 @@ function Start-BatchMode {
     # Step 4: Enable RDP
     $stepNum++
     if ($Config.EnableRDP) {
-        $rdpValue = (Get-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -ErrorAction SilentlyContinue).fDenyTSConnections
+        $rdpValue = Get-RDPSetting -Name 'fDenyTSConnections'
         if ($rdpValue -eq 0) {
             Write-OutputColor "  [$stepNum/$totalSteps] RDP: already enabled" -color "Debug"
             $skipped++
@@ -13621,6 +13736,7 @@ function Start-BatchMode {
             }
             else {
             try {
+                if ((Get-RDPSetting -Name 'fDenyTSConnections' -Policy) -eq 1) { throw 'a group policy keeps Remote Desktop off' }
                 Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0 -ErrorAction Stop
                 Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
                 Write-OutputColor "           RDP enabled." -color "Success"
@@ -13757,7 +13873,8 @@ function Start-BatchMode {
             }
         }
         else {
-            Write-OutputColor "  [$stepNum/$totalSteps] Power plan: unknown '$($Config.SetPowerPlan)'" -color "Warning"
+            Write-OutputColor "  [$stepNum/$totalSteps] Power plan: unknown '$($Config.SetPowerPlan)'" -color "Error"
+            $errors++
         }
     }
     else {
@@ -13877,6 +13994,7 @@ function Start-BatchMode {
             $existingUser = Get-LocalUser -Name $adminName -ErrorAction SilentlyContinue
             if ($existingUser) {
                 Write-OutputColor "           Account '$adminName' already exists." -color "Warning"
+                $skipped++
             } else {
                 if ($script:CLISilent) {
                     # Headless mode: Read-Host would hang. Pull the password from
@@ -13954,6 +14072,7 @@ function Start-BatchMode {
                 Clear-MenuCache
             } else {
                 Write-OutputColor "           Already disabled." -color "Debug"
+                $skipped++
             }
         }
         catch {
@@ -13989,6 +14108,7 @@ function Start-BatchMode {
         }
         else {
         try {
+            Assert-SomebodyThere
             $domainCred = Get-Credential -Message "Enter credentials to join $($Config.DomainName)"
             if ($domainCred) {
                 Add-Computer -DomainName $Config.DomainName -Credential $domainCred -Force -ErrorAction Stop
@@ -14080,6 +14200,7 @@ function Start-BatchMode {
         }
         else {
         try {
+            Assert-SomebodyThere
             # Ensure AD DS role is installed
             $addsFeature = Get-WindowsFeature -Name AD-Domain-Services -ErrorAction SilentlyContinue
             if ($null -eq $addsFeature -or -not $addsFeature.Installed) {
@@ -14245,7 +14366,7 @@ function Start-BatchMode {
                 Add-SessionChange -Category "Host Storage" -Description "Initialized $($driveLetter): for VM storage"
                 Clear-MenuCache
             } else {
-                Write-OutputColor "           No suitable data drive found." -color "Warning"
+                throw "no suitable data drive found"
             }
         }
         catch {
@@ -14302,7 +14423,7 @@ function Start-BatchMode {
                         Add-SessionChange -Category "Network" -Description "Created SET '$vSwitchName'"
                         Clear-MenuCache
                     } else {
-                        Write-OutputColor "           No adapters with internet found for SET." -color "Warning"
+                        throw "no adapter with internet found for the switch"
                     }
                 }
                 "External" {
@@ -14324,7 +14445,7 @@ function Start-BatchMode {
                         Add-SessionChange -Category "Network" -Description "Created External switch '$vSwitchName'"
                         Clear-MenuCache
                     } else {
-                        Write-OutputColor "           No physical adapter found for External switch." -color "Warning"
+                        throw "no physical adapter found for the switch"
                     }
                 }
                 "Internal" {
@@ -14342,7 +14463,7 @@ function Start-BatchMode {
                     Clear-MenuCache
                 }
                 default {
-                    Write-OutputColor "           Unknown switch type '$vSwitchType'." -color "Warning"
+                    throw "unknown switch type '$vSwitchType'"
                 }
             }
             if ($vSwitchType -in "External","Internal","Private") {
@@ -14418,7 +14539,7 @@ function Start-BatchMode {
                     $skipped++
                 }
             } else {
-                Write-OutputColor "           No External switch found. Create a switch first." -color "Warning"
+                throw "there is no External switch to put them on"
             }
         }
         catch {
@@ -14487,10 +14608,10 @@ function Start-BatchMode {
                         Add-SessionChange -Category "Network" -Description "Configured iSCSI: A-side $ip1, B-side $ip2"
                         Clear-MenuCache
                     } else {
-                        Write-OutputColor "           Not enough iSCSI adapters found (need 2, found $($iscsiAdapters.Count))." -color "Warning"
+                        throw "iSCSI needs 2 adapters, found $($iscsiAdapters.Count)"
                     }
                 } else {
-                    Write-OutputColor "           Could not determine host number for iSCSI." -color "Warning"
+                    throw "no host number from 1 to 24 for iSCSI: set iSCSIHostNumber, or name the host like SITE-HV2"
                 }
             } else {
                 # Non-iSCSI backends: use the generalized initializer
@@ -14537,13 +14658,14 @@ function Start-BatchMode {
         try {
             if ($storageBackend -in @("S2D", "SMB3", "NVMeoF", "Local")) {
                 Write-OutputColor "           MPIO not required for $storageBackend (handled natively)." -color "Info"
+                $skipped++
             } elseif (Test-MPIOInstalled) {
                 Initialize-MPIOForBackend -BackendType $storageBackend
                 $changesApplied++
                 Add-SessionChange -Category "System" -Description "Configured MPIO for $storageBackend"
                 Clear-MenuCache
             } else {
-                Write-OutputColor "           MPIO not installed. Install it first (step 9)." -color "Warning"
+                throw "MPIO is not installed: set InstallMPIO too"
             }
         }
         catch {
@@ -14609,51 +14731,40 @@ function Start-BatchMode {
         Write-OutputColor "  [$stepNum/$totalSteps] Defender exclusions: skipped" -color "Debug"
     }
 
-    # Step 23: Install agents (v1.8.0)
+    # Step 23: Install agents. Only the one in AgentInstaller can be installed, the others are checked.
     $stepNum++
-    $agentsToInstall = @()
-    if ($Config.InstallAgents -and $Config.InstallAgents -is [array]) {
-        # New array syntax: list of agent ToolNames to install
-        $allAgentConfigs = Get-AllAgentConfigs
-        foreach ($agentName in $Config.InstallAgents) {
-            $match = $allAgentConfigs | Where-Object { $_.ToolName -eq $agentName }
-            if ($match) { $agentsToInstall += $match }
-        }
-    }
-    elseif ($Config.InstallAgent) {
-        # Backward compat: boolean installs primary agent only
-        $agentsToInstall += $script:AgentInstaller
-    }
+    $allAgents = @(Get-AllAgentConfigs)
+    $agentsToInstall = @(if ($Config.InstallAgents) { $allAgents | Where-Object { $_.ToolName -in @($Config.InstallAgents) } } elseif ($Config.InstallAgent) { $allAgents[0] })
 
-    if ($agentsToInstall.Count -gt 0 -and (Test-AgentInstallerConfigured)) {
-        foreach ($agentCfg in $agentsToInstall) {
-            $agentInstalled = Test-AgentInstalledByConfig -AgentConfig $agentCfg
-            if ($agentInstalled) {
-                Write-OutputColor "  [$stepNum/$totalSteps] $($agentCfg.ToolName) agent: already installed" -color "Debug"
-                $skipped++
+    foreach ($agentCfg in $agentsToInstall) {
+        $agentStatus = if ($agentCfg.IsPrimary) { Test-AgentInstalled } else { Test-AgentInstalledByConfig -AgentConfig $agentCfg }
+        if ($agentStatus.Installed) {
+            Write-OutputColor "  [$stepNum/$totalSteps] $($agentCfg.ToolName) agent: already installed" -color "Debug"
+            $skipped++
+        }
+        elseif (-not $agentCfg.IsPrimary) {
+            Write-OutputColor "  [$stepNum/$totalSteps] $($agentCfg.ToolName) agent: not installed. It's one of the AdditionalAgents, and those have to be installed by hand." -color "Error"
+            $errors++
+        }
+        else {
+            Write-OutputColor "  [$stepNum/$totalSteps] Installing $($agentCfg.ToolName) agent..." -color "Info"
+            if ($script:DryRunMode) {
+                Write-OutputColor "           [DRY RUN] Would install $($agentCfg.ToolName) agent" -color "Info"
+                $changesApplied++
             }
             else {
-                Write-OutputColor "  [$stepNum/$totalSteps] Installing $($agentCfg.ToolName) agent..." -color "Info"
-                if ($script:DryRunMode) {
-                    Write-OutputColor "           [DRY RUN] Would install $($agentCfg.ToolName) agent" -color "Info"
-                    $changesApplied++
-                }
-                else {
                 try {
                     Install-Agent -Unattended
                     $changesApplied++
-                    Add-SessionChange -Category "Software" -Description "Installed $($agentCfg.ToolName) agent via batch mode"
-                    Clear-MenuCache
                 }
                 catch {
                     Write-OutputColor "           Failed: $_" -color "Error"
                     $errors++
                 }
-                }
             }
         }
     }
-    else {
+    if ($agentsToInstall.Count -eq 0) {
         Write-OutputColor "  [$stepNum/$totalSteps] Agent install: skipped" -color "Debug"
     }
 
@@ -14668,13 +14779,17 @@ function Start-BatchMode {
         else {
         try {
             $readiness = Test-ClusterReadiness
-            if ($readiness.AllPassed) {
+            $open = @($readiness.Checks | Where-Object { $_ -and $_.Status -ne 'OK' })
+            if ($readiness.Ready) {
                 Write-OutputColor "           Cluster readiness: all checks passed" -color "Success"
             }
+            elseif ($open.Count -eq 0) {
+                Write-OutputColor "           Cluster readiness: this server isn't in a cluster, nothing to check" -color "Warning"
+            }
             else {
-                Write-OutputColor "           Cluster readiness: $($readiness.FailedChecks.Count) issue(s) found" -color "Warning"
-                foreach ($fc in $readiness.FailedChecks) {
-                    Write-OutputColor "             - $fc" -color "Warning"
+                Write-OutputColor "           Cluster readiness: $($open.Count) of $($readiness.Checks.Count) checks didn't pass" -color "Warning"
+                foreach ($check in $open) {
+                    Write-OutputColor "             - $($check.Check): $($check.Detail)" -color "Warning"
                 }
             }
             $changesApplied++
@@ -14774,7 +14889,7 @@ function Start-BatchMode {
     }
 
     # Clean up batch undo persistence file (clean exit)
-    if (Test-Path -LiteralPath $batchUndoPath) {
+    if ($batchUndoPath -and $aclSafe -and (Test-Path -LiteralPath $batchUndoPath)) {
         try {
             Remove-Item -LiteralPath $batchUndoPath -Force -ErrorAction Stop
         }
@@ -14846,31 +14961,6 @@ function Start-BatchMode {
 
     # Return the error count so CLI callers can set a meaningful exit code
     return $errors
-}
-
-# Check for batch config file (only if script path is valid)
-if ($script:ScriptPath) {
-    $scriptDir = Split-Path -Parent $script:ScriptPath
-    $batchConfigPath = Join-Path $scriptDir "batch_config.json"
-    if (Test-Path -LiteralPath $batchConfigPath) {
-        # Verify elevation before batch mode
-        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        if (-not $isAdmin) {
-            Write-OutputColor "  ERROR: Batch mode requires administrator privileges." -color "Error"
-            [Environment]::Exit(1)
-        }
-        try {
-            $batchConfig = Get-Content -LiteralPath $batchConfigPath -Raw | ConvertFrom-Json
-            $configHash = @{}
-            $batchConfig.PSObject.Properties | ForEach-Object { $configHash[$_.Name] = $_.Value }
-            $batchErrors = Start-BatchMode -Config $configHash
-            [Environment]::Exit([int]([int]$batchErrors -gt 0))
-        }
-        catch {
-            Write-OutputColor "  Failed to load batch config: $_" -color "Error"
-            [Environment]::Exit(1)
-        }
-    }
 }
 
 #endregion

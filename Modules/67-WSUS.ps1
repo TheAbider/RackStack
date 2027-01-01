@@ -177,16 +177,6 @@ function Invoke-WSUSPostInstall {
         return $false
     }
 
-    if (-not (Test-Path -LiteralPath $contentPath)) {
-        try {
-            $null = New-Item -LiteralPath $contentPath -ItemType Directory -Force -ErrorAction Stop
-        }
-        catch {
-            Write-OutputColor "  Could not create content directory '$contentPath': $($_.Exception.Message)" -color "Error"
-            return $false
-        }
-    }
-
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
         # The Windows Internal Database init is partially ONE-WAY — the role
         # can be uninstalled but the DB state and downloaded updates are
@@ -203,6 +193,16 @@ function Invoke-WSUSPostInstall {
         Write-OutputColor "  Queued (Dry-Run): WSUS post-install (content: $contentPath)." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued WSUS post-install"
         return $true
+    }
+
+    if (-not (Test-Path -LiteralPath $contentPath)) {
+        try {
+            $null = New-Item -Path $contentPath -ItemType Directory -Force -ErrorAction Stop
+        }
+        catch {
+            Write-OutputColor "  Could not create content directory '$contentPath': $($_.Exception.Message)" -color "Error"
+            return $false
+        }
     }
 
     Write-OutputColor "  Running WSUS post-install (content: $contentPath)..." -color "Info"
@@ -248,6 +248,7 @@ function Set-WSUSDefaultConfiguration {
         return $false
     }
 
+    if (Test-DryRunStop 'setting up WSUS') { return $false }
     Write-OutputColor "  Applying default WSUS configuration..." -color "Info"
 
     # 1. Update language — restrict to the configured language to keep the

@@ -124,6 +124,7 @@ function Set-DefenderExclusions {
                 Write-PressEnter
             }
             "2" {
+                if (Test-DryRunStop 'adding a path' -Pause) { continue }
                 Write-OutputColor "" -color "Info"
                 $customPath = Read-Host "  Enter path to exclude"
                 $navResult = Test-NavigationCommand -UserInput $customPath
@@ -179,6 +180,7 @@ function Set-DefenderExclusions {
                 Write-PressEnter
             }
             "3" {
+                if (Test-DryRunStop 'adding a process' -Pause) { continue }
                 Write-OutputColor "" -color "Info"
                 $customProc = Read-Host "  Enter process name to exclude (e.g., myapp.exe)"
                 $navResult = Test-NavigationCommand -UserInput $customProc
@@ -278,9 +280,15 @@ function Add-HyperVDefenderExclusions {
         foreach ($vmPath in $script:DefenderCommonVMPaths) {
             if (Test-Path -LiteralPath $vmPath) { $capPaths += $vmPath }
         }
-        $capPaths = @($capPaths | Select-Object -Unique)
-        $capProcs = @("vmms.exe", "vmwp.exe", "vmsp.exe", "vmcompute.exe")
-        $capExts  = @(".vhd", ".vhdx", ".avhd", ".avhdx", ".vsv", ".iso", ".vhds")
+        # Without what's excluded already: undoing the step would take that away too
+        $prefs = Get-MpPreference -ErrorAction SilentlyContinue
+        $capPaths = @($capPaths | Select-Object -Unique | Where-Object { $_ -notin $prefs.ExclusionPath })
+        $capProcs = @("vmms.exe", "vmwp.exe", "vmsp.exe", "vmcompute.exe" | Where-Object { $_ -notin $prefs.ExclusionProcess })
+        $capExts  = @(".vhd", ".vhdx", ".avhd", ".avhdx", ".vsv", ".iso", ".vhds" | Where-Object { $_ -notin $prefs.ExclusionExtension })
+        if ($capPaths.Count + $capProcs.Count + $capExts.Count -eq 0) {
+            Write-OutputColor "  All of them are excluded already." -color "Info"
+            return
+        }
         Push-DryRunStep -Label "Add Hyper-V Defender exclusions ($($capPaths.Count) paths, $($capProcs.Count) processes, $($capExts.Count) extensions)" -Category "Security" -OneWay $false `
             -Params @{ Paths = $capPaths; Processes = $capProcs; Extensions = $capExts } `
             -Preflight {
@@ -288,9 +296,9 @@ function Add-HyperVDefenderExclusions {
                 else { "Add-MpPreference cmdlet unavailable — Defender module not present" }
             } `
             -Apply {
-                foreach ($p in $capPaths) { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue }
-                foreach ($p in $capProcs) { Add-MpPreference -ExclusionProcess $p -ErrorAction SilentlyContinue }
-                foreach ($e in $capExts)  { Add-MpPreference -ExclusionExtension $e -ErrorAction SilentlyContinue }
+                foreach ($p in $capPaths) { Add-MpPreference -ExclusionPath $p -ErrorAction Stop }
+                foreach ($p in $capProcs) { Add-MpPreference -ExclusionProcess $p -ErrorAction Stop }
+                foreach ($e in $capExts)  { Add-MpPreference -ExclusionExtension $e -ErrorAction Stop }
             }.GetNewClosure() `
             -Undo {
                 foreach ($p in $capPaths) { Remove-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue }
@@ -481,6 +489,8 @@ function Show-AllDefenderExclusions {
 
 # Function to remove a Defender exclusion
 function Remove-DefenderExclusion {
+    if (Test-DryRunStop 'removing an exclusion') { return }
+
     try {
         $prefs = Get-MpPreference -ErrorAction Stop
     }
@@ -635,8 +645,12 @@ function Show-DefenderStatus {
             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Warning"
             Write-OutputColor "  │$("  RECENT THREAT DETECTIONS ($($threats.Count) total)".PadRight(72))│" -color "Warning"
             Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Warning"
+            # A detection only has the threat's number. The names are in the list of threats.
+            $threatNames = @{}
+            foreach ($known in Get-MpThreat -ErrorAction SilentlyContinue) { $threatNames["$($known.ThreatID)"] = $known.ThreatName }
             foreach ($threat in $recent) {
-                $tName = if ($threat.ThreatName) { $threat.ThreatName } else { "Unknown" }
+                $tName = $threatNames["$($threat.ThreatID)"]
+                if (-not $tName) { $tName = "Unknown (ID $($threat.ThreatID))" }
                 if ($tName.Length -gt 42) { $tName = $tName.Substring(0, 39) + "..." }
                 $tDate = if ($null -ne $threat.InitialDetectionTime) { $threat.InitialDetectionTime.ToString("MM/dd HH:mm") } else { "N/A" }
                 $line = "  $($tName.PadRight(44)) $tDate"

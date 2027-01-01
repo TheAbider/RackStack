@@ -60,6 +60,8 @@ Select `[1] Standalone Host`, then choose:
 
 ### Option 2: Failover Cluster
 
+Start RackStack on one of the cluster's nodes. It makes the VM there and adds it to the cluster, so from any other computer the connection is refused.
+
 Select `[2] Failover Cluster`. RackStack discovers available clusters:
 - **Local cluster:** Detected if this server is already a cluster member.
 - **AD-discovered clusters:** Found via Active Directory service principal name queries.
@@ -109,6 +111,8 @@ If you plan to use pre-installed OS images:
 2. VHDs are cached in `_BaseImages` and reused across all VM deployments.
 3. Each VM deployment copies the base VHD to the VM's own storage folder.
 
+They only work for VMs on the server RackStack runs on, or on a cluster it's a node of. For another host, start RackStack there or use blank disks.
+
 ---
 
 ## Step 4: Add VMs to Queue
@@ -136,7 +140,7 @@ If you plan to use pre-installed OS images:
 
 ### Editing Queued VMs
 
-From the queue management screen (`[3] Manage / Deploy Queue`):
+From the queue management screen (`[3] Manage Queue`):
 - View all queued VMs with summary (vCPU, RAM, disk, OS source).
 - Select a VM number to edit its full configuration.
 - Remove individual VMs from the queue.
@@ -200,11 +204,9 @@ After deployment completes:
 
 RackStack ships with three generic built-in templates:
 
-| # | Server Type | OS | vCPU | RAM | C: Drive | D: Drive | Notes |
-|---|-------------|----|------|-----|----------|----------|-------|
-| 1 | Domain Controller (DC) | Windows | 4 | 8 GB Dynamic | 100 GB Fixed | -- | TimeSyncWithHost disabled |
-| 2 | File Server (FS) | Windows | 4 | 8 GB Dynamic | 100 GB Fixed | 200 GB Fixed | |
-| 3 | Web Server (WEB) | Windows | 4 | 8 GB Dynamic | 100 GB Fixed | -- | IIS |
+1. **Domain Controller (DC)**: Windows, 4 vCPU, 8 GB dynamic RAM, C: 100 GB fixed. TimeSyncWithHost disabled
+2. **File Server (FS)**: Windows, 4 vCPU, 8 GB dynamic RAM, C: 100 GB fixed, D: 200 GB fixed
+3. **Web Server (WEB)**: Windows, 4 vCPU, 8 GB dynamic RAM, C: 100 GB fixed. IIS
 
 Add custom templates (SQL, APP, etc.) or override built-in specs via `CustomVMTemplates` in `rackstack.config.json`. See the [Configuration Guide](Configuration.md#custom-vm-templates) for details.
 
@@ -244,8 +246,9 @@ If no CSVs are available, it falls back to the Hyper-V default paths on the node
 
 For remote standalone hosts, RackStack uses WinRM/PowerShell Remoting to:
 - Create directories on the remote host via `Invoke-Command`.
-- Create VHDs using remote `-ComputerName` parameters.
-- Note: `New-VM` does not support `-Credential` directly; it uses the WinRM session context.
+- Create VHDs, and read the free space there.
+
+The VM itself is made with `New-VM -ComputerName`. If you entered other credentials, they're used for every step.
 
 ---
 
@@ -254,11 +257,13 @@ For remote standalone hosts, RackStack uses WinRM/PowerShell Remoting to:
 | Issue | Likely Cause | Quick Fix |
 |-------|-------------|-----------|
 | "Failed to connect" to local host | Hyper-V not installed | Install Hyper-V role, reboot |
-| "No virtual switches found" | SET/vSwitch not created | Create via NIC configuration menu |
+| "No virtual switches found" | SET/vSwitch not created | Create one under Network Configuration > Virtualization Host Networking |
 | "VM already exists" | Duplicate name on host/cluster | Choose different name or delete old VM |
 | VHD copy fails | Disk space or corrupt base image | Check space, re-download VHD |
 | "Access Denied" on remote host | WinRM not enabled or wrong credentials | Run `Enable-PSRemoting` on remote host |
-| Cluster VM role fails to add | Not a cluster member or insufficient rights | Verify cluster membership |
+| "Start RackStack on one of its nodes" | This computer isn't a node of that cluster | Start RackStack on a node |
+| Cluster VM role fails to add | Insufficient rights | Check that your account may manage the cluster |
+| VM has no network | Made with version 1.123.1 or older | See [Network Adapter Attach Fails](Troubleshooting.md#network-adapter-attach-fails) |
 | Dynamic memory settings error | Min > Startup or Startup > Max | RackStack auto-calculates: 25% min, 50% startup |
 | Linux VM boot fails | Wrong Secure Boot template | RackStack sets UEFI CA for Linux automatically |
 

@@ -560,6 +560,8 @@ function Initialize-NewDisk {
     Write-OutputColor "  Initializing prepares the disk for partitioning." -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'initializing a disk') { return }
+
     # Uninitialized (RAW) disks include brand-new disks that ship OFFLINE. We deliberately keep
     # them selectable (Select-Disk -AllowOffline below) and bring the CHOSEN disk online right
     # before initializing, instead of bulk-onlining every offline disk (some may be offline on
@@ -661,7 +663,7 @@ function Initialize-NewDisk {
     Write-OutputColor "  WARNING: This will prepare the disk for use." -color "Warning"
     Write-OutputColor "  Partition Style: $partitionStyle" -color "Info"
 
-    if (-not (Confirm-UserAction -Message "Initialize Disk $($disk.Number) as $partitionStyle?")) {
+    if (-not (Confirm-UserAction -Message "Initialize Disk $($disk.Number) as ${partitionStyle}?")) {
         Write-OutputColor "  Operation cancelled." -color "Info"
         return
     }
@@ -689,6 +691,8 @@ function Set-DiskOnlineStatus {
 
     Write-OutputColor "  This allows you to bring disks online or take them offline." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'setting a disk online or offline') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -AllowOffline
 
@@ -774,6 +778,36 @@ function Set-DiskOnlineStatus {
     }
 }
 
+# Why a disk must not be cleared, or $null if nothing speaks against it. A disk in a Storage Pool or
+# with a Cluster Shared Volume is refused: the rest of the cluster still counts on it. So is a disk
+# for which one of the questions can't be answered (no Storage module, cluster service down, and so
+# on), because that's where a wrong guess would cost the most.
+function Get-DiskClearBlocker {
+    param([Parameter(Mandatory = $true)][int]$DiskNumber)
+    try {
+        $phys = @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { "$($_.DeviceId)" -eq "$DiskNumber" })
+        foreach ($p in $phys) {
+            # Every disk is in the primordial pool. Only the others are real ones.
+            $pool = $p | Get-StoragePool -ErrorAction Stop | Where-Object { $_.IsPrimordial -eq $false } | Select-Object -First 1
+            if ($pool) { return "disk is a member of Storage Pool '$($pool.FriendlyName)'" }
+        }
+    }
+    catch {
+        return "could not verify Storage Pool membership ($($_.Exception.Message)); refusing as fail-safe"
+    }
+    # Without the cluster commands this computer can't have a Cluster Shared Volume.
+    if (Get-Command Get-ClusterSharedVolume -ErrorAction SilentlyContinue) {
+        try {
+            $csv = Get-ClusterSharedVolume -ErrorAction Stop | Where-Object { $_.SharedVolumeInfo.Partition.DiskNumber -eq $DiskNumber } | Select-Object -First 1
+            if ($csv) { return "disk hosts Cluster Shared Volume '$($csv.Name)'" }
+        }
+        catch {
+            return "could not verify Cluster Shared Volume membership ($($_.Exception.Message)); refusing as fail-safe"
+        }
+    }
+    return $null
+}
+
 # Function to clear/wipe a disk
 function Clear-DiskData {
     Clear-Host
@@ -842,37 +876,17 @@ function Clear-DiskData {
         # Apply runs; no Undo scriptblock can put it back.
         $capDiskNum = $disk.Number
         $capDiskName = $disk.FriendlyName
+        $capDiskId = $disk.UniqueId
         Push-DryRunStep -Label "CLEAR Disk $capDiskNum ($capDiskName) — destroys all partitions" -Category "Storage" -OneWay $true `
             -Params @{ DiskNumber = $capDiskNum; FriendlyName = $capDiskName } `
             -Preflight {
                 $d = Get-Disk -Number $capDiskNum -ErrorAction SilentlyContinue
                 if (-not $d) { return "Disk $capDiskNum no longer present" }
                 if ($d.IsBoot -or $d.IsSystem) { return "Disk $capDiskNum is the system/boot disk — refusing" }
-                # Re-run the Storage Pool / CSV-member fail-safe at queue AND
-                # commit time. The normal-path block below only runs when NOT
-                # committing from the queue, so this Preflight is the gate the
-                # atomic / step-by-step commit actually relies on.
-                $blockReason = $null
-                try {
-                    $poolPhys = Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.DeviceId -eq [string]$capDiskNum -and $_.CanPool -eq $false }
-                    if ($poolPhys) {
-                        $pool = Get-StoragePool -PhysicalDisks $poolPhys -ErrorAction SilentlyContinue | Where-Object { $_.IsPrimordial -eq $false } | Select-Object -First 1
-                        if ($pool) { $blockReason = "disk is a member of Storage Pool '$($pool.FriendlyName)'" }
-                    }
-                } catch {
-                    $blockReason = "could not verify Storage Pool membership ($($_.Exception.Message)); refusing as fail-safe"
-                }
-                if (-not $blockReason) {
-                    try {
-                        $csvCmd = Get-Command Get-ClusterSharedVolume -ErrorAction SilentlyContinue
-                        if ($csvCmd) {
-                            $csv = Get-ClusterSharedVolume -ErrorAction Stop | Where-Object { $_.SharedVolumeInfo.Partition.DiskNumber -eq $capDiskNum }
-                            if ($csv) { $blockReason = "disk hosts Cluster Shared Volume '$($csv.Name)'" }
-                        }
-                    } catch {
-                        $blockReason = "could not verify Cluster Shared Volume membership ($($_.Exception.Message)); refusing as fail-safe"
-                    }
-                }
+                # Disk numbers can change between queueing and commit. Only the disk that was picked may go.
+                if ($d.UniqueId -ne $capDiskId) { return "Refusing: Disk $capDiskNum isn't the disk that was picked ($capDiskName)" }
+                # Asked again at commit time: this Preflight is the gate the commit relies on.
+                $blockReason = Get-DiskClearBlocker -DiskNumber $capDiskNum
                 if ($blockReason) { return "Refusing: $blockReason" }
                 return $true
             }.GetNewClosure() `
@@ -889,33 +903,8 @@ function Clear-DiskData {
     # online, and `Clear-Disk -RemoveData` against such a disk produces a broken state
     # the rest of the cluster has to reconcile.
     #
-    # Fail-safe: if either probe throws (Storage module missing, FailoverClusters cmdlet
-    # not installed, cluster service degraded), we refuse the clear rather than fall
-    # through. A bare `catch { }` here would defeat the v1.98.4 destructive-op gate on
-    # exactly the hosts where verification is least reliable.
-    $blockReason = $null
-    try {
-        $poolPhys = Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.DeviceId -eq [string]$disk.Number -and $_.CanPool -eq $false }
-        if ($poolPhys) {
-            $pool = Get-StoragePool -PhysicalDisks $poolPhys -ErrorAction SilentlyContinue | Where-Object { $_.IsPrimordial -eq $false } | Select-Object -First 1
-            if ($pool) { $blockReason = "disk is a member of Storage Pool '$($pool.FriendlyName)'" }
-        }
-    } catch {
-        $blockReason = "could not verify Storage Pool membership ($($_.Exception.Message)); refusing as fail-safe"
-    }
-    if (-not $blockReason) {
-        try {
-            $csvCmd = Get-Command Get-ClusterSharedVolume -ErrorAction SilentlyContinue
-            if ($csvCmd) {
-                $csv = Get-ClusterSharedVolume -ErrorAction Stop | Where-Object { $_.SharedVolumeInfo.Partition.DiskNumber -eq $disk.Number }
-                if ($csv) { $blockReason = "disk hosts Cluster Shared Volume '$($csv.Name)'" }
-            }
-            # If FailoverClusters module isn't installed at all, this host can't have CSVs — proceeding is safe.
-        } catch {
-            # Cmdlet exists but threw (cluster service down, RPC failure, partial enumeration) — refuse.
-            $blockReason = "could not verify Cluster Shared Volume membership ($($_.Exception.Message)); refusing as fail-safe"
-        }
-    }
+    # Fail-safe: if either question can't be answered, we refuse the clear.
+    $blockReason = Get-DiskClearBlocker -DiskNumber $disk.Number
     if ($blockReason) {
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  REFUSING to clear: $blockReason." -color "Error"
@@ -946,6 +935,8 @@ function New-DiskPartition {
 
     Write-OutputColor "  This will create a new partition on a disk." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'creating a partition') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
@@ -1102,6 +1093,8 @@ function Remove-DiskPartition {
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  WARNING: This will delete a partition and ALL DATA on it!" -color "Warning"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'deleting a partition') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
@@ -1409,6 +1402,8 @@ function Expand-DiskVolume {
     Write-OutputColor "  This extends a volume to use unallocated space on the disk." -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'extending a volume') { return }
+
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
     if (-not $disk) {
@@ -1528,6 +1523,8 @@ function Compress-DiskVolume {
 
     Write-OutputColor "  This shrinks a volume to create unallocated space." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'shrinking a volume') { return }
 
     $disk = Select-Disk -Prompt "Select a disk:" -OnlyInitialized
 
@@ -1748,7 +1745,7 @@ function Move-OpticalDriveLetter {
     # Find a free letter starting from Z going down
     $map = Get-DriveLetterMap
     $newLetter = $null
-    foreach ($letter in [char[]]('Z'..'C')) {
+    foreach ($letter in [char[]]([char]'Z'..[char]'C')) {
         $letterStr = [string]$letter
         if ($map[$letterStr].Status -eq "Available") {
             $newLetter = $letterStr
@@ -1761,6 +1758,7 @@ function Move-OpticalDriveLetter {
         return $false
     }
 
+    if (Test-DryRunStop 'moving the CD/DVD drive') { return $false }
     Write-OutputColor "  Moving CD/DVD from $($CurrentLetter): to $($newLetter):..." -color "Info"
 
     try {
@@ -1864,6 +1862,8 @@ function Set-VolumeDriveLetter {
 
     Write-OutputColor "  This changes or assigns a drive letter to any volume (including CD/DVD)." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'changing a drive letter') { return }
 
     # Show all volumes with drive letters (including CD/DVD)
     Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -2067,6 +2067,8 @@ function Set-VolumeLabel {
 
     Write-OutputColor "  This changes the label (name) of a volume." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'renaming a volume') { return }
 
     # Show volumes with drive letters
     $volumes = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Sort-Object DriveLetter)

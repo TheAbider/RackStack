@@ -36,22 +36,18 @@ $script:MaxDownloadRetries = 3                      # Max retry attempts for lar
 # Centralized timeout configuration (seconds)
 # These can be overridden via rackstack.config.json "Timeouts" section
 $script:Timeouts = @{
-    CIMQuery            = 10      # Standard CIM/WMI queries
-    CIMQuerySlow        = 15      # CIM queries on older/slower systems
-    WMIQuery            = 15      # Legacy WMI queries
-    iSCSIConnection     = 25      # iSCSI target connection
-    SubnetSweep         = 30      # Per-batch network sweep
-    DomainJoin          = 120     # Domain join operation
-    WindowsUpdate       = 300     # Windows Update cycle
-    FeatureInstall      = 1800    # Windows feature installation
-    LargeFileDownload   = 3600    # Large file download
-    VMCreation          = 60      # VM creation
-    ClusterOperation    = 300     # Cluster formation/validation
-    DCPromotion         = 600     # Domain controller promotion
-    CredentialExpiry    = 1800    # Cached credential expiry (30 min)
-    MenuCache           = 60      # Menu dashboard cache TTL
-    HealthCheckCache    = 30      # Health check result cache TTL
+    CIMQuery            = 10                                        # CIM/WMI queries of the health checks
+    WindowsUpdate       = $script:UpdateTimeoutSeconds
+    FeatureInstall      = $script:FeatureInstallTimeoutSeconds
+    LargeFileDownload   = $script:LargeFileDownloadTimeoutSeconds
 }
+
+# "DryRun": true in rackstack.config.json: batch mode only shows what it would change
+$script:BatchDryRun = $false
+
+# What the network test looks up and opens (rackstack.config.json keys of the same names)
+$script:NetworkTestDnsTarget = "google.com"
+$script:NetworkTestHttpsTarget = "https://www.microsoft.com"
 
 # Configurable MSP agent installer (override via rackstack.config.json AgentInstaller)
 $script:AgentInstaller = @{
@@ -233,7 +229,7 @@ if (-not $PSCommandPath -and $script:ScriptPath) {
 if (-not $script:ModuleRoot -and $script:ScriptPath) {
     $script:ModuleRoot = [System.IO.Path]::GetDirectoryName($script:ScriptPath)
 }
-$script:ScriptVersion = "1.123.1"
+$script:ScriptVersion = "1.123.2"
 $script:ScriptStartTime = Get-Date
 
 # Post-update cleanup: UpdateSelf / Rollback leave a `.pending-delete` sibling next to RackStack.exe.
@@ -262,6 +258,10 @@ $script:CLIListActions = if ($ListActions) { [bool]$ListActions } else { $false 
 # -Quiet auto-enabled when -OutputFormat JSON to ensure clean machine-readable output
 $script:CLIQuiet    = if ($Quiet -or $OutputFormat -eq 'JSON') { $true } else { $false }
 $script:CLIStream   = if ($Stream) { [bool]$Stream } else { $false }
+# Which parameters are on the command line: Tier and OutputFormat always have a value
+$script:CLIGiven = @($PSBoundParameters.Keys)
+# No menus after an action or one of the flags, so maybe nobody's there to answer a question
+if ($Action -or $Version -or $ListActions) { $script:NonInteractive = $true }
 
 # OS version detection (for feature compatibility)
 # 2012/2012 R2 lack SET, Storage Replica, Defender PowerShell module
@@ -272,9 +272,9 @@ $script:OSBuildNumber = try {
     try {
         [int](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber
     } catch {
-        # Both detection paths failed — warn loudly rather than silently pinning to 0.
-        # BuildNumber=0 would make every version-gated feature think we're on a pre-2008R2 OS.
-        Write-OutputColor "[WARN] OS build number detection failed (registry + WMI both unreachable). Feature compatibility checks may misbehave." -color "Warning"
+        # With 0, every check of the version takes this for something older than 2008 R2, so it has to be said.
+        # Write-OutputColor isn't loaded yet.
+        [Console]::Error.WriteLine("WARNING: Windows doesn't say which version it is, neither in the registry nor through WMI. Some features may be missing.")
         0
     }
 }
@@ -316,6 +316,7 @@ $script:UndoStack = [System.Collections.Generic.List[object]]::new()
 # gate and actually execute.
 $script:DryRunMode = $false
 $script:ApplyingDryRunQueue = $false
+$script:StepError = $null              # the first error a queued step printed
 $script:DryRunQueue = [System.Collections.Generic.List[object]]::new()
 
 # QoL Features - Favorites and History (v2.8.0)

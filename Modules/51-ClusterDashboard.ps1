@@ -155,6 +155,8 @@ function Start-ClusterNodeDrain {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'draining a cluster node') { return }
+
     $cluster = Get-Cluster -ErrorAction SilentlyContinue
 
     if (-not $cluster) {
@@ -256,6 +258,8 @@ function Resume-ClusterNodeFromDrain {
     Write-OutputColor "  ║$(("                     RESUME CLUSTER NODE").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'resuming a cluster node') { return }
 
     $cluster = Get-Cluster -ErrorAction SilentlyContinue
 
@@ -563,7 +567,7 @@ function Test-ClusterReadiness {
         return @{ Ready = $false; Checks = @() }
     }
 
-    Clear-Host
+    if (-not $script:NonInteractive) { Clear-Host }
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ╔════════════════════════════════════════════════════════════════════════╗" -color "Info"
     Write-OutputColor "  ║$(("                    CLUSTER READINESS CHECK").PadRight(72))║" -color "Info"

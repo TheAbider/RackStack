@@ -965,6 +965,8 @@ function Test-GatewayConnectivity {
 }
 
 function Invoke-FlushDnsCache {
+    if (Test-DryRunStop 'clearing the DNS cache' -Pause) { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Flushing DNS client cache..." -color "Info"
 
@@ -1000,13 +1002,15 @@ function Invoke-FlushDnsCache {
 }
 
 function Invoke-NetworkStackReset {
+    if (Test-DryRunStop 'resetting the network stack' -Pause) { return }
+
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Warning"
     Write-OutputColor "  │$("  WARNING: Network Stack Reset".PadRight(72))│" -color "Warning"
     Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Warning"
-    Write-OutputColor "  │$("  This will reset Winsock catalog, TCP/IP stack, and firewall rules.".PadRight(72))│" -color "Warning"
+    Write-OutputColor "  │$("  This can reset the Winsock catalog and the TCP/IP settings.".PadRight(72))│" -color "Warning"
     Write-OutputColor "  │$("  A REBOOT IS REQUIRED after this operation.".PadRight(72))│" -color "Warning"
-    Write-OutputColor "  │$("  Custom firewall rules may need to be re-applied.".PadRight(72))│" -color "Warning"
+    Write-OutputColor "  │$("  [3] and [4] also remove fixed IP addresses. You lose the connection.".PadRight(72))│" -color "Warning"
     Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Warning"
     Write-OutputColor "" -color "Info"
 

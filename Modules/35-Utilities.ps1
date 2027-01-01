@@ -225,52 +225,106 @@ function Test-ScriptUpdate {
     Write-PressEnter
 }
 
-# Move a just-verified file out of a world-/user-writable temp location into an
-# Administrators+SYSTEM-only staging directory BEFORE it is executed, closing the TOCTOU
-# window where a lower-privileged process watching the temp path could swap the file between
-# the hash verification and the execution/use. Returns the new (protected) path, or $null if
-# staging could not be established — in which case the caller keeps using the original path.
+# Returns %ProgramData%\<ToolName>\<SubDir>, a folder only Administrators and SYSTEM can open,
+# or $null if it can't be made safe. Callers treat $null as "stop".
 #
-# The restrictive DACL is (re-)asserted on EVERY call, not just at creation: %ProgramData% lets
-# authenticated users create subdirectories, so a lower-privileged actor could pre-create the
-# stage dir with weak permissions; re-applying Administrators+SYSTEM-only (no inheritance) each
-# time prevents that from defeating the staging. Same SID/DACL pattern as the self-update stage.
-function Move-ToProtectedStaging {
+# Every signed-in user may create folders in %ProgramData%. Whoever creates one owns it, and an
+# owner can give themselves any right again later. So every level is looked at on every call:
+#   - A link, a file, or a folder that belongs to somebody else isn't used. It's renamed, with
+#     everything in it, and a new folder takes its place.
+#   - The rights are set again each time, on the outer folder too: whoever controls that one
+#     could rename the inner one.
+function Get-ProtectedDirectory {
     param(
         [Parameter(Mandatory = $true)]
         [ValidateNotNullOrEmpty()]
-        [string]$SourcePath,
+        [string]$SubDir,
 
-        [Parameter(Mandatory = $true)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Leaf,
-
-        [string]$SubDir = 'stage'
+        # Administrators and SYSTEM. Only the tests pass these two.
+        [string[]]$TrustedSid = @('S-1-5-32-544', 'S-1-5-18'),
+        [string]$Root = [Environment]::GetFolderPath('CommonApplicationData')
     )
-    try {
-        if (-not (Test-Path -LiteralPath $SourcePath)) { return $null }
-        $stageDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath $SubDir
-        if (-not (Test-Path -LiteralPath $stageDir)) {
-            $null = New-Item -Path $stageDir -ItemType Directory -Force -ErrorAction Stop
-        }
-        # Re-assert Administrators + SYSTEM only, no inheritance (idempotent hardening).
-        $stageAcl = Get-Acl -LiteralPath $stageDir
-        $stageAcl.SetAccessRuleProtection($true, $false)
-        $stageAcl.Access | ForEach-Object { [void]$stageAcl.RemoveAccessRule($_) }
-        $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-        $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-        $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-        $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-        Set-Acl -LiteralPath $stageDir -AclObject $stageAcl -ErrorAction Stop
 
-        $destPath = Join-Path $stageDir $Leaf
-        if (Test-Path -LiteralPath $destPath) { Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue }
-        Move-Item -LiteralPath $SourcePath -Destination $destPath -Force -ErrorAction Stop
-        return $destPath
+    try {
+        $desktop = $PSVersionTable.PSVersion.Major -lt 6
+
+        $path = $Root
+        foreach ($name in @($script:ToolName) + @($SubDir -split '\\')) {
+            $path = Join-Path $path $name
+            # A new one for each level: Windows writes the same rights object only once.
+            $acl = New-Object System.Security.AccessControl.DirectorySecurity
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $TrustedSid[0]))
+            foreach ($sid in $TrustedSid) {
+                $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+            }
+            $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            if ($item) {
+                $isLink = [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+                $owner = if ($isLink -or -not $item.PSIsContainer) { '' } else { (Get-Acl -LiteralPath $path -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+                if ($owner -notin $TrustedSid) {
+                    $aside = "$name.not-ours-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+                    Rename-Item -LiteralPath $path -NewName $aside -Force -ErrorAction Stop
+                    Write-OutputColor "  $path belongs to somebody else, so it isn't used. It's called $aside now." -color "Warning"
+                    $item = $null
+                }
+            }
+            if ($item) {
+                if ($desktop) { $item.SetAccessControl($acl) } else { [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl) }
+            }
+            else {
+                # Created with its rights in one step, so there's no moment in which others can add a file.
+                if ($desktop) { $null = [System.IO.Directory]::CreateDirectory($path, $acl) } else { $null = [System.IO.FileSystemAclExtensions]::CreateDirectory($acl, $path) }
+            }
+
+            # Believe what the disk says, not that the calls above worked.
+            $now = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            $set = Get-Acl -LiteralPath $path -ErrorAction Stop
+            $others = @($set.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { "$($_.AccessControlType)" -eq 'Allow' -and $_.IdentityReference.Value -notin $TrustedSid })
+            if (($now.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not $set.AreAccessRulesProtected -or $others.Count -gt 0 -or
+                $set.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -notin $TrustedSid) { return $null }
+        }
+        return $path
     }
     catch {
         return $null
     }
+}
+
+# Where to put a file that will run as administrator: a path in such a folder at which there's no
+# file yet. A file that's already there is removed first, because one that's written over keeps its
+# old owner. Returns $null, after saying so, if there's no safe place. Callers stop then.
+function New-ProtectedFilePath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$SubDir,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FileName
+    )
+
+    if ($FileName -eq [System.IO.Path]::GetFileName($FileName)) {
+        $dir = Get-ProtectedDirectory -SubDir $SubDir
+        if ($dir) {
+            $path = Join-Path $dir $FileName
+            try { [System.IO.File]::Delete($path) } catch { $null = $_ }
+            if (-not (Test-Path -LiteralPath $path)) { return $path }
+        }
+    }
+    Write-OutputColor "  Stopped: couldn't prepare a folder for this file that only administrators can open." -color "Error"
+    return $null
+}
+
+# The RackStack.exe that -Install put into Program Files, or nothing. A task that runs as SYSTEM may only start
+# this one: in another folder, whoever can write there could put something else in its place.
+function Get-InstalledExePath {
+    $folder = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack' -ErrorAction SilentlyContinue).InstallLocation
+    if (-not $folder) { return $null }
+    $exe = Join-Path $folder 'RackStack.exe'
+    if (Test-Path -LiteralPath $exe) { return $exe }
+    return $null
 }
 
 # Resolve the published SHA-256 for a release asset from the hash manifest in the release body.
@@ -317,6 +371,8 @@ function Install-ScriptUpdate {
         [switch]$Auto
     )
 
+    if (Test-DryRunStop 'installing an update') { return }
+
     $remoteVersion = $Release.tag_name -replace '^v', ''
     $isExe = $script:ScriptPath -like "*.exe"
     $scriptDir = Split-Path $script:ScriptPath
@@ -352,7 +408,7 @@ function Install-ScriptUpdate {
 
     # Sanitize the asset name before composing the temp file path. Even though GitHub
     # asset names go through the release UI, a forged response or a name containing
-    # `..\` / `/` / null byte could write outside $env:TEMP. Strip path separators
+    # `..\` / `/` / null byte could write outside its folder. Strip path separators
     # and reject obviously malformed names.
     $safeAssetName = [string]$asset.name
     if ($safeAssetName -match '[\\/]|\.\.|`0' -or [string]::IsNullOrWhiteSpace($safeAssetName)) {
@@ -360,7 +416,9 @@ function Install-ScriptUpdate {
         return
     }
     $safeAssetName = $safeAssetName -replace '[^\w\.\-]', '_'
-    $tempPath = Join-Path $env:TEMP "RackStack_update_$safeAssetName"
+    # It replaces the running program, so it's downloaded, checked and kept where only administrators can write.
+    $tempPath = New-ProtectedFilePath -SubDir 'update' -FileName "RackStack_update_$safeAssetName"
+    if (-not $tempPath) { return }
 
     try {
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tempPath -UseBasicParsing -ErrorAction Stop
@@ -444,34 +502,7 @@ function Install-ScriptUpdate {
 
     if ($isExe) {
         # EXE self-update: write a helper batch script that replaces the exe after we exit.
-        # Move the verified temp file into an admin-only-writable staging dir BEFORE building
-        # the batch — this closes a TOCTOU window where a parallel process watching $env:TEMP
-        # could swap the file between the SHA256 verification above and the `move /y` below.
-        # Stage location: %ProgramData%\<Tool>\update\ with DACL = Administrators+SYSTEM only.
         $targetPath = $script:ScriptPath
-        $stageDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath 'update'
-        try {
-            if (-not (Test-Path -LiteralPath $stageDir)) {
-                $null = New-Item -Path $stageDir -ItemType Directory -Force -ErrorAction Stop
-                # Lock down DACL — Administrators + SYSTEM only, no inheritance. Same pattern as
-                # v1.98.24's batch-undo state-dir fix in 50-EntryPoint.
-                $stageAcl = Get-Acl -LiteralPath $stageDir
-                $stageAcl.SetAccessRuleProtection($true, $false)
-                $stageAcl.Access | ForEach-Object { [void]$stageAcl.RemoveAccessRule($_) }
-                $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-                $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-                $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-                $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-                Set-Acl -LiteralPath $stageDir -AclObject $stageAcl -ErrorAction SilentlyContinue
-            }
-            $stagedPath = Join-Path $stageDir ([System.IO.Path]::GetFileName($tempPath))
-            if (Test-Path -LiteralPath $stagedPath) { Remove-Item -LiteralPath $stagedPath -Force -ErrorAction SilentlyContinue }
-            Move-Item -LiteralPath $tempPath -Destination $stagedPath -Force -ErrorAction Stop
-            $tempPath = $stagedPath
-        } catch {
-            Write-OutputColor "  Warning: could not move verified binary to admin-only staging dir: $($_.Exception.Message)" -color "Warning"
-            Write-OutputColor "  Continuing with TEMP path; a parallel process could theoretically swap the file." -color "Warning"
-        }
 
         # Sanitize paths for batch file injection prevention:
         # Remove characters that could escape quoting in cmd.exe (& | < > ^ " %)
@@ -485,9 +516,10 @@ function Install-ScriptUpdate {
             return
         }
         # Embed the expected hash in the batch so the post-sleep move only proceeds if the
-        # file STILL matches — closes the verify→move TOCTOU even if the staging dir DACL
-        # somehow fails to apply. Uses certutil which ships on every supported Windows.
-        $batchPath = Join-Path $env:TEMP "RackStack_update_$([System.IO.Path]::GetRandomFileName()).cmd"
+        # file STILL matches, as a second safeguard beside the protected folder. Uses certutil,
+        # which ships on every supported Windows. The batch runs as administrator too, so it's
+        # kept in the same folder.
+        $batchPath = Join-Path (Split-Path -Parent $tempPath) "RackStack_update_$([System.IO.Path]::GetRandomFileName()).cmd"
         $batchContent = @"
 @echo off
 echo Updating $($script:ToolName)...
@@ -707,6 +739,8 @@ function Invoke-RemoteProfileApply {
 
     Write-OutputColor "  This will apply a configuration profile to a remote server via WinRM." -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'applying a profile to another server') { return }
 
     # Get remote computer name
     Write-OutputColor "  Enter the remote server name or IP:" -color "Warning"
@@ -1751,6 +1785,40 @@ function Show-EventLogAlerts {
     Write-PressEnter
 }
 
+# When this server was down since $From, oldest first
+function Get-ServerOutage {
+    param([Parameter(Mandatory=$true)][datetime]$From)
+
+    # The event log writes 6006 when Windows shuts down and 6005 when it starts. After a crash or a power
+    # cut there's no 6006, and at the next start it writes 6008.
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'EventLog'; Id = 6005, 6006, 6008; StartTime = $From } -ErrorAction SilentlyContinue | Sort-Object TimeCreated)
+    foreach ($e in $events) {
+        if ($e.Id -eq 6006) {
+            $down = $e.TimeCreated
+            $up = ($events | Where-Object { $_.Id -eq 6005 -and $_.TimeCreated -ge $down } | Select-Object -First 1).TimeCreated
+            if (-not $up) { continue }
+        }
+        elseif ($e.Id -eq 6008) {
+            $up = $e.TimeCreated
+            $down = $up
+            # When it went down is in the event's data, in local time and after that in UTC, as eight numbers:
+            # year, month, weekday, day, hour, minute, second, millisecond
+            $data = $e.Properties | Where-Object { $_.Value -is [byte[]] -and $_.Value.Count -ge 32 } | Select-Object -First 1
+            if ($data) {
+                $n = @(foreach ($i in 0..7) { [BitConverter]::ToUInt16($data.Value, 16 + 2 * $i) })
+                try { $down = (New-Object DateTime $n[0], $n[1], $n[3], $n[4], $n[5], $n[6], ([DateTimeKind]::Utc)).ToLocalTime() } catch { $down = $up }
+            }
+            if ($down -lt $From) { $down = $From }
+        }
+        else { continue }
+        [pscustomobject]@{
+            Time = $down.ToString("yyyy-MM-dd HH:mm")
+            Type = if ($e.Id -eq 6008) { "Unexpected" } else { "Planned" }
+            DowntimeMinutes = [math]::Round(($up - $down).TotalMinutes, 1)
+        }
+    }
+}
+
 # Uptime & Reboot History
 function Show-UptimeRebootHistory {
     Clear-Host
@@ -2354,7 +2422,7 @@ function Show-FirewallRuleSummary {
     Write-OutputColor "  │$("  FIREWALL PROFILE STATUS".PadRight(72))│" -color "Info"
     Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
     try {
-        $profiles = Get-NetFirewallProfile -ErrorAction Stop
+        $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop
         foreach ($fwProfile in $profiles) {
             $enabled = $fwProfile.Enabled -eq $true
             $color = if ($enabled) { "Success" } else { "Error" }
@@ -2749,6 +2817,11 @@ function Show-CurrentUserGroups {
     }
 }
 
+# How long Windows has been running, also through sleep. Without asking WMI, so it costs no time.
+function Get-TimeSinceStart {
+    [TimeSpan]::FromSeconds([System.Diagnostics.Stopwatch]::GetTimestamp() / [System.Diagnostics.Stopwatch]::Frequency)
+}
+
 # Function to show a quick system summary banner (hostname, IP, domain, OS, uptime)
 function Show-SystemBanner {
     Write-OutputColor "" -color "Info"
@@ -2782,10 +2855,8 @@ function Show-SystemBanner {
     Write-OutputColor "  │$($osLine.PadRight(72))│" -color "Info"
 
     # Uptime
-    try { $uptimeMs = [Environment]::TickCount64 } catch { $uptimeMs = [math]::Abs([Environment]::TickCount) }
-    $uptimeDays = [math]::Floor($uptimeMs / 86400000)
-    $uptimeHrs = [math]::Floor(($uptimeMs % 86400000) / 3600000)
-    $uptimeStr = if ($uptimeDays -gt 0) { "${uptimeDays}d ${uptimeHrs}h" } else { "${uptimeHrs}h" }
+    $uptime = Get-TimeSinceStart
+    $uptimeStr = if ($uptime.Days -gt 0) { "$($uptime.Days)d $($uptime.Hours)h" } else { "$($uptime.Hours)h" }
     Write-OutputColor "  │$("  Uptime:  $uptimeStr".PadRight(72))│" -color "Info"
 
     Write-OutputColor "  └────────────────────────────────────────────────────────────────────────┘" -color "Info"
@@ -2844,9 +2915,11 @@ function Clear-StuckPrintQueue {
             -Params @{ SpoolDir = "$env:SystemRoot\System32\spool\PRINTERS" } `
             -Preflight { $null -ne (Get-Service -Name Spooler -ErrorAction SilentlyContinue) }.GetNewClosure() `
             -Apply {
-                Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue
-                Get-ChildItem -LiteralPath "$env:SystemRoot\System32\spool\PRINTERS" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-                Start-Service -Name Spooler -ErrorAction SilentlyContinue
+                try {
+                    Stop-Service -Name Spooler -Force -ErrorAction Stop
+                    Get-ChildItem -LiteralPath "$env:SystemRoot\System32\spool\PRINTERS" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+                }
+                finally { Start-Service -Name Spooler -ErrorAction Stop }
             }.GetNewClosure()
         Write-OutputColor "  Queued (Dry-Run): flush print queue (ONE-WAY — jobs are lost)." -color "Warning"
         Add-SessionChange -Category "DryRun" -Description "Queued print-queue flush (one-way)"
@@ -2890,7 +2963,12 @@ function Remove-OrphanedPrinterPorts {
         Push-DryRunStep -Label "Remove $($orphans.Count) orphaned printer port(s)" -Category "Maintenance" -OneWay $false `
             -Params @{ Ports = ($orphans -join ', ') } `
             -Preflight { $true }.GetNewClosure() `
-            -Apply { foreach ($n in $orphans) { Remove-PrinterPort -Name $n -ErrorAction SilentlyContinue } }.GetNewClosure() `
+            -Apply {
+                foreach ($n in $orphans) {
+                    try { Remove-PrinterPort -Name $n -ErrorAction Stop }
+                    catch { Write-OutputColor "  Could not remove $n`: $($_.Exception.Message)" -color "Error" }
+                }
+            }.GetNewClosure() `
             -Undo {
                 foreach ($c in $caps) {
                     if ($c.PrinterHostAddress) {
@@ -2937,6 +3015,8 @@ function Show-PrintServerCleanup {
         Write-OutputColor "  Orphaned ports : $($s.OrphanedPorts.Count)" -color $(if ($s.OrphanedPorts.Count -gt 0) { "Warning" } else { "Info" })
         Write-OutputColor "  Unused drivers : $($s.UnusedDrivers.Count) (informational)" -color "Info"
         Write-OutputColor "" -color "Info"
+        # -Silent only wants the numbers
+        if ($script:CLISilent) { return }
         Write-MenuItem "[1] Flush stuck print queue (one-way)"
         Write-MenuItem "[2] Remove orphaned printer ports (reversible)"
         Write-OutputColor "" -color "Info"

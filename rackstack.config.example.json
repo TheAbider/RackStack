@@ -29,6 +29,12 @@
     "TempPath": "C:\\Temp",
     "_TempPath_help": "Folder where RackStack saves transcripts, HTML reports, and exported configs. Created automatically if it doesn't exist. Default: 'C:\\Temp'.",
 
+    "NetworkTestDnsTarget": "google.com",
+    "_NetworkTestDnsTarget_help": "Name that the network test looks up. Use an internal name if the network has no internet access.",
+
+    "NetworkTestHttpsTarget": "https://www.microsoft.com",
+    "_NetworkTestHttpsTarget_help": "Address that the network test opens over HTTPS.",
+
     "TimeZoneRegion": "",
     "_TimeZoneRegion_help": "Skip the timezone continent picker and jump straight to a region. Options: 'North America', 'South America', 'Europe', 'Africa', 'Asia', 'Oceania/Pacific', 'UTC/Manual'. Leave empty to show picker.",
 
@@ -271,20 +277,8 @@
         "_RequireHash_help": "Require a cryptographic SHA256 hash match before running an agent installer as SYSTEM. true (default) = fail closed if the FileServer publishes no matching .sha256 sidecar next to the installer. Set to false if your RMM console mints a unique installer per site (Kaseya, Datto, etc.) and you can't pre-publish hashes — RackStack then falls back to size-only verification. When true and no sidecar exists, RackStack prompts once per install for explicit operator approval before proceeding size-only; a hash MISMATCH always fails closed regardless of this setting."
     },
 
-    "_AdditionalAgents_help": "Define extra monitoring/management agents beyond the primary AgentInstaller. Each entry uses the same fields as AgentInstaller (ToolName, FolderName, FilePattern, etc). All agents appear in the Agent Management menu.",
-
-    "AdditionalAgents": [
-        {
-            "ToolName": "ExampleRMM",
-            "FolderName": "Agents",
-            "FilePattern": "ExampleRMM.*\\.exe$",
-            "ServiceName": "ExampleRMM*",
-            "InstallArgs": "/s /norestart",
-            "InstallPaths": ["C:\\Program Files\\ExampleRMM"],
-            "SuccessExitCodes": [0],
-            "TimeoutSeconds": 300
-        }
-    ],
+    "_AdditionalAgents_help": "Other agents that belong on your servers, such as backup or antivirus. RackStack shows whether they're there (Roles & Features, Install Agent), but only installs the one in AgentInstaller. ToolName, ServiceName, and InstallPaths are enough. Example: { \"ToolName\": \"ExampleBackup\", \"ServiceName\": \"ExampleBackup*\", \"InstallPaths\": [\"C:\\Program Files\\ExampleBackup\"] }",
+    "AdditionalAgents": [],
 
     "_section_vmnaming": "========== VM NAMING ==========",
 
@@ -443,7 +437,7 @@
 
     "_section_batch": "========== BATCH MODE ==========",
 
-    "_DryRun_help": "Set to true for batch mode simulation (no changes applied)",
+    "_DryRun_help": "true = batch mode only shows what it would change. It's also on if the batch file itself says so. Menus and CLI actions aren't affected.",
     "DryRun": false,
 
     "_section_dashboard": "========== DASHBOARD & DISPLAY ==========",
@@ -454,23 +448,12 @@
 
     "_section_timeouts": "========== TIMEOUT OVERRIDES ==========",
 
-    "_Timeouts_help": "Timeout overrides (seconds). Only include values you want to change from defaults.",
+    "_Timeouts_help": "How long to wait, in seconds. CIMQuery: queries of the health checks. WindowsUpdate: searching for and installing updates. FeatureInstall: installing a Windows feature. LargeFileDownload: ISO and VHD downloads.",
     "Timeouts": {
         "CIMQuery": 10,
-        "CIMQuerySlow": 15,
-        "WMIQuery": 15,
-        "iSCSIConnection": 25,
-        "SubnetSweep": 30,
-        "DomainJoin": 120,
         "WindowsUpdate": 300,
         "FeatureInstall": 1800,
-        "LargeFileDownload": 3600,
-        "VMCreation": 60,
-        "ClusterOperation": 300,
-        "DCPromotion": 600,
-        "CredentialExpiry": 1800,
-        "MenuCache": 60,
-        "HealthCheckCache": 30
+        "LargeFileDownload": 3600
     },
 
     "_section_cli": "========== CLI ACTION DEFAULTS ==========",

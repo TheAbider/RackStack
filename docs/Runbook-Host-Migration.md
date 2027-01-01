@@ -46,7 +46,7 @@ Before starting any node migration:
 
 ## Step 1: Verify Cluster Health
 
-**Menu path:** Main Menu > Cluster Management > [7] Show Cluster Status
+**Menu path:** Configure Server > Storage & Clustering > [5] Cluster Management > [7] Show Cluster Status
 
 Review the status screen which shows:
 - **Cluster name** and confirmation of connectivity.

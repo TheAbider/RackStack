@@ -154,6 +154,15 @@ function Test-ClusterConnection {
             # Get cluster nodes
             $nodes = @(Get-ClusterNode -Cluster $cluster.Name -ErrorAction SilentlyContinue)
 
+            # A VM is made by the computer RackStack runs on, and only the nodes see the shared volumes
+            if ($nodes.Count -gt 0 -and $env:COMPUTERNAME -notin $nodes.Name) {
+                return @{
+                    Success = $false
+                    ClusterName = $null
+                    Message = "Start RackStack on one of its nodes: $($nodes.Name -join ', ')"
+                }
+            }
+
             return @{
                 Success = $true
                 ClusterName = $cluster.Name
@@ -1736,8 +1745,8 @@ function New-VMDirectories {
     if ($ComputerName) {
         $scriptBlock = {
             param($vmPath, $vhdPath)
-            if (-not (Test-Path -LiteralPath $vmPath)) { New-Item -LiteralPath $vmPath -ItemType Directory -Force | Out-Null }
-            if (-not (Test-Path -LiteralPath $vhdPath)) { New-Item -LiteralPath $vhdPath -ItemType Directory -Force | Out-Null }
+            if (-not (Test-Path -LiteralPath $vmPath)) { New-Item -Path $vmPath -ItemType Directory -Force | Out-Null }
+            if (-not (Test-Path -LiteralPath $vhdPath)) { New-Item -Path $vhdPath -ItemType Directory -Force | Out-Null }
         }
         $invokeParams = @{
             ComputerName = $ComputerName
@@ -1749,8 +1758,8 @@ function New-VMDirectories {
         Invoke-Command @invokeParams
     }
     else {
-        if (-not (Test-Path -LiteralPath $VMSpecificPath)) { New-Item -LiteralPath $VMSpecificPath -ItemType Directory -Force | Out-Null }
-        if (-not (Test-Path -LiteralPath $VHDSpecificPath)) { New-Item -LiteralPath $VHDSpecificPath -ItemType Directory -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $VMSpecificPath)) { New-Item -Path $VMSpecificPath -ItemType Directory -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $VHDSpecificPath)) { New-Item -Path $VHDSpecificPath -ItemType Directory -Force | Out-Null }
     }
 }
 
@@ -1766,7 +1775,10 @@ function New-VMShell {
         NoVHD = $true
         ErrorAction = "Stop"
     }
-    if ($ComputerName) { $vmParams.ComputerName = $ComputerName }
+    if ($ComputerName) {
+        $vmParams.ComputerName = $ComputerName
+        if ($script:VMDeploymentCredential) { $vmParams.Credential = $script:VMDeploymentCredential }
+    }
 
     Write-OutputColor "  Creating VM shell..." -color "Info"
     $vm = New-VM @vmParams
@@ -1850,6 +1862,14 @@ function New-VMDisk {
     Add-VMHardDiskDrive -VM $VM -Path $vhdFullPath -ErrorAction Stop
 }
 
+# A sysprepped VHD is copied and converted by the computer RackStack runs on, so it can't get to another host
+function Test-PreparedDiskUse {
+    if ($script:VMDeploymentMode -ne "Standalone" -or -not $script:VMDeploymentTarget -or $script:VMDeploymentTarget -eq $env:COMPUTERNAME) { return $true }
+    Write-OutputColor "  A sysprepped VHD only works on the server RackStack runs on." -color "Warning"
+    Write-OutputColor "  Start RackStack on $($script:VMDeploymentTarget) for that, or use blank disks." -color "Info"
+    return $false
+}
+
 # Create and attach all VM disks (VHD-based or blank)
 function New-VMDisks {
     param($VM, [hashtable]$Config, [string]$VHDSpecificPath)
@@ -1907,12 +1927,13 @@ function Set-VMNetworkConfig {
     foreach ($nic in $Config.NICs) {
         $adapterName = "Network Adapter $nicIndex"
         try {
-            Add-VMNetworkAdapter -VM $VM -Name $adapterName -ErrorAction Stop
+            $adapter = Add-VMNetworkAdapter -VM $VM -Name $adapterName -Passthru -ErrorAction Stop
             if ($nic.SwitchName) {
-                Connect-VMNetworkAdapter -VM $VM -Name $adapterName -SwitchName $nic.SwitchName -ErrorAction Stop
+                # It has no -VM, like the others do
+                Connect-VMNetworkAdapter -VMNetworkAdapter $adapter -SwitchName $nic.SwitchName -ErrorAction Stop
             }
             if ($nic.VLAN) {
-                Set-VMNetworkAdapterVlan -VM $VM -VMNetworkAdapterName $adapterName -Access -VlanId $nic.VLAN -ErrorAction Stop
+                Set-VMNetworkAdapterVlan -VMNetworkAdapter $adapter -Access -VlanId $nic.VLAN -ErrorAction Stop
             }
         } catch {
             Write-OutputColor "  Warning: NIC $nicIndex configuration failed — $_" -color "Warning"
@@ -1941,7 +1962,7 @@ function Set-VMAdvancedConfig {
         } catch {
             Write-OutputColor "  ERROR: Could not disable time-sync integration service: $($_.Exception.Message)" -color "Error"
             Write-OutputColor "  DC-mode VMs MUST have host time-sync OFF — Kerberos will fail if this stays on." -color "Error"
-            Write-OutputColor "  Disable manually after deployment via 'Disable-VMIntegrationService -VM $($VM.Name) -Name \"Time Synchronization\"'." -color "Warning"
+            Write-OutputColor "  Turn it off yourself: Disable-VMIntegrationService -VMName '$($VM.Name)' -Name 'Time Synchronization'" -color "Warning"
         }
     }
 
@@ -2011,6 +2032,8 @@ function New-DeployedVM {
     Write-OutputColor "" -color "Info"
 
     try {
+        if ($Config.UseVHD -and -not (Test-PreparedDiskUse)) { return $false }
+
         $paths = Resolve-VMStoragePaths -Config $Config
 
         Write-OutputColor "  Storage Paths:" -color "Info"
@@ -2024,12 +2047,11 @@ function New-DeployedVM {
             if ($disk.Type -eq "Fixed") { $totalDiskGB += $disk.SizeGB }
             else { $totalDiskGB += [math]::Ceiling($disk.SizeGB * 0.05) }  # Dynamic VHDs start small
         }
-        $vhdDriveLetter = (Split-Path $paths.VHDSpecificPath -Qualifier).TrimEnd(':')
-        $drive = Get-PSDrive -Name $vhdDriveLetter -ErrorAction SilentlyContinue
-        if ($null -ne $drive -and $drive.Free -gt 0) {
-            $freeGB = [math]::Round($drive.Free / 1GB, 1)
+        $freeBytes = Get-VMStorageFreeSpace -Path $paths.VHDSpecificPath
+        if ($null -ne $freeBytes) {
+            $freeGB = [math]::Round($freeBytes / 1GB, 1)
             if ($freeGB -lt ($totalDiskGB + 5)) {  # 5GB buffer
-                Write-OutputColor "  WARNING: Low disk space on ${vhdDriveLetter}:" -color "Error"
+                Write-OutputColor "  WARNING: Low disk space at $($paths.VHDPath)" -color "Error"
                 Write-OutputColor "    Required: ~${totalDiskGB} GB | Available: $freeGB GB" -color "Error"
                 if (-not (Confirm-UserAction -Message "Continue anyway? Storage may run out during creation")) {
                     return $false
@@ -2209,7 +2231,7 @@ function Invoke-VMConfigEditAction {
                     Write-OutputColor "  Switched to blank disk mode." -color "Info"
                 }
                 else {
-                    $osVersion = Show-OSVersionMenu -Title "SELECT OS VERSION FOR VHD"
+                    $osVersion = if (Test-PreparedDiskUse) { Show-OSVersionMenu -Title "SELECT OS VERSION FOR VHD" }
                     if ($osVersion) {
                         $vhdPath = Get-SyspreppedVHD -OSVersion $osVersion
                         if ($vhdPath) {
@@ -2230,6 +2252,8 @@ function Invoke-VMConfigEditAction {
 
 # Function to deploy a standard VM
 function Publish-StandardVM {
+    if (Test-DryRunStop 'deploying a VM' -Pause) { return }
+
     $templateKey = Show-StandardVMTemplates
 
     if (-not $templateKey) {
@@ -2261,7 +2285,7 @@ function Publish-StandardVM {
         if ($navResult.ShouldReturn) { return }
 
         if ($vhdChoice -eq "1") {
-            $osVersion = Show-OSVersionMenu -Title "SELECT OS VERSION FOR VHD"
+            $osVersion = if (Test-PreparedDiskUse) { Show-OSVersionMenu -Title "SELECT OS VERSION FOR VHD" }
             if ($osVersion) {
                 $vhdPath = Get-SyspreppedVHD -OSVersion $osVersion
                 if ($vhdPath) {
@@ -2328,6 +2352,8 @@ function Publish-StandardVM {
 
 # Function to deploy a custom VM
 function Publish-CustomVM {
+    if (Test-DryRunStop 'deploying a VM' -Pause) { return }
+
     $config = New-VMConfiguration
 
     # Start with name
@@ -2359,7 +2385,7 @@ function Publish-CustomVM {
     $navResult = Test-NavigationCommand -UserInput $vhdChoice
     if ($navResult.ShouldReturn) { return }
     if ($vhdChoice -eq "1") {
-        $osVersion = Show-OSVersionMenu -Title "SELECT OS VERSION FOR VHD"
+        $osVersion = if (Test-PreparedDiskUse) { Show-OSVersionMenu -Title "SELECT OS VERSION FOR VHD" }
         if ($osVersion) {
             $vhdPath = Get-SyspreppedVHD -OSVersion $osVersion
             if ($vhdPath) {
@@ -2452,6 +2478,38 @@ function Get-RequiredDiskSpace {
     return $totalBytes
 }
 
+# Free space at a path of the server that gets the VMs, in bytes. Nothing if it can't be found out.
+function Get-VMStorageFreeSpace {
+    param([string]$Path)
+
+    try {
+        if ($Path -match '\\ClusterStorage\\') {
+            # A shared volume is a folder on the system drive, with a free space of its own
+            $of = @{}
+            if ($script:VMDeploymentMode -eq "Cluster") { $of.Cluster = $script:VMDeploymentTarget }
+            foreach ($info in @(Get-ClusterSharedVolume @of -ErrorAction Stop).SharedVolumeInfo) {
+                if ($info.FriendlyVolumeName -and "$Path\".StartsWith("$($info.FriendlyVolumeName)\", [StringComparison]::OrdinalIgnoreCase)) { return $info.Partition.FreeSpace }
+            }
+            return $null
+        }
+        if ($Path -match '^\\\\[^\\]+\\[^\\]+') {
+            $regexMatches = $matches
+            return (New-Object -ComObject Scripting.FileSystemObject).GetDrive($regexMatches[0]).AvailableSpace
+        }
+        if ($Path -notmatch '^([A-Za-z]):') { return $null }
+        $regexMatches = $matches
+        $letter = $regexMatches[1]
+        # On another host, its own drive counts and not the one here
+        if ($script:VMDeploymentMode -eq "Standalone" -and $script:VMDeploymentTarget -and $script:VMDeploymentTarget -ne $env:COMPUTERNAME) {
+            $there = @{ ComputerName = $script:VMDeploymentTarget }
+            if ($script:VMDeploymentCredential) { $there.Credential = $script:VMDeploymentCredential }
+            return Invoke-Command @there -ScriptBlock { param($d) (Get-Volume -DriveLetter $d -ErrorAction Stop).SizeRemaining } -ArgumentList $letter -ErrorAction Stop
+        }
+        return (Get-Volume -DriveLetter $letter -ErrorAction Stop).SizeRemaining
+    }
+    catch { return $null }
+}
+
 # Function to check if there's enough disk space for planned deployments
 function Test-DeploymentDiskSpace {
     param (
@@ -2489,42 +2547,8 @@ function Test-DeploymentDiskSpace {
     $requiredBytes = Get-RequiredDiskSpace -VMConfigs $VMConfigs
     $requiredGB = [math]::Round($requiredBytes / 1GB, 1)
 
-    # Get free space on the target volume
-    $freeBytes = $null
-    $driveLetter = $null
-    if ($StoragePath -like "*ClusterStorage*") {
-        # CSV paths (e.g., C:\ClusterStorage\Volume1) — drive letter points to OS drive, not CSV
-        try {
-            $csvs = Get-ClusterSharedVolume -ErrorAction SilentlyContinue
-            foreach ($csv in $csvs) {
-                if ($null -ne $csv.SharedVolumeInfo -and $null -ne $csv.SharedVolumeInfo.FriendlyVolumeName) {
-                    if ($StoragePath -like "$($csv.SharedVolumeInfo.FriendlyVolumeName)*") {
-                        $freeBytes = $csv.SharedVolumeInfo.Partition.FreeSpace
-                        break
-                    }
-                }
-            }
-        } catch { $null = $_ }
-    }
-    if ($null -eq $freeBytes -and $StoragePath -match '^[A-Za-z]:') {
-        $driveLetter = $StoragePath.Substring(0, 1)
-        # In remote-standalone mode the storage path is on the REMOTE host — checking
-        # Get-Volume locally produces the operator's workstation free space, not the host's.
-        # In cluster mode this branch is normally bypassed (CSV path took the previous arm),
-        # but a node-local path (E:\VMs without ClusterStorage) requires per-node check.
-        $isRemoteStandalone = ($script:VMDeploymentMode -eq "Standalone") -and ($script:VMDeploymentTarget) -and ($script:VMDeploymentTarget -ne $env:COMPUTERNAME)
-        if ($isRemoteStandalone) {
-            try {
-                $icmParams = @{ ComputerName = $script:VMDeploymentTarget; ScriptBlock = { param($d) Get-Volume -DriveLetter $d -ErrorAction SilentlyContinue }; ArgumentList = $driveLetter; ErrorAction = 'Stop' }
-                if ($script:VMDeploymentCredential) { $icmParams.Credential = $script:VMDeploymentCredential }
-                $volume = Invoke-Command @icmParams
-                if ($volume) { $freeBytes = $volume.SizeRemaining }
-            } catch { $null = $_ }
-        } else {
-            $volume = Get-Volume -DriveLetter $driveLetter -ErrorAction SilentlyContinue
-            if ($volume) { $freeBytes = $volume.SizeRemaining }
-        }
-    }
+    $driveLetter = if ($StoragePath -match '^([A-Za-z]):') { $StoragePath.Substring(0, 1) }
+    $freeBytes = Get-VMStorageFreeSpace -Path $StoragePath
 
     if ($null -eq $freeBytes) {
         return @{
@@ -2591,6 +2615,7 @@ function Start-BatchDeployment {
         Write-OutputColor "  No VMs in the deployment queue." -color "Warning"
         return
     }
+    if (Test-DryRunStop 'deploying VMs') { return }
 
     Clear-Host
     Write-OutputColor "" -color "Info"
@@ -3471,8 +3496,8 @@ function Test-VMPostDeployment {
 
     # 3. NIC connected
     $nics = @(Get-VMNetworkAdapter -VM $vm -ErrorAction SilentlyContinue)
-    $nicConnected = $null -ne $nics -and ($nics | Where-Object { $_.Status -eq "Ok" -or $_.Connected })
-    $results += @{ Check = "NIC Connected"; Status = if ($nicConnected) { "PASS" } else { "WARN" }; Detail = if ($nics) { "$($nics.Count) NIC(s)" } else { "No NICs" } }
+    $connected = @($nics | Where-Object { $_.Connected }).Count
+    $results += @{ Check = "NIC Connected"; Status = if ($connected -gt 0 -and $connected -eq $nics.Count) { "PASS" } else { "WARN" }; Detail = if ($nics) { "$connected of $($nics.Count) NIC(s)" } else { "No NICs" } }
 
     # 4. Guest IP acquired (poll)
     $guestIP = $null

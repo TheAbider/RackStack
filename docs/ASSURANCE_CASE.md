@@ -1,255 +1,136 @@
-# Security Assurance Case
+# Security assurance case
 
-This document satisfies the OpenSSF Best Practices Silver-tier
-`[assurance_case]` criterion. It is the security claim the project
-asserts about itself, together with the evidence that backs the claim.
+This page says what RackStack promises about security, what backs that up, and what it doesn't promise. The OpenSSF Best Practices badge asks for a page like this under the name `assurance_case`. If you've found a hole, [SECURITY.md](../SECURITY.md) says how to report it.
 
-The structure follows the standard "assurance case" pattern: claim →
-sub-claims → evidence + counter-arguments.
+## The claim
 
----
+RackStack runs as administrator, and it's made for administrators. So the claim is about everybody else:
 
-## Top-level claim
+> Somebody who isn't an administrator on a server can't use RackStack to become one, and can't use it to get at the passwords and keys it handles.
 
-**RackStack's security requirements are met to the extent reasonable
-for a single-maintainer open-source Windows Server administration
-toolkit, given the documented threat model and trust boundaries.**
+It only holds if nobody but administrators can write to the folder RackStack runs from. The program, `rackstack.config.json`, and `batch_config.json` are in there, and RackStack does what they say. `Install-RackStack.ps1` uses two such folders: `C:\Program Files\RackStack` with `-Install`, and `C:\ProgramData\RackStack\program` without. `C:\Temp` isn't one.
 
-The qualifying clauses are deliberate. RackStack is not, and does
-not claim to be, a hardened kernel, a sandboxed runtime, or a
-zero-trust agent. It is a privileged operator tool that helps an
-already-trusted administrator configure Windows servers efficiently.
-What it does claim is that an attacker who is *not* already an
-administrator on the same machine, or who has compromised a single
-component such as a config file or a registry key but not the
-operator identity, cannot escalate to arbitrary code execution as
-the operator.
+## Threats
 
-The rest of this document unpacks what that means concretely.
+What's worth protecting:
 
----
+- Administrator rights on the server. Everything else rests on them.
+- Passwords and keys. Some you type in, such as the password of a domain account. Others RackStack shows you, such as a BitLocker recovery key.
+- `rackstack.config.json`. It says what gets installed and where it comes from, and it can hold license keys and the access secret of your file server.
+- The releases. A bad one reaches everybody who uses RackStack.
+- The logs. They say what was done on the server, and passwords must not get into them.
 
-## Threat model
+Who it's protected from:
 
-### Assets to protect
+- Somebody who is signed in to the same server without administrator rights. They can start programs and put files into open folders such as `C:\Temp`.
+- Somebody on the same network. They can listen, change what isn't encrypted, and answer in the name of another computer.
+- Somebody who wants to slip something into a release, directly or through a GitHub action that the build uses.
 
-| Asset | Sensitivity | Why |
-|---|---|---|
-| Administrator/SYSTEM access on the host running RackStack | High | The operator's identity is the bedrock of every other trust assumption. |
-| Operator-provided credentials (local admin password, AD service-account creds, BitLocker recovery keys) | High | Disclosure breaks domain trust, leaks BitLocker volumes, or enables lateral movement. |
-| Released artifacts (`RackStack.exe`, monolithic `.ps1`) | Medium | Compromise allows supply-chain attack on every downstream operator. |
-| `rackstack.config.json` operator config (legacy `defaults.json` still read) | Medium | Contains Cloudflare Access secrets, KMS host keys, AD service-account hints. |
-| Audit log file (`<Tool>Config_<host>_<ts>.log`) | Medium | Contains operational history; should not contain plaintext secrets. |
-| Session transcript | Medium | Same as above; PowerShell `Start-Transcript` records every line. |
+What RackStack can't do anything about:
 
-### Adversaries
+- An administrator of the same server. They can do everything RackStack can.
+- Malware in the session it runs in, a keylogger, or a rootkit.
+- Holes in Windows, .NET, PowerShell, or Hyper-V.
+- The people who run the file server you tell it to use. They decide what's in an installer there.
+- A protection you turn off yourself, such as `RequireHash`.
 
-| Adversary | Capability assumption | Goal |
-|---|---|---|
-| **Non-admin local user** | Can read files the OS allows, can run unprivileged processes, may have write access to world-writable paths like `C:\Temp`. Cannot read protected registry hives or admin-only file paths. | Escalate to Administrator/SYSTEM via a flaw in RackStack. |
-| **Remote attacker on the same network** | Can reach the iSCSI/SAN/management subnets, can spoof DNS, can intercept unencrypted traffic. | Read operator secrets in flight, inject configuration into running RackStack actions. |
-| **Compromised dependency** | Controls the content of an action / module / PowerShell module that RackStack pulls in. | Execute arbitrary code in the RackStack process. |
-| **Supply-chain attacker against the maintainer** | Compromises the maintainer's GitHub token or workstation. | Inject malicious code into a tagged release. |
-| **Targeted reconnaissance** | Reads release artifacts, source, audit logs to find weaknesses. | Find a zero-day to weaponize against operators. |
-
-### Out of scope (explicit non-claims)
-
-- An attacker who already has Administrator on the target host. RackStack runs *as* that identity; further hardening against it would defeat the tool's purpose.
-- An attacker who has compromised the operator's interactive PowerShell session. RackStack offers no defense against arbitrary code injected into its own runtime.
-- An attacker who has physical-access keylogger on the operator's keyboard. RackStack does not implement secure input.
-- Kernel-level rootkits on the target host.
-- Vulnerabilities in Windows, .NET, PowerShell, Hyper-V, or other OS components.
-- Operator misconfiguration where the documented default would be safe (e.g. an operator who manually edits a generated XML scheduled-task file to add a malicious command).
-
----
-
-## Trust boundaries
-
-RackStack's runtime crosses several trust boundaries. Each one is a
-place where untrusted input flows into a more-privileged context, and
-each one is where defensive code must be applied.
+## Where something comes in from outside
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="images/trust-boundaries-phone-dark.svg">
   <source media="(max-width: 600px)" srcset="images/trust-boundaries-phone.svg">
   <source media="(prefers-color-scheme: dark)" srcset="images/trust-boundaries-dark.svg">
-  <img alt="RackStack.exe runs as administrator and has seven boundaries. It reads (1) its settings in rackstack.config.json, (2) its entry in the registry, (3) state files in %ProgramData%, for admins and SYSTEM only, and (4) temporary files in %TEMP%. It starts (5) child processes such as schtasks.exe, and talks to (6) the file server over HTTPS and (7) the iSCSI and SAN network, which is unencrypted and belongs on a VLAN of its own." src="images/trust-boundaries.svg">
+  <img alt="RackStack.exe runs as administrator and has seven boundaries. It reads (1) its settings in rackstack.config.json, (2) its entry in the registry, (3) state files in %ProgramData%, for admins and SYSTEM only, and (4) downloaded updates and installers next to them, with the same rights. It starts (5) tools of Windows such as msiexec.exe, and talks to (6) the file server, over HTTPS or, inside your own network, HTTP, and (7) the iSCSI and SAN network, which is unencrypted and belongs on a VLAN of its own." src="images/trust-boundaries.svg">
 </picture>
 
-The boundaries that need active defensive code, with the defense
-applied at each:
+1. Settings: RackStack reads `rackstack.config.json`, and in batch mode `batch_config.json`, from its own folder. `Test-BatchConfig` checks a batch file before the first step.
+2. Registry: the update and the weekly update check look up where RackStack is installed. Only administrators can write to that place. A path with `..`, control characters, or characters that mean something to `cmd.exe` is refused all the same.
+3. State files: the undo list of a batch, the list of past actions, and backups that can hold secrets are in `%ProgramData%\RackStack\state`. Only Administrators and SYSTEM can open that folder.
+4. Downloads: updates and installers go into folders next to it, with the same rights. They're checked there and started from there.
+5. Other programs: RackStack starts tools that belong to Windows, such as `msiexec.exe` and `dism.exe`. What comes from outside is checked before it gets into a command line, and quotes are doubled where it becomes part of a command.
+6. File server: you decide between HTTPS and HTTP. With HTTPS, Windows checks the certificate, and nothing in RackStack skips that. With HTTP, everybody on the way can read and change what's sent, and that includes the access secret. Use HTTPS as soon as you set a `ClientSecret`.
+7. iSCSI and SAN: this traffic isn't encrypted, so it belongs on a VLAN of its own.
 
-| # | Boundary | Defense |
-|---|---|---|
-| 1 | `rackstack.config.json` -> process | Schema validation via `Test-BatchConfig`; type checking via `ValidateSet`; rejection of unsafe values (`Test-ValidHostname`, `Test-ValidIPAddress`). |
-| 2 | Registry → process | Allowlist regex on `InstallLocation` and `OutputPath` (``["`&\|<>^%()]``, `..`, `[\x00-\x1F]` all rejected). |
-| 3 | State file → process | DACL-verified directory creation under `%ProgramData%`; `Test-RackStackStateFileAcl` refuses to load if a non-admin SID has write access. |
-| 4 | Temp file → process | Cryptographically random per-process names (`[guid]::NewGuid()`); atomic write-then-rename; cleanup on `Exit-Script`. |
-| 5 | Process → child process | Always-array `Start-Process -ArgumentList`; never string concatenation of untrusted values into a single arg string; single-quote escaping of every operator-derived value passed to `[scriptblock]::Create`. |
-| 6 | Process → file server | `Tls12 -bor Tls13` set explicitly before any HTTPS call; certificate verification on (no `-SkipCertificateCheck` anywhere). |
-| 7 | iSCSI/SAN | Deployment-time responsibility; documentation requires isolated VLAN. RackStack does not transmit secrets over this plane. |
+## What backs it up
 
----
+### SC-1: What comes in is checked before it's used
 
-## Sub-claims (with evidence)
+- Host names, IP addresses, VLANs, license keys, and passwords are each checked by a function of their own, for example `Test-ValidHostname` and `Test-ValidIPAddress` in `Modules/03-InputValidation.ps1`.
+- These functions say what's allowed, not what's forbidden. So a null byte is refused, and so is a Cyrillic letter that looks like a Latin one. `Tests/Pester/InputValidation.Tests.ps1` tries both.
+- Every build throws random input at three of them: 500 host names, 500 IP addresses, and 300 VLANs (`Tests/Pester/Fuzz.Tests.ps1`).
+- Options on the command line that have a fixed set of values, such as `-Tier`, take nothing else.
 
-### SC-1: Operator-trusted inputs are validated before use
+What speaks against it: somebody can write anything into `batch_config.json` and skip the questions. That's why `Test-BatchConfig` checks the file with the same functions.
 
-| Evidence | Where |
-|---|---|
-| Allowlist regex for every operator-typed field | `Modules/03-InputValidation.ps1`: `Test-ValidHostname`, `Test-ValidIPAddress`, `Test-ValidVLANId`; `Modules/21-Licensing.ps1` `Test-ValidLicenseKey`; `Modules/22-Password.ps1` `Test-PasswordComplexity`. |
-| Null-byte injection rejected | Both `Test-ValidHostname` and `Test-ValidIPAddress` test `$Input.Contains([char]0)` before regex; covered by Pester tests in `Tests/Pester/InputValidation.Tests.ps1`. |
-| Unicode lookalikes rejected | ASCII-only regex naturally rejects Cyrillic-`а`-instead-of-Latin-`a`; covered by Pester. |
-| `ValidateSet` enforcement on CLI parameters | `Modules/50-EntryPoint.ps1` `Invoke-CLIAction` param block: `[ValidateSet('Light','Standard','Aggressive')]` etc. |
-| `ValidatePattern` for structured codes | Error codes (`^RS-\d{4}$` in `Write-RackStackError`), license keys, MAC addresses. |
-| Property-based fuzz on validators | `Tests/Pester/Fuzz.Tests.ps1` runs 500+ random inputs through each validator on every CI run; asserts no crashes and consistent typed output. |
+### SC-2: Nobody else decides what runs as administrator
 
-**Counter-argument considered.** Operator MIGHT bypass validation by
-hand-editing `batch_config.json`. **Response:** validation is applied
-at `Test-BatchConfig` time as well, not just at the interactive
-prompt. Bypass requires the operator to bypass their own protection,
-which is consistent with the "compromised administrator" out-of-scope
-threat.
+- `Get-ProtectedDirectory` in `Modules/35-Utilities.ps1` makes the folders in `%ProgramData%\RackStack`. Everybody may create folders in `%ProgramData%`, so somebody else could have been there first. That's why it looks at the folder again each time: who owns it, who has rights to it, and whether it's a link. If it isn't ours, it gets another name and a new one takes its place. If there's no safe folder, RackStack stops.
+- Updates, installers, and the script that removes RackStack after a restart are only ever in these folders. So nobody can swap a file after it was checked and before it's started.
+- `Install-RackStack.ps1` has a copy of that function and downloads RackStack into a folder of the same kind. It starts nothing that doesn't match the hash in the text of the release, also if the file was there already.
+- The undo list is PowerShell code. `Test-RackStackStateFileAcl` checks who owns that file and who can change it before RackStack reads it.
+- Installers from Microsoft need a valid signature from Microsoft. Updates have to match the SHA-256 hash in the text of the release.
+- Agents from your file server have to match a SHA-256 hash, too. If there isn't one, RackStack asks you. With `-Silent` and in batch mode it refuses.
 
-### SC-2: Untrusted secondary inputs do not enable privilege escalation
+What speaks against it: the hash of an agent usually comes from the same file server as the agent. Put it into your settings instead (`HashManifest`, see [Configuration](Configuration.md#agent-installer)), and the file server alone can't change it.
 
-| Evidence | Where |
-|---|---|
-| Registry `InstallLocation` is sanitized before embedding in cmd.exe | `Modules/50-EntryPoint.ps1` `ScheduleUpdateCheck` rejects ``["`&\|<>^%()]``, `..`, `[\x00-\x1F]`. |
-| Scheduled-task XML is built with `[scriptblock]::Create` only over admin-controlled, single-quote-escaped values | Same module; pattern is `"... '$($val -replace ''',''''')' ..."` everywhere. |
-| Action-history file moved out of `C:\Temp` to ACL-locked `%ProgramData%\<Tool>\state\` | v1.98.55 fix; see `Get-RackStackSecureStateDir` helper. |
-| Batch-undo state file ACL-verified on load | `Modules/50-EntryPoint.ps1` `Invoke-BatchMode`: `Test-RackStackStateFileAcl` refuses to deserialize if any non-admin SID has write access. |
-| File-server downloads use HTTPS only; no http:// scheme allowed | `Modules/39-FileServer.ps1`: `BaseURL` is operator-set and documented as HTTPS-only. |
-| All `Start-Process -ArgumentList` use array form when arguments could come from any input that's not maintainer-controlled | Audited across all modules, the NPS, Always-On VPN, Compliance, and SIEM-Forwarder ones included. |
+### SC-3: Passwords and keys stay out of files
 
-**Counter-argument considered.** An attacker who's already an admin
-could write to HKLM. **Response:** correct, but they already won.
-The defense in `ScheduleUpdateCheck` is not against them; it's
-against a future non-admin path that might write to a less-privileged
-key but flow into the same code.
+- Passwords are kept as `SecureString`. Where Windows wants plain text, that memory is overwritten right after (`ZeroFreeBSTR`).
+- While a new password, a BitLocker recovery key, or the secret for Azure Arc is in use, the log is paused.
+- `Write-StructuredLog` replaces every value whose name contains a word such as `password`, `token`, or `secret`. The list is in `Modules/02-Logging.ps1`.
+- A batch file can't hold passwords. RackStack asks for them when it needs them.
+- gitleaks looks for secrets in every push and pull request, and once a week in the whole history.
 
-### SC-3: Credentials don't leak to disk
+What speaks against it: somebody could log a password under a name that isn't on the list. No test can rule that out, so new names are added together with the code that uses them. And where Windows wants plain text, .NET makes a copy that RackStack can't overwrite. It stays in memory until .NET cleans up.
 
-| Evidence | Where |
-|---|---|
-| SecureString → plaintext conversion always paired with `ZeroFreeBSTR` | `Modules/22-Password.ps1` `ConvertFrom-SecureStringToPlainText`; audited across all callers (`27-FailoverClustering.ps1`, `61-ActiveDirectory.ps1`). |
-| `Set-Transcript` paused around password display so the plaintext does not enter the session log | `Modules/22-Password.ps1` `New-StrongPassword` lines 393–410; `Modules/31-BitLocker.ps1` BitLocker key display block. |
-| Structured-log secret-key redaction | `Modules/02-Logging.ps1` `Write-StructuredLog` `$secretKeyPattern` covers `password`, `token`, `secret`, `cookie`, `session`, `sid`, `signature`, `sig`, `private_key`, `pem`, `dsrm`, `recovery`, `webhook_url`, plus their snake_case and CamelCase variants. |
-| gitleaks scans every push for accidentally-committed secrets | `.github/workflows/gitleaks.yml`, weekly full-history sweep too. |
-| `rackstack.config.json` and the legacy `defaults.json` are gitignored; only `rackstack.config.example.json` ships with placeholder values | `.gitignore`. |
+### SC-4: You can check a release
 
-**Counter-argument considered.** A future caller could route a credential
-through `Write-StructuredLog -Data` under a key not in the redact
-pattern (e.g. `OAuth2RefreshToken`). **Response:** the pattern catches
-`token` substring, so this specific example is caught. The Pester
-test suite covers the documented key vocabulary; new key shapes are
-added as part of the patch that introduces them, by policy.
+- Each release has the SHA-256 hash of every file, in its text and in `release-hashes.txt`.
+- Each file is signed with Sigstore (`.sig` and `.pem`), since 1.98.54. There's no private key that could get lost or stolen.
+- GitHub certifies which workflow built the file, and from which commit: `gh attestation verify RackStack.exe --owner TheAbider`. In the words of SLSA, that's Build Level 2.
+- The build only uses GitHub actions that are pinned to a commit. The repository's settings refuse all others.
+- Nothing gets into `master` without a pull request.
 
-### SC-4: Release artifacts are verifiable
+What speaks against it: whoever takes over the maintainer's account can publish a bad release, and all of this would still say it's genuine. The account needs a second factor to sign in, and Sigstore keeps a public log of every signature, so it wouldn't stay a secret. RackStack's own update compares the hash, but doesn't check the signature.
 
-| Evidence | Where |
-|---|---|
-| SHA-256 hash of every artifact published in `release-hashes.txt` | Every release. |
-| Sigstore cosign keyless signature on every artifact (`.sig` + `.pem`) | Every release since v1.98.54; verification command in release notes. |
-| SLSA Level 3 build provenance attestation | `actions/attest-build-provenance@v2` on every release; verifiable via `gh attestation verify`. |
-| Reproducible build from source | `.\sync-to-monolithic.ps1` produces deterministic monolithic; the launcher compile (`ci.yml`, in-box `csc.exe`) is byte-identical given the same source + version, up to the PE timestamp. |
-| SHA-pinned GitHub Actions enforced at the repo policy level | `gh api repos/TheAbider/RackStack/actions/permissions` shows `"sha_pinning_required": true`. |
+### SC-5: The log says what was done
 
-**Counter-argument considered.** The maintainer's GitHub account could
-be compromised, then signatures over malicious artifacts would still
-verify. **Response:** correct. That's the unsolvable supply-chain
-problem. Mitigations: branch protection blocks direct admin push
-without PR; Sigstore Rekor records every signature publicly so a
-divergence between published release and what consumers downloaded
-is detectable; the maintainer's GitHub account requires MFA.
+- Functions that change something note it with `Add-SessionChange`. When you exit, RackStack shows the list.
+- The whole session is recorded in a transcript, apart from the pauses above.
+- Reports and exports get their real name only once they're complete, so you never mistake half a file for a whole one.
 
-### SC-5: Operator transcripts contain operational truth, not surprises
+What speaks against it: a new function could forget to note its change. The tests look for that in many functions, but not in every one.
 
-| Evidence | Where |
-|---|---|
-| All meaningful operator actions logged via `Add-SessionChange` | Audited per module; each `Show-*` function with a state mutation calls `Add-SessionChange`. |
-| Audit log path under operator-writable `$script:TempPath` (operator-trusted) | `Modules/02-Logging.ps1` `Write-LogMessage`. |
-| Transcript stops if the operator opts to display a password; no plaintext gets recorded | See SC-3. |
-| Session-summary is shown on exit, including any rebooted services, edited registry keys, started services, and persisted changes | `Modules/46-SessionSummary.ps1`. |
-| Atomic write-then-rename for every operator-visible export file | `Modules/45-ConfigExport.ps1`, `Modules/54-HTMLReports.ps1`. |
+## Known risks
 
-**Counter-argument considered.** A bug in `Add-SessionChange` could
-miss a side effect. **Response:** the regex-pattern harness in
-`Tests/Run-Tests.ps1` specifically asserts that every documented
-side-effect function calls `Add-SessionChange`; new functions failing
-this rule are caught by CI at PR time.
+### CR-1: There's one maintainer
 
----
+Only one person can publish a fix. If that person is gone for long, somebody has to fork RackStack; [GOVERNANCE.md](../GOVERNANCE.md) says how. The source is public, and the builds run on GitHub.
 
-## Counterclaims and unresolved risks
+### CR-2: CodeQL can't read PowerShell
 
-This document would be dishonest if it claimed no remaining risk. The
-following are acknowledged and tracked:
+It only checks the JavaScript and the workflows here. The PowerShell code is checked by PSScriptAnalyzer, by `Tests/command-check.ps1`, which finds calls that can't work, and by the tests.
 
-### CR-1: Single-maintainer bus factor
-- The maintainer is the only person who can ship a fix. If they
-  become unavailable for an extended period, no fix ships until
-  somebody forks per `GOVERNANCE.md`'s resumption plan.
-- Mitigation: full source on GitHub, MIT license, automated CI, no
-  proprietary signing keys. A fork can resume releases in hours.
-- Not currently planned: onboarding a second maintainer.
+### CR-3: Most tests read the code instead of running it
 
-### CR-2: No CodeQL coverage for PowerShell
-- CodeQL doesn't have a PowerShell language analyzer. We scan
-  JavaScript (in github-script blocks) and GitHub Actions workflow YAML
-  only.
-- Mitigation: PSScriptAnalyzer, the internal audit rounds,
-  property-based fuzz tests on validators, and cross-cutting structural
-  tests in `Run-Tests.ps1`.
-- Tracking: if Microsoft releases a CodeQL PowerShell pack, integrate
-  on next release after publication.
+They notice when a protection disappears from the source, but not whether it works. Section 211 in `Tests/Run-Tests.ps1` tries the protections from SC-2 for real. Line coverage is measured for two modules, `02-Logging` and `03-InputValidation`, and says nothing about the others. Measuring more of them is on the [roadmap](../ROADMAP.md).
 
-### CR-3: Pester coverage is measured on a subset of modules
-- It's measured on two modules, `02-Logging` and `03-InputValidation`.
-  The others are covered by the regex-pattern harness, which is
-  structural rather than line-based.
-- Mitigation: measuring more modules is on the [roadmap](../ROADMAP.md).
-- Honest scope statement: a high percentage there says nothing about
-  the whole codebase. Weigh the checks in `Tests/Run-Tests.ps1`
-  alongside.
+### CR-4: Two builds of the same source aren't identical
 
-### CR-4: PE timestamp non-determinism
-- The compiled EXE has a PE COFF timestamp field that the in-box C# compiler sets
-  to "now" at build time. Two builds from the same source produce
-  different SHA-256 hashes for that reason alone.
-- Mitigation: `release-hashes.txt` is signed per-build; downstream
-  verifiers check the cosign signature, not bit-for-bit reproducibility
-  with their own rebuild.
-- Tracking: the Roslyn compiler's `/deterministic` switch would fix this; the in-box compiler predates it. Not currently
-  planned to fork.
+The script is the same down to the last byte. In `RackStack.exe`, the compiler that comes with Windows writes the time of the build and a random ID. So compare the hash and the signature of the published file, not your own build with it.
 
-### CR-5: Operator can disable defenses
-- An operator with admin rights can edit `rackstack.config.json` to skip
-  BitLocker recovery checks, disable Defender exclusions, or run
-  destructive operations without confirmation prompts via `-Silent`.
-- Mitigation: documented defaults are safe; out-of-scope per the
-  threat model.
+### CR-5: Settings can turn protections off
 
----
+`rackstack.config.json` can switch off the hash check for agents and exclude folders from Defender. `-Silent` answers every question with its default. RackStack doesn't check who can write to its own folder. That matters even more once you schedule the export or the update check, because they start the program from there as SYSTEM.
 
-## How this document is maintained
+### CR-6: Logs and reports are in an open folder
 
-- **Audit rounds** (ongoing) are the primary source of
-  evidence. When a round finds a new finding, the matching SC- or CR-
-  section is updated in the same commit that ships the fix.
-- **Significant architectural changes** (e.g. moving state under
-  `%ProgramData%` in v1.98.55) update the trust-boundary diagram
-  *before* the change is merged.
-- **Reader feedback** is welcome via issue. The assurance case is the
-  project's public claim about itself; if a reader can show a sub-claim
-  is unjustified, that's a high-value report.
+`C:\Temp` is a normal folder. Everybody who can sign in to the server can read what's in it and add files. RackStack writes its log and most reports there, and never starts anything from it. If people without administrator rights sign in to your servers, set `TempPath` to a folder that's closed to them.
 
----
+### CR-7: A saved password passes through a command line
 
-## References
+To save a credential, RackStack hands the password to `cmdkey.exe`, which only takes it as an option. If a server records the command lines of new processes (event 4688), the password is in its security log afterwards.
 
-- [SECURITY.md](../SECURITY.md): vulnerability disclosure process and supported versions
-- [GOVERNANCE.md](../GOVERNANCE.md): decision rights and bus-factor mitigation
-- [ROADMAP.md](../ROADMAP.md): what's planned for the next 12 months
-- [Changelog.md](../Changelog.md): full per-release history including all audit-driven fixes
-- [PSScriptAnalyzerSettings.psd1](../PSScriptAnalyzerSettings.psd1): static-analysis ruleset + per-rule justification for suppressions
+## Keeping this page right
+
+A change that touches one of these points changes this page in the same commit, and the drawing with it. If something here isn't true, please report it like a hole.

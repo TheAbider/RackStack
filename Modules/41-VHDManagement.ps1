@@ -77,6 +77,8 @@ function Get-SyspreppedVHD {
         [string]$OSVersion
     )
 
+    if (Test-DryRunStop 'downloading a VHD') { return $null }
+
     $cachePath = Get-VHDCachePath
 
     # Discover the VHD file from FileServer
@@ -246,7 +248,7 @@ function Copy-VHDForVM {
     # Ensure destination directory exists
     if (-not (Test-Path -LiteralPath $DestinationFolder)) {
         try {
-            New-Item -LiteralPath $DestinationFolder -ItemType Directory -Force -ErrorAction Stop | Out-Null
+            New-Item -Path $DestinationFolder -ItemType Directory -Force -ErrorAction Stop | Out-Null
         }
         catch {
             Write-OutputColor "  Failed to create destination directory: $_" -color "Error"
@@ -256,21 +258,14 @@ function Copy-VHDForVM {
 
     # Pre-check: verify destination has enough free space for VHD copy
     $sourceItem = Get-Item -LiteralPath $SourceVHDPath -ErrorAction SilentlyContinue
-    if ($null -ne $sourceItem -and $DestinationFolder -match '^[A-Za-z]:') {
-        $destDriveLetter = $DestinationFolder.Substring(0, 1)
-        $destVolume = Get-Volume -DriveLetter $destDriveLetter -ErrorAction SilentlyContinue
-        if ($null -ne $destVolume) {
-            $requiredBytes = $sourceItem.Length
-            $freeBytes = $destVolume.SizeRemaining
-            if ($requiredBytes -gt $freeBytes) {
-                $reqGB = [math]::Round($requiredBytes / 1GB, 1)
-                $freeGB = [math]::Round($freeBytes / 1GB, 1)
-                Write-OutputColor "  Insufficient disk space on ${destDriveLetter}: drive." -color "Error"
-                Write-OutputColor "  Required: $reqGB GB | Available: $freeGB GB" -color "Error"
-                Write-OutputColor "  Tip: Free up space or choose a different storage path." -color "Warning"
-                return $null
-            }
-        }
+    $freeBytes = Get-VMStorageFreeSpace -Path $DestinationFolder
+    if ($null -ne $sourceItem -and $null -ne $freeBytes -and $sourceItem.Length -gt $freeBytes) {
+        $reqGB = [math]::Round($sourceItem.Length / 1GB, 1)
+        $freeGB = [math]::Round($freeBytes / 1GB, 1)
+        Write-OutputColor "  Not enough disk space at $DestinationFolder" -color "Error"
+        Write-OutputColor "  Required: $reqGB GB | Available: $freeGB GB" -color "Error"
+        Write-OutputColor "  Tip: Free up space or choose a different storage path." -color "Warning"
+        return $null
     }
 
     Write-OutputColor "  Copying base VHD to VM folder..." -color "Info"
@@ -1022,6 +1017,8 @@ function Optimize-VHDFile {
         [Parameter(Mandatory=$true)]
         [string]$VHDPath
     )
+
+    if (Test-DryRunStop 'compacting a VHD') { return }
 
     if (-not (Test-Path -LiteralPath $VHDPath)) {
         Write-OutputColor "  VHD not found: $VHDPath" -color "Error"

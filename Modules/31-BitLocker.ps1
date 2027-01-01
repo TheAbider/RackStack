@@ -109,6 +109,7 @@ function Show-BitLockerManagement {
         switch ($choice) {
             { $_ -eq "I" -or $_ -eq "i" } {
                 if (-not (Test-WindowsServer)) { return }
+                if (Test-DryRunStop 'installing BitLocker' -Pause) { return }
                 if (-not (Confirm-UserAction -Message "Install BitLocker feature?")) { return }
                 $installResult = Install-WindowsFeatureWithTimeout -FeatureName "BitLocker" -DisplayName "BitLocker" -IncludeManagementTools
                 if ($installResult.Success) {
@@ -326,6 +327,7 @@ function Show-BitLockerManagement {
                 }
             }
             "2" {
+                if (Test-DryRunStop 'turning BitLocker off') { break }
                 $volNum = Read-Host "  Enter volume number to decrypt"
                 $navResult = Test-NavigationCommand -UserInput $volNum
                 if ($navResult.ShouldReturn) { return }
@@ -368,6 +370,7 @@ function Show-BitLockerManagement {
                                 Write-PressEnter
                                 continue
                             }
+                            if (Test-DryRunStop 'saving the recovery key in Active Directory' -Pause) { continue }
                             Backup-BitLockerKeyProtector -MountPoint $vol.MountPoint -KeyProtectorId $recoveryProtector.KeyProtectorId -ErrorAction Stop
                             Write-OutputColor "  Recovery key backed up to Active Directory." -color "Success"
                         } else {

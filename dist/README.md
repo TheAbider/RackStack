@@ -2,15 +2,13 @@
 
 RackStack ships through multiple Windows package managers in addition to
 the GitHub Releases page. This directory holds the per-channel manifests
-and submission scaffolding.
+and submission scaffolding. All of these are live:
 
-| Channel | Status | Install |
-|---|---|---|
-| [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest) | Live, every release | Download `RackStack.exe`, run as Administrator |
-| [PowerShell Gallery](https://www.powershellgallery.com/packages/RackStack) | Live, every release | `Install-Module RackStack` |
-| [Scoop](https://scoop.sh/) | Live | `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack` |
-| [Chocolatey](https://community.chocolatey.org/packages/rackstack) | Live | `choco install rackstack` |
-| [winget](https://github.com/microsoft/winget-pkgs) | Live | `winget install TheAbider.RackStack` |
+- [GitHub Releases](https://github.com/TheAbider/RackStack/releases/latest): download `RackStack.exe` and run it as administrator
+- [PowerShell Gallery](https://www.powershellgallery.com/packages/RackStack): `Install-Module RackStack`
+- [Scoop](https://scoop.sh/): `scoop bucket add rackstack https://github.com/TheAbider/scoop-bucket; scoop install rackstack`
+- [Chocolatey](https://community.chocolatey.org/packages/rackstack): `choco install rackstack`
+- [winget](https://github.com/microsoft/winget-pkgs): `winget install TheAbider.RackStack`
 
 ## winget
 
@@ -42,8 +40,8 @@ version, so it shows up there later than in the other channels. See
 
 ## Verification (every channel)
 
-After install, the binary should be Sigstore-cosign-signed and
-SLSA Level 3 provenance-attested. Verify with:
+The EXE is signed with Sigstore, and GitHub certifies which workflow
+built it (SLSA Build Level 2). Verify both with:
 
 ```powershell
 # Cosign keyless signature

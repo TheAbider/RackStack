@@ -215,10 +215,8 @@ function Export-HTMLHealthReport {
     if ($includeNetwork) {
         $nicErrorHtml = "<table><tr><th>Adapter</th><th>InErrors</th><th>OutErrors</th><th>InDiscards</th><th>Status</th></tr>"
         try {
-            $nicStats = Get-NetAdapterStatistics -ErrorAction SilentlyContinue
-            foreach ($nic in $nicStats) {
-                $totalErr = $nic.InErrors + $nic.OutErrors + $nic.InDiscards
-                $nicStat = if ($totalErr -gt 0) { "warn" } else { "good" }
+            foreach ($nic in Get-AdapterErrorCount -ErrorAction Stop) {
+                $nicStat = if ($nic.InErrors -gt 0 -or $nic.OutErrors -gt 0 -or $nic.TooMany) { "warn" } else { "good" }
                 $nicErrorHtml += "<tr><td>$(ConvertTo-HtmlSafe $nic.Name)</td><td>$($nic.InErrors)</td><td>$($nic.OutErrors)</td><td>$($nic.InDiscards)</td><td class='status-$nicStat'>$($nicStat.ToUpper())</td></tr>"
             }
         } catch { $nicErrorHtml += "<tr><td colspan='5'>NIC statistics unavailable</td></tr>" }
@@ -335,7 +333,7 @@ function Export-HTMLHealthReport {
 
     # Firewall Status (Security section)
     # Always query firewall for issues summary
-    $fwProfiles = try { Get-NetFirewallProfile -ErrorAction SilentlyContinue } catch { $null }
+    $fwProfiles = try { Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue } catch { $null }
     $firewallHtml = ""
     if ($includeSecurity) {
         $firewallHtml = "<table><tr><th>Profile</th><th>Enabled</th><th>Status</th></tr>"
@@ -1311,7 +1309,7 @@ function Save-PerformanceSnapshot {
         try {
             $netStats = Get-NetAdapterStatistics -ErrorAction Stop
             foreach ($ns in $netStats) {
-                $netInfo += @{ Name = $ns.Name; BytesSent = $ns.SentBytes; BytesReceived = $ns.ReceivedBytes; InErrors = $ns.InErrors; OutErrors = $ns.OutErrors }
+                $netInfo += @{ Name = $ns.Name; BytesSent = $ns.SentBytes; BytesReceived = $ns.ReceivedBytes; InErrors = $ns.ReceivedPacketErrors; OutErrors = $ns.OutboundPacketErrors }
             }
         } catch { $netInfo = @() }
 

@@ -1,4 +1,4 @@
-﻿#region ===== COnFIGURATIOn EXPORT =====
+﻿#region ===== CONFIGURATION EXPORT =====
 function Export-ServerConfiguration {
     Clear-Host
     Write-CenteredOutput "Export Configuration" -color "Info"
@@ -7,7 +7,7 @@ function Export-ServerConfiguration {
     Write-OutputColor "" -color "Info"
 
     # Default filename
-    $hostname = $env:COMPUTERnAME
+    $hostname = $env:COMPUTERNAME
     $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
     $defaultPath = "$env:USERPROFILE\Desktop\${hostname}_Config_$timestamp.txt"
 
@@ -19,10 +19,10 @@ function Export-ServerConfiguration {
     else {
         Write-OutputColor "  Enter export path (full path with filename):" -color "Info"
         $exportPath = Read-Host
-        $navResult = Test-navigationCommand -UserInput $exportPath
+        $navResult = Test-NavigationCommand -UserInput $exportPath
         if ($navResult.ShouldReturn) { return }
-        if (-not [string]::IsnullOrWhiteSpace($exportPath)) { $exportPath = $exportPath.Trim('"') }
-        if ([string]::IsnullOrWhiteSpace($exportPath)) {
+        if (-not [string]::IsNullOrWhiteSpace($exportPath)) { $exportPath = $exportPath.Trim('"') }
+        if ([string]::IsNullOrWhiteSpace($exportPath)) {
             $exportPath = $defaultPath
         }
     }
@@ -39,19 +39,19 @@ function Export-ServerConfiguration {
     try {
         $config = [System.Collections.Generic.List[string]]::new(500)
         $null = $config.Add("=" * 80)
-        $null = $config.Add("SERVER COnFIGURATIOn EXPORT")
+        $null = $config.Add("SERVER CONFIGURATION EXPORT")
         $null = $config.Add("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
         $null = $config.Add("Script Version: $($script:ScriptVersion)")
         $null = $config.Add("=" * 80)
         $null = $config.Add("")
 
         # System Info (batch CIM with timeout)
-        $null = $config.Add("### SYSTEM InFORMATIOn ###")
+        $null = $config.Add("### SYSTEM INFORMATION ###")
         $sysInfo = Invoke-WithTimeout -ScriptBlock {
             @{
-                CS   = Get-CimInstance -Classname Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
-                OS   = Get-CimInstance -Classname Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
-                CPU  = Get-CimInstance -Classname Win32_Processor -OperationTimeoutSec 8 -ErrorAction SilentlyContinue | Select-Object -First 1
+                CS   = Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+                OS   = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+                CPU  = Get-CimInstance -ClassName Win32_Processor -OperationTimeoutSec 8 -ErrorAction SilentlyContinue | Select-Object -First 1
             }
         } -TimeoutSeconds 15 -Activity "Querying system info"
         if ($sysInfo.TimedOut) {
@@ -60,28 +60,28 @@ function Export-ServerConfiguration {
             $computerSystem = $sysInfo.Result.CS
             $os = $sysInfo.Result.OS
             $proc = $sysInfo.Result.CPU
-            $null = $config.Add("Hostname:       $(if ($computerSystem) { $computerSystem.name } else { $env:COMPUTERnAME })")
+            $null = $config.Add("Hostname:       $(if ($computerSystem) { $computerSystem.Name } else { $env:COMPUTERNAME })")
             $null = $config.Add("Domain:         $(if ($computerSystem) { $computerSystem.Domain } else { 'Unknown' })")
             $null = $config.Add("Part of Domain: $(if ($computerSystem) { $computerSystem.PartOfDomain } else { 'Unknown' })")
             $null = $config.Add("OS:             $(if ($os) { $os.Caption } else { 'Unknown' })")
-            $null = $config.Add("OS Build:       $(if ($os) { $os.Buildnumber } else { 'Unknown' })")
-            $null = $config.Add("Timezone:       $((Get-TimeZone).Displayname)")
-            $null = $config.Add("CPU:            $(if ($proc) { $proc.name } else { 'Unknown' })")
-            $null = $config.Add("CPU Cores:      $(if ($proc) { "$($proc.numberOfCores) cores / $($proc.numberOfLogicalProcessors) logical" } else { 'Unknown' })")
+            $null = $config.Add("OS Build:       $(if ($os) { $os.BuildNumber } else { 'Unknown' })")
+            $null = $config.Add("Timezone:       $((Get-TimeZone).DisplayName)")
+            $null = $config.Add("CPU:            $(if ($proc) { $proc.Name } else { 'Unknown' })")
+            $null = $config.Add("CPU Cores:      $(if ($proc) { "$($proc.NumberOfCores) cores / $($proc.NumberOfLogicalProcessors) logical" } else { 'Unknown' })")
             $null = $config.Add("Total RAM:      $(if ($computerSystem) { "$([math]::Round($computerSystem.TotalPhysicalMemory / 1GB, 1)) GB" } else { 'Unknown' })")
         }
         $null = $config.Add("")
 
         # Licensing
-        $null = $config.Add("### LICEnSInG ###")
+        $null = $config.Add("### LICENSING ###")
         try {
-            $licenseInfo = Get-CimInstance -Classname SoftwareLicensingProduct -Filter "ApplicationId='$($script:WindowsLicensingAppId)' AnD LicenseStatus=1" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $licenseInfo = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter "ApplicationId='$($script:WindowsLicensingAppId)' AND LicenseStatus=1" -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($licenseInfo) {
                 $null = $config.Add("License Status: Activated")
-                $null = $config.Add("Product name:   $($licenseInfo.name)")
+                $null = $config.Add("Product Name:   $($licenseInfo.Name)")
                 $null = $config.Add("Description:    $($licenseInfo.Description)")
             } else {
-                $null = $config.Add("License Status: not Activated")
+                $null = $config.Add("License Status: Not Activated")
             }
         }
         catch {
@@ -90,23 +90,23 @@ function Export-ServerConfiguration {
         $null = $config.Add("")
 
         # Power Plan
-        $null = $config.Add("### POWER PLAn ###")
+        $null = $config.Add("### POWER PLAN ###")
         $currentPlan = Get-CurrentPowerPlan
-        $null = $config.Add("Active Plan: $($currentPlan.name)")
+        $null = $config.Add("Active Plan: $($currentPlan.Name)")
         $null = $config.Add("")
 
-        # network Configuration
-        $null = $config.Add("### nETWORK COnFIGURATIOn ###")
-        $adapters = Get-netAdapter -ErrorAction Stop
-        # Batch all network queries upfront (avoids n+1 query pattern per adapter)
-        $allIPv4 = Get-netIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
-        $allDnS = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
-        $allGateways = Get-netRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue
-        $allBindings = Get-netAdapterBinding -ComponentId 'ms_tcpip6' -ErrorAction SilentlyContinue
+        # Network Configuration
+        $null = $config.Add("### NETWORK CONFIGURATION ###")
+        $adapters = Get-NetAdapter -ErrorAction Stop
+        # Batch all network queries upfront (avoids N+1 query pattern per adapter)
+        $allIPv4 = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        $allDNS = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        $allGateways = Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue
+        $allBindings = Get-NetAdapterBinding -ComponentId 'ms_tcpip6' -ErrorAction SilentlyContinue
 
         foreach ($adapter in $adapters) {
             $null = $config.Add("")
-            $null = $config.Add("Adapter: $($adapter.name)")
+            $null = $config.Add("Adapter: $($adapter.Name)")
             $null = $config.Add("  Description:  $($adapter.InterfaceDescription)")
             $null = $config.Add("  Status:       $($adapter.Status)")
             $null = $config.Add("  Link Speed:   $($adapter.LinkSpeed)")
@@ -114,9 +114,9 @@ function Export-ServerConfiguration {
 
             # Adapter speed negotiation state
             try {
-                $physAdapter = Get-netAdapterHardwareInfo -name $adapter.name -ErrorAction SilentlyContinue
+                $physAdapter = Get-NetAdapterHardwareInfo -Name $adapter.Name -ErrorAction SilentlyContinue
                 if ($null -ne $physAdapter) {
-                    $adapterAdv = Get-netAdapterAdvancedProperty -name $adapter.name -RegistryKeyword "*SpeedDuplex" -ErrorAction SilentlyContinue
+                    $adapterAdv = Get-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword "*SpeedDuplex" -ErrorAction SilentlyContinue
                     $mediaType = $adapter.MediaType
                     if ($mediaType) {
                         $null = $config.Add("  Media Type:   $mediaType")
@@ -131,13 +131,13 @@ function Export-ServerConfiguration {
                         $linkVal = [double]$regexMatches[1]
                         $linkUnit = $regexMatches[3]
                         $linkMbps = if ($linkUnit -eq "Gbps") { $linkVal * 1000 } else { $linkVal }
-                        $maxSpeed = Get-netAdapterAdvancedProperty -name $adapter.name -RegistryKeyword "*SpeedDuplex" -ErrorAction SilentlyContinue
+                        $maxSpeed = Get-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword "*SpeedDuplex" -ErrorAction SilentlyContinue
                         if ($null -ne $maxSpeed -and $maxSpeed.ValidRegistryValues) {
                             $maxOptions = @($maxSpeed.ValidDisplayValues | Where-Object { $_ -match '\d' })
                             if ($maxOptions.Count -gt 0) {
                                 $lastOption = $maxOptions[-1]
                                 if ($lastOption -match '10\s*Gbps|10000' -and $linkMbps -lt 10000) {
-                                    $null = $config.Add("  ** WARnInG:   Running below max speed (capable of 10 Gbps)")
+                                    $null = $config.Add("  ** WARNING:   Running below max speed (capable of 10 Gbps)")
                                 }
                             }
                         }
@@ -148,29 +148,29 @@ function Export-ServerConfiguration {
                 # Adapter speed details unavailable — skip silently
             }
 
-            $ipConfig = $allIPv4 | Where-Object { $_.InterfaceAlias -eq $adapter.name }
+            $ipConfig = $allIPv4 | Where-Object { $_.InterfaceAlias -eq $adapter.Name }
             if ($ipConfig) {
                 $null = $config.Add("  IPv4 Address: $($ipConfig.IPAddress)/$($ipConfig.PrefixLength)")
             }
 
-            $dns = $allDnS | Where-Object { $_.InterfaceAlias -eq $adapter.name }
+            $dns = $allDNS | Where-Object { $_.InterfaceAlias -eq $adapter.Name }
             if ($dns -and $dns.ServerAddresses) {
-                $null = $config.Add("  DnS Servers:  $($dns.ServerAddresses -join ', ')")
+                $null = $config.Add("  DNS Servers:  $($dns.ServerAddresses -join ', ')")
             }
 
-            $gateway = $allGateways | Where-Object { $_.InterfaceAlias -eq $adapter.name }
+            $gateway = $allGateways | Where-Object { $_.InterfaceAlias -eq $adapter.Name }
             if ($gateway) {
-                $null = $config.Add("  Gateway:      $($gateway.nextHop)")
+                $null = $config.Add("  Gateway:      $($gateway.NextHop)")
             }
 
-            # VLAn info
-            $vlan = Get-netAdapterAdvancedProperty -name $adapter.name -RegistryKeyword "VlanID" -ErrorAction SilentlyContinue
+            # VLAN info
+            $vlan = Get-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword "VlanID" -ErrorAction SilentlyContinue
             if ($vlan -and $vlan.RegistryValue -and $vlan.RegistryValue[0] -ne "0") {
-                $null = $config.Add("  VLAn ID:      $($vlan.RegistryValue[0])")
+                $null = $config.Add("  VLAN ID:      $($vlan.RegistryValue[0])")
             }
 
             # IPv6 status
-            $ipv6Binding = $allBindings | Where-Object { $_.name -eq $adapter.name }
+            $ipv6Binding = $allBindings | Where-Object { $_.Name -eq $adapter.Name }
             if ($ipv6Binding) {
                 $null = $config.Add("  IPv6:         $(if ($ipv6Binding.Enabled) { 'Enabled' } else { 'Disabled' })")
             }
@@ -181,7 +181,7 @@ function Export-ServerConfiguration {
         $null = $config.Add("### REMOTE ACCESS ###")
         $null = $config.Add("RDP Status:    $(Get-RDPState)")
         try {
-            $rdpPort = (Get-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name Portnumber -ErrorAction Stop).Portnumber
+            $rdpPort = (Get-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name PortNumber -ErrorAction Stop).PortNumber
             $null = $config.Add("RDP Port:      $rdpPort")
         } catch {}
         $null = $config.Add("WinRM Status:  $(Get-WinRMState)")
@@ -189,12 +189,12 @@ function Export-ServerConfiguration {
 
         # Key Services
         $null = $config.Add("### KEY SERVICES ###")
-        $servicesToCheck = @('wuauserv', 'WinRM', 'vmms', 'ClusSvc', 'MSiSCSI', 'W32Time', 'WinDefend', 'Spooler', 'DnS', 'nTDS')
-        foreach ($svcname in $servicesToCheck) {
-            $svc = Get-Service -name $svcname -ErrorAction SilentlyContinue
+        $servicesToCheck = @('wuauserv', 'WinRM', 'vmms', 'ClusSvc', 'MSiSCSI', 'W32Time', 'WinDefend', 'Spooler', 'DNS', 'NTDS')
+        foreach ($svcName in $servicesToCheck) {
+            $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
             if ($svc) {
                 $startTag = switch ($svc.StartType) { "Automatic" { "Auto" } "Manual" { "Manual" } "Disabled" { "Disabled" } default { $svc.StartType } }
-                $null = $config.Add("  $($svc.Displayname): $($svc.Status) [$startTag]")
+                $null = $config.Add("  $($svc.DisplayName): $($svc.Status) [$startTag]")
             }
         }
         $null = $config.Add("")
@@ -206,7 +206,7 @@ function Export-ServerConfiguration {
         $null = $config.Add("Private Profile: $($fwState.Private)")
         $null = $config.Add("Public Profile:  $($fwState.Public)")
         try {
-            $fwRules = @(Get-netFirewallRule -Enabled True -ErrorAction SilentlyContinue)
+            $fwRules = @(Get-NetFirewallRule -Enabled True -ErrorAction SilentlyContinue)
             $fwInbound = @($fwRules | Where-Object { $_.Direction -eq "Inbound" }).Count
             $fwOutbound = @($fwRules | Where-Object { $_.Direction -eq "Outbound" }).Count
             $null = $config.Add("Enabled Rules:   $($fwRules.Count) total ($fwInbound inbound, $fwOutbound outbound)")
@@ -230,54 +230,54 @@ function Export-ServerConfiguration {
                 }
             }
         } else {
-            $null = $config.Add("MPIO: not Installed")
+            $null = $config.Add("MPIO: Not Installed")
         }
         $null = $config.Add("")
 
         # Failover Clustering
-        $null = $config.Add("### FAILOVER CLUSTERInG ###")
+        $null = $config.Add("### FAILOVER CLUSTERING ###")
         if (Test-FailoverClusteringInstalled) {
             $null = $config.Add("Failover Clustering: Installed")
             $cluster = Get-Cluster -ErrorAction SilentlyContinue
             if ($cluster) {
-                $null = $config.Add("  Cluster name: $($cluster.name)")
-                $nodes = Get-Clusternode -ErrorAction SilentlyContinue
+                $null = $config.Add("  Cluster Name: $($cluster.Name)")
+                $nodes = Get-ClusterNode -ErrorAction SilentlyContinue
                 if ($nodes) {
-                    $null = $config.Add("  nodes:")
+                    $null = $config.Add("  Nodes:")
                     foreach ($node in $nodes) {
-                        $null = $config.Add("    $($node.name) | State: $($node.State)")
+                        $null = $config.Add("    $($node.Name) | State: $($node.State)")
                     }
                 }
             } else {
-                $null = $config.Add("  not a member of any cluster")
+                $null = $config.Add("  Not a member of any cluster")
             }
         } else {
-            $null = $config.Add("Failover Clustering: not Installed")
+            $null = $config.Add("Failover Clustering: Not Installed")
         }
         $null = $config.Add("")
 
         # Local Administrators
-        $null = $config.Add("### LOCAL ADMInISTRATORS ###")
+        $null = $config.Add("### LOCAL ADMINISTRATORS ###")
         $admins = Get-LocalGroupMember -Group "Administrators" -ErrorAction SilentlyContinue
         foreach ($admin in $admins) {
-            $null = $config.Add("  $($admin.name) ($($admin.ObjectClass))")
+            $null = $config.Add("  $($admin.Name) ($($admin.ObjectClass))")
         }
-        $builtInAdmin = Get-LocalUser -name "Administrator" -ErrorAction SilentlyContinue
+        $builtInAdmin = Get-LocalUser -Name "Administrator" -ErrorAction SilentlyContinue
         if ($builtInAdmin) {
             $null = $config.Add("  Built-in Administrator: $(if ($builtInAdmin.Enabled) { 'Enabled' } else { 'Disabled' })")
         }
         $null = $config.Add("")
 
         # Security Baseline
-        $null = $config.Add("### SECURITY BASELInE ###")
+        $null = $config.Add("### SECURITY BASELINE ###")
         try {
             $secureBoot = Confirm-SecureBootUEFI -ErrorAction Stop
             $null = $config.Add("Secure Boot:   $(if ($secureBoot) { 'Enabled' } else { 'Disabled' })")
         } catch {
-            $null = $config.Add("Secure Boot:   n/A (BIOS or check unavailable)")
+            $null = $config.Add("Secure Boot:   N/A (BIOS or check unavailable)")
         }
         try {
-            $uacKey = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -name EnableLUA -ErrorAction Stop
+            $uacKey = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA -ErrorAction Stop
             $null = $config.Add("UAC:           $(if ($uacKey.EnableLUA -eq 1) { 'Enabled' } else { 'Disabled' })")
         } catch {
             $null = $config.Add("UAC:           Unknown")
@@ -301,11 +301,11 @@ function Export-ServerConfiguration {
             if ($null -ne $blVolumes) {
                 foreach ($blVol in $blVolumes) {
                     $protectors = @($blVol.KeyProtector | ForEach-Object { $_.KeyProtectorType }) -join ", "
-                    if (-not $protectors) { $protectors = "none" }
+                    if (-not $protectors) { $protectors = "None" }
                     $null = $config.Add("  $($blVol.MountPoint) | Encryption: $($blVol.VolumeStatus) | Protection: $($blVol.ProtectionStatus) | Protectors: $protectors")
                 }
             } else {
-                $null = $config.Add("BitLocker: not available (cmdlet not found or no volumes)")
+                $null = $config.Add("BitLocker: Not available (cmdlet not found or no volumes)")
             }
         }
         catch {
@@ -314,14 +314,14 @@ function Export-ServerConfiguration {
         $null = $config.Add("")
 
         # Event Log Configuration
-        $null = $config.Add("### EVEnT LOG COnFIGURATIOn ###")
+        $null = $config.Add("### EVENT LOG CONFIGURATION ###")
         try {
-            $lognames = @("Application", "System", "Security")
-            foreach ($logname in $lognames) {
-                $logConfig = Get-WinEvent -ListLog $logname -ErrorAction SilentlyContinue
+            $logNames = @("Application", "System", "Security")
+            foreach ($logName in $logNames) {
+                $logConfig = Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue
                 if ($null -ne $logConfig) {
                     $maxSizeMB = [math]::Round($logConfig.MaximumSizeInBytes / 1MB, 1)
-                    $null = $config.Add("  $logname | Max Size: ${maxSizeMB} MB | Mode: $($logConfig.LogMode)")
+                    $null = $config.Add("  $logName | Max Size: ${maxSizeMB} MB | Mode: $($logConfig.LogMode)")
                 }
             }
         }
@@ -331,7 +331,7 @@ function Export-ServerConfiguration {
         $null = $config.Add("")
 
         # Time Sync
-        $null = $config.Add("### TIME SYnCHROnIZATIOn ###")
+        $null = $config.Add("### TIME SYNCHRONIZATION ###")
         $null = $config.Add("System Time: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
         # Pull NTP source from W32Time registry first (locale-neutral). `w32tm /query /source`
         # returns "Local CMOS Clock" or "Free-running" in English on hosts with no external
@@ -351,7 +351,7 @@ function Export-ServerConfiguration {
                 if ($LASTEXITCODE -eq 0) { $ntpSourceStr = "$timeSource".Trim() } else { $ntpSourceStr = "Unable to determine" }
             } catch { $ntpSourceStr = "w32tm not available" }
         }
-        $null = $config.Add("nTP Source:  $ntpSourceStr")
+        $null = $config.Add("NTP Source:  $ntpSourceStr")
         try {
             $syncStatus = & w32tm /query /status 2>&1
             if ($LASTEXITCODE -eq 0) {
@@ -374,7 +374,7 @@ function Export-ServerConfiguration {
             $disks = Get-Disk -ErrorAction Stop
             foreach ($disk in $disks) {
                 $sizeDisplay = if ($disk.Size -ge 1TB) { "$([math]::Round($disk.Size / 1TB, 2)) TB" } else { "$([math]::Round($disk.Size / 1GB, 1)) GB" }
-                $null = $config.Add("  Disk $($disk.number): $($disk.Friendlyname) | $sizeDisplay | $($disk.PartitionStyle) | $($disk.OperationalStatus)")
+                $null = $config.Add("  Disk $($disk.Number): $($disk.FriendlyName) | $sizeDisplay | $($disk.PartitionStyle) | $($disk.OperationalStatus)")
             }
         }
         catch {
@@ -387,7 +387,7 @@ function Export-ServerConfiguration {
                 $totalGB = [math]::Round($vol.Size / 1GB, 1)
                 $freeGB = [math]::Round($vol.SizeRemaining / 1GB, 1)
                 $usedPct = if ($vol.Size -gt 0) { [math]::Round((($vol.Size - $vol.SizeRemaining) / $vol.Size) * 100, 0) } else { 0 }
-                $label = if ($vol.FileSystemLabel) { $vol.FileSystemLabel } else { "(no Label)" }
+                $label = if ($vol.FileSystemLabel) { $vol.FileSystemLabel } else { "(No Label)" }
                 $null = $config.Add("  $($vol.DriveLetter): $label | $($vol.FileSystem) | $freeGB GB free / $totalGB GB ($usedPct% used)")
             }
         }
@@ -410,19 +410,19 @@ function Export-ServerConfiguration {
                     $teamDetails = ""
                     if ($sw.EmbeddedTeamingEnabled) {
                         try {
-                            $setTeam = Get-VMSwitchTeam -name $sw.name -ErrorAction SilentlyContinue
+                            $setTeam = Get-VMSwitchTeam -Name $sw.Name -ErrorAction SilentlyContinue
                             if ($null -ne $setTeam) {
-                                $teamnics = $setTeam.netAdapterInterfaceDescription -join ", "
-                                if ($teamnics) { $teamMembers = " | Team: $teamnics" }
+                                $teamNics = $setTeam.NetAdapterInterfaceDescription -join ", "
+                                if ($teamNics) { $teamMembers = " | Team: $teamNics" }
                                 $lbAlgo = $setTeam.LoadBalancingAlgorithm
                                 if ($lbAlgo) { $teamDetails = " | LB: $lbAlgo" }
                             }
                         }
                         catch {
-                            # SET team query failed — skip details
+                            # The query failed, so the team has no details
                         }
                     }
-                    $null = $config.Add("    $($sw.name) (Type: $($sw.SwitchType))$teamMembers$teamDetails")
+                    $null = $config.Add("    $($sw.Name) (Type: $($sw.SwitchType))$teamMembers$teamDetails")
                 }
             }
 
@@ -430,23 +430,23 @@ function Export-ServerConfiguration {
             if ($vms.Count -gt 0) {
                 $null = $config.Add("")
                 $null = $config.Add("  Virtual Machines: $($vms.Count) total")
-                foreach ($vm in $vms | Sort-Object name) {
+                foreach ($vm in $vms | Sort-Object Name) {
                     $memGB = [math]::Round($vm.MemoryAssigned / 1GB, 1)
-                    $null = $config.Add("    $($vm.name) | State: $($vm.State) | CPU: $($vm.ProcessorCount) | RAM: ${memGB}GB")
+                    $null = $config.Add("    $($vm.Name) | State: $($vm.State) | CPU: $($vm.ProcessorCount) | RAM: ${memGB}GB")
                 }
             }
             else {
-                $null = $config.Add("  Virtual Machines: none")
+                $null = $config.Add("  Virtual Machines: None")
             }
         }
         else {
-            $null = $config.Add("Hyper-V: not Installed")
+            $null = $config.Add("Hyper-V: Not Installed")
         }
         $null = $config.Add("")
 
         # Session changes
         if ($script:SessionChanges.Count -gt 0) {
-            $null = $config.Add("### CHAnGES THIS SESSIOn ###")
+            $null = $config.Add("### CHANGES THIS SESSION ###")
             foreach ($change in $script:SessionChanges) {
                 $null = $config.Add("  [$($change.Timestamp)] [$($change.Category)] $($change.Description)")
             }
@@ -454,7 +454,7 @@ function Export-ServerConfiguration {
         }
 
         $null = $config.Add("=" * 80)
-        $null = $config.Add("EnD OF COnFIGURATIOn EXPORT")
+        $null = $config.Add("END OF CONFIGURATION EXPORT")
         $null = $config.Add("=" * 80)
 
         # Atomic write — operator-visible export. The other Save- functions in this module
@@ -477,12 +477,12 @@ function Export-ServerConfiguration {
     }
 }
 
-# Function to save configuration profile as JSOn for cloning to other servers
+# Function to save configuration profile as JSON for cloning to other servers
 function Save-ConfigurationProfile {
     Clear-Host
     Write-CenteredOutput "Save Configuration Profile" -color "Info"
 
-    Write-OutputColor "  This will save the current server's configuration as a JSOn profile" -color "Info"
+    Write-OutputColor "  This will save the current server's configuration as a JSON profile" -color "Info"
     Write-OutputColor "  that can be loaded onto other servers to clone settings." -color "Info"
     Write-OutputColor "" -color "Info"
 
@@ -490,46 +490,46 @@ function Save-ConfigurationProfile {
     Write-OutputColor "  Gathering current configuration..." -color "Info"
 
     $csCim = Invoke-WithTimeout -ScriptBlock {
-        Get-CimInstance -Classname Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+        Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
     } -TimeoutSeconds 10 -Activity "Querying computer system"
     $computerSystem = if ($csCim.TimedOut) { $null } else { $csCim.Result }
     $timezone = Get-TimeZone
     $powerPlan = Get-CurrentPowerPlan
 
     # Get primary adapter info
-    $primaryAdapter = Get-netAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" } | Select-Object -First 1
+    $primaryAdapter = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" } | Select-Object -First 1
     $primaryIP = $null
-    $primaryDnS = $null
+    $primaryDNS = $null
 
     if ($primaryAdapter) {
-        $primaryIP = Get-netIPAddress -InterfaceAlias $primaryAdapter.name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne "WellKnown" } | Select-Object -First 1
-        $primaryDnS = Get-DnsClientServerAddress -InterfaceAlias $primaryAdapter.name -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        $primaryIP = Get-NetIPAddress -InterfaceAlias $primaryAdapter.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne "WellKnown" } | Select-Object -First 1
+        $primaryDNS = Get-DnsClientServerAddress -InterfaceAlias $primaryAdapter.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue
     }
 
     $configProfile = [ordered]@{
         "_ProfileInfo" = [ordered]@{
-            "CreatedFrom" = $env:COMPUTERnAME
+            "CreatedFrom" = $env:COMPUTERNAME
             "CreatedAt" = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
             "ScriptVersion" = $script:ScriptVersion
             "Description" = "Configuration profile - edit Hostname, IPAddress, and Gateway before applying to a new server"
         }
         "Hostname" = $null  # Intentionally null - user should set for new server
         "_Hostname_Help" = "Set to the new server's hostname (max 15 chars, e.g., 123456-FS1)"
-        "network" = [ordered]@{
-            "Adaptername" = if ($primaryAdapter) { $primaryAdapter.name } else { "Ethernet" }
+        "Network" = [ordered]@{
+            "AdapterName" = if ($primaryAdapter) { $primaryAdapter.Name } else { "Ethernet" }
             "IPAddress" = $null  # Intentionally null - user should set for new server
             "SubnetCIDR" = if ($primaryIP) { $primaryIP.PrefixLength } else { 24 }
             "Gateway" = $null  # Intentionally null - user should set for new server
             # Null when the source has no DNS configured — do NOT fabricate a public resolver
             # (8.8.8.8). Fabricating a value the source never had breaks round-trip fidelity and
             # injects an unexpected external resolver on import. Import skips DNS when DnS1 is null.
-            "DnS1" = if ($primaryDnS -and $primaryDnS.ServerAddresses.Count -ge 1) { $primaryDnS.ServerAddresses[0] } else { $null }
-            "DnS2" = if ($primaryDnS -and $primaryDnS.ServerAddresses.Count -ge 2) { $primaryDnS.ServerAddresses[1] } else { $null }
+            "DNS1" = if ($primaryDNS -and $primaryDNS.ServerAddresses.Count -ge 1) { $primaryDNS.ServerAddresses[0] } else { $null }
+            "DNS2" = if ($primaryDNS -and $primaryDNS.ServerAddresses.Count -ge 2) { $primaryDNS.ServerAddresses[1] } else { $null }
         }
         "Domain" = [ordered]@{
             "JoinDomain" = if ($null -ne $computerSystem) { $computerSystem.PartOfDomain } else { $false }
-            "Domainname" = if ($null -ne $computerSystem -and $computerSystem.PartOfDomain) { $computerSystem.Domain } else { $script:Domain }
-            "_note" = "Domain join will prompt for credentials when applied"
+            "DomainName" = if ($null -ne $computerSystem -and $computerSystem.PartOfDomain) { $computerSystem.Domain } else { $script:Domain }
+            "_Note" = "Domain join will prompt for credentials when applied"
         }
         "Timezone" = $timezone.Id
         "RDP" = [ordered]@{
@@ -537,43 +537,43 @@ function Save-ConfigurationProfile {
         }
         "WinRM" = [ordered]@{
             "Enable" = ((Get-WinRMState) -eq "Enabled")
-            "_note" = "PowerShell Remoting with Kerberos authentication"
+            "_Note" = "PowerShell Remoting with Kerberos authentication"
         }
         "Firewall" = [ordered]@{
             "ConfigureRecommended" = $true
-            "_note" = "Recommended: Domain=Disabled, Private=Disabled, Public=Enabled"
+            "_Note" = "Recommended: Domain=Disabled, Private=Disabled, Public=Enabled"
         }
-        "PowerPlan" = $powerPlan.name
+        "PowerPlan" = $powerPlan.Name
         "InstallHyperV" = [ordered]@{
             "Install" = (Test-HyperVInstalled)
-            "_note" = "Set to true to install Hyper-V role. Requires reboot."
+            "_Note" = "Set to true to install Hyper-V role. Requires reboot."
         }
         "InstallMPIO" = [ordered]@{
             "Install" = (Test-MPIOInstalled)
-            "_note" = "Set to true to install MPIO (Multipath I/O). Requires reboot."
+            "_Note" = "Set to true to install MPIO (Multipath I/O). Requires reboot."
         }
         "InstallFailoverClustering" = [ordered]@{
             "Install" = (Test-FailoverClusteringInstalled)
-            "_note" = "Set to true to install Failover Clustering. Requires reboot."
+            "_Note" = "Set to true to install Failover Clustering. Requires reboot."
         }
         "LocalAdmin" = [ordered]@{
             "CreateAccount" = $false
-            "Accountname" = $script:LocalAdminAccountname
-            "Fullname" = $script:Fullname
-            "_note" = "Set CreateAccount to true - will prompt for password when applying"
+            "AccountName" = $script:LocalAdminAccountName
+            "FullName" = $script:FullName
+            "_Note" = "Set CreateAccount to true - will prompt for password when applying"
         }
         "BuiltInAdmin" = [ordered]@{
             "Disable" = $false
-            "_note" = "Only disable after confirming other admin access works"
+            "_Note" = "Only disable after confirming other admin access works"
         }
         "InstallUpdates" = [ordered]@{
             "Install" = $false
-            "_note" = "Set to true to install Windows Updates (can take 10-60+ min)"
+            "_Note" = "Set to true to install Windows Updates (can take 10-60+ min)"
         }
     }
 
     # Default path
-    $hostname = $env:COMPUTERnAME
+    $hostname = $env:COMPUTERNAME
     $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
     $defaultPath = "$env:USERPROFILE\Desktop\${hostname}_Profile_$timestamp.json"
 
@@ -586,10 +586,10 @@ function Save-ConfigurationProfile {
     else {
         Write-OutputColor "  Enter save path (full path with filename):" -color "Info"
         $savePath = Read-Host
-        $navResult = Test-navigationCommand -UserInput $savePath
+        $navResult = Test-NavigationCommand -UserInput $savePath
         if ($navResult.ShouldReturn) { return }
-        if (-not [string]::IsnullOrWhiteSpace($savePath)) { $savePath = $savePath.Trim('"') }
-        if ([string]::IsnullOrWhiteSpace($savePath)) {
+        if (-not [string]::IsNullOrWhiteSpace($savePath)) { $savePath = $savePath.Trim('"') }
+        if ([string]::IsNullOrWhiteSpace($savePath)) {
             $savePath = $defaultPath
         }
     }
@@ -614,7 +614,7 @@ function Save-ConfigurationProfile {
         Write-OutputColor "  File: $savePath" -color "Info"
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  To use this profile on another server:" -color "Info"
-        Write-OutputColor "  1. Copy the JSOn file to the new server" -color "Success"
+        Write-OutputColor "  1. Copy the JSON file to the new server" -color "Success"
         Write-OutputColor "  2. Edit the file: set Hostname, IPAddress, Gateway" -color "Success"
         Write-OutputColor "  3. Run this script and choose 'Load Configuration Profile'" -color "Success"
         Write-OutputColor "  4. Review the settings preview, then confirm to apply" -color "Success"
@@ -626,25 +626,27 @@ function Save-ConfigurationProfile {
     }
 }
 
-# Function to load and apply configuration profile from JSOn
+# Function to load and apply configuration profile from JSON
 function Import-ConfigurationProfile {
     Clear-Host
     Write-CenteredOutput "Load Configuration Profile" -color "Info"
 
     Write-OutputColor "  This will apply settings from a previously saved configuration profile." -color "Info"
     Write-OutputColor "" -color "Info"
-    Write-OutputColor "  Enter the path to the profile JSOn file:" -color "Info"
+    if (Test-DryRunStop 'applying a configuration profile') { return }
+
+    Write-OutputColor "  Enter the path to the profile JSON file:" -color "Info"
     $profilePath = Read-Host
 
     # Check for navigation
-    $navResult = Test-navigationCommand -UserInput $profilePath
+    $navResult = Test-NavigationCommand -UserInput $profilePath
     if ($navResult.ShouldReturn) {
         return
     }
 
-    if (-not [string]::IsnullOrWhiteSpace($profilePath)) { $profilePath = $profilePath.Trim('"') }
-    if ([string]::IsnullOrWhiteSpace($profilePath)) {
-        Write-OutputColor "  no path entered." -color "Warning"
+    if (-not [string]::IsNullOrWhiteSpace($profilePath)) { $profilePath = $profilePath.Trim('"') }
+    if ([string]::IsNullOrWhiteSpace($profilePath)) {
+        Write-OutputColor "  No path entered." -color "Warning"
         return
     }
 
@@ -654,11 +656,16 @@ function Import-ConfigurationProfile {
     }
 
     try {
-        $configProfile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+        $configProfile = Read-SavedState -Path $profilePath
+        if ($configProfile._BaselineInfo) {
+            Write-OutputColor "  That's a baseline, a picture of $($configProfile._BaselineInfo.Hostname), and not a profile." -color "Error"
+            Write-OutputColor "  To bring this server back to it: RackStack.exe -Action Remediate -Config `"$profilePath`"" -color "Info"
+            return
+        }
 
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
-        Write-OutputColor "  │  PROFILE InFO                                                        │" -color "Info"
+        Write-OutputColor "  │  PROFILE INFO                                                        │" -color "Info"
         Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
         $piSource = if ($configProfile._ProfileInfo.CreatedFrom) { $configProfile._ProfileInfo.CreatedFrom } else { "Unknown" }
         $piCreated = if ($configProfile._ProfileInfo.CreatedAt) { $configProfile._ProfileInfo.CreatedAt } else { "Unknown" }
@@ -670,7 +677,7 @@ function Import-ConfigurationProfile {
         Write-OutputColor "" -color "Info"
 
         Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
-        Write-OutputColor "  │  SETTInGS TO APPLY                                                   │" -color "Info"
+        Write-OutputColor "  │  SETTINGS TO APPLY                                                   │" -color "Info"
         Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
 
         # Hostname
@@ -680,15 +687,15 @@ function Import-ConfigurationProfile {
             Write-MenuItem -Text "Hostname:     (not set - will skip)" -Color "Warning"
         }
 
-        # network
-        if ($configProfile.network.IPAddress -and $configProfile.network.Gateway) {
-            Write-MenuItem -Text "IP Address:   $($configProfile.network.IPAddress)/$($configProfile.network.SubnetCIDR)"
-            Write-MenuItem -Text "Gateway:      $($configProfile.network.Gateway)"
-            Write-MenuItem -Text "Adapter:      $($configProfile.network.Adaptername)"
+        # Network
+        if ($configProfile.Network.IPAddress -and $configProfile.Network.Gateway) {
+            Write-MenuItem -Text "IP Address:   $($configProfile.Network.IPAddress)/$($configProfile.Network.SubnetCIDR)"
+            Write-MenuItem -Text "Gateway:      $($configProfile.Network.Gateway)"
+            Write-MenuItem -Text "Adapter:      $($configProfile.Network.AdapterName)"
         } else {
-            Write-MenuItem -Text "network:      (IP/Gateway not set - will skip)" -Color "Warning"
+            Write-MenuItem -Text "Network:      (IP/Gateway not set - will skip)" -Color "Warning"
         }
-        Write-MenuItem -Text "DnS:          $($configProfile.network.DnS1), $($configProfile.network.DnS2)"
+        Write-MenuItem -Text "DNS:          $($configProfile.Network.DNS1), $($configProfile.Network.DNS2)"
 
         # System
         Write-MenuItem -Text "Timezone:     $($configProfile.Timezone)"
@@ -722,8 +729,8 @@ function Import-ConfigurationProfile {
 
         # Local Admin
         if ($configProfile.LocalAdmin -and $configProfile.LocalAdmin.CreateAccount) {
-            $adminname = if ($configProfile.LocalAdmin.Accountname) { $configProfile.LocalAdmin.Accountname } else { $script:localadminaccountname }
-            Write-MenuItem -Text "Local Admin:  Create '$adminname' (will prompt for pwd)"
+            $adminName = if ($configProfile.LocalAdmin.AccountName) { $configProfile.LocalAdmin.AccountName } else { $script:localadminaccountname }
+            Write-MenuItem -Text "Local Admin:  Create '$adminName' (will prompt for pwd)"
         }
 
         # Disable Built-in Admin
@@ -733,7 +740,7 @@ function Import-ConfigurationProfile {
 
         # Domain
         if ($configProfile.Domain.JoinDomain) {
-            Write-MenuItem -Text "Domain:       $($configProfile.Domain.Domainname) (will prompt for creds)"
+            Write-MenuItem -Text "Domain:       $($configProfile.Domain.DomainName) (will prompt for creds)"
         }
 
         # Updates
@@ -759,16 +766,9 @@ function Import-ConfigurationProfile {
         # leaves the CNO out-of-sync, and can drop quorum. Past pattern: operator copies a
         # baseline profile from HV1 → HV2 (both in same cluster), profile applies on HV2,
         # cluster goes down after reboot.
-        if ($configProfile.Hostname -and $configProfile.Hostname -ne $env:COMPUTERnAME) {
+        if ($configProfile.Hostname -and $configProfile.Hostname -ne $env:COMPUTERNAME) {
             Write-OutputColor "  [1/13] Setting hostname to '$($configProfile.Hostname)'..." -color "Info"
-            $isClusterNode = $false
-            try {
-                if (Get-Command Get-ClusterNode -ErrorAction SilentlyContinue) {
-                    $thisNode = Get-ClusterNode -Name $env:COMPUTERNAME -ErrorAction SilentlyContinue
-                    if ($null -ne $thisNode) { $isClusterNode = $true }
-                }
-            } catch { }
-            if ($isClusterNode) {
+            if (Test-ClusterMember) {
                 Write-OutputColor "        REFUSING: this host is a Failover Cluster member." -color "Error"
                 Write-OutputColor "        Renaming a clustered node breaks cluster membership and may drop quorum." -color "Error"
                 Write-OutputColor "        To rename: 1) evict from cluster, 2) rename + reboot, 3) re-add to cluster." -color "Warning"
@@ -776,7 +776,7 @@ function Import-ConfigurationProfile {
             }
             elseif (Test-ValidHostname -Hostname $configProfile.Hostname) {
                 try {
-                    Rename-Computer -newname $configProfile.Hostname -Force -ErrorAction Stop
+                    Rename-Computer -NewName $configProfile.Hostname -Force -ErrorAction Stop
                     $script:RebootNeeded = $true
                     $changesApplied++
                     Write-OutputColor "        Hostname set. Reboot required." -color "Success"
@@ -799,10 +799,10 @@ function Import-ConfigurationProfile {
         # Remove-NetIPAddress wiped every IPv4 address on the adapter mid-session, killing the
         # operator's RDP/WinRM session before the new IP could be applied. Same regression that
         # was already fixed in Invoke-Remediation; this Import path inherited the original bug.
-        if ($configProfile.network.IPAddress -and $configProfile.network.Gateway) {
+        if ($configProfile.Network.IPAddress -and $configProfile.Network.Gateway) {
             Write-OutputColor "  [2/13] Configuring network..." -color "Info"
             try {
-                $adaptername = $configProfile.network.Adaptername
+                $adapterName = $configProfile.Network.AdapterName
 
                 # Warn if this would wipe the IP we're connected over.
                 $remoteSession = $false
@@ -844,8 +844,8 @@ function Import-ConfigurationProfile {
                 Remove-NetRoute -InterfaceAlias $adaptername -DestinationPrefix '0.0.0.0/0' -Confirm:$false -ErrorAction SilentlyContinue
 
                 try {
-                    new-netIPAddress -InterfaceAlias $adaptername -IPAddress $configProfile.network.IPAddress `
-                        -PrefixLength $configProfile.network.SubnetCIDR -DefaultGateway $configProfile.network.Gateway -ErrorAction Stop
+                    New-NetIPAddress -InterfaceAlias $adapterName -IPAddress $configProfile.Network.IPAddress `
+                        -PrefixLength $configProfile.Network.SubnetCIDR -DefaultGateway $configProfile.Network.Gateway -ErrorAction Stop
                 }
                 catch {
                     # New IP couldn't be set — restore the previous address(es) + gateway so the
@@ -864,14 +864,14 @@ function Import-ConfigurationProfile {
                 # (source had none, no longer fabricated) must NOT be pushed as @($null), which
                 # would error or wipe the adapter's DNS.
                 if (-not [string]::IsNullOrWhiteSpace($configProfile.network.DnS1)) {
-                    $dnsServers = @($configProfile.network.DnS1)
-                    if ($configProfile.network.DnS2) { $dnsServers += $configProfile.network.DnS2 }
-                    Set-DnsClientServerAddress -InterfaceAlias $adaptername -ServerAddresses $dnsServers -ErrorAction Stop
+                    $dnsServers = @($configProfile.Network.DNS1)
+                    if ($configProfile.Network.DNS2) { $dnsServers += $configProfile.Network.DNS2 }
+                    Set-DnsClientServerAddress -InterfaceAlias $adapterName -ServerAddresses $dnsServers -ErrorAction Stop
                 }
 
                 $changesApplied++
-                Write-OutputColor "        network configured." -color "Success"
-                Add-SessionChange -Category "network" -Description "Set IP $($configProfile.network.IPAddress)/$($configProfile.network.SubnetCIDR) on $adaptername"
+                Write-OutputColor "        Network configured." -color "Success"
+                Add-SessionChange -Category "Network" -Description "Set IP $($configProfile.Network.IPAddress)/$($configProfile.Network.SubnetCIDR) on $adapterName"
                 Clear-MenuCache
                 }
             }
@@ -880,7 +880,7 @@ function Import-ConfigurationProfile {
                 $errors++
             }
         } else {
-            Write-OutputColor "  [2/13] network: skipped (IP/Gateway not set)" -color "Debug"
+            Write-OutputColor "  [2/13] Network: skipped (IP/Gateway not set)" -color "Debug"
         }
 
         # Apply timezone
@@ -905,8 +905,9 @@ function Import-ConfigurationProfile {
         if ($configProfile.RDP.Enable) {
             Write-OutputColor "  [4/13] Enabling Remote Desktop..." -color "Info"
             try {
-                Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -name "fDenyTSConnections" -Value 0 -ErrorAction Stop
-                Enable-netFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
+                if ((Get-RDPSetting -Name 'fDenyTSConnections' -Policy) -eq 1) { throw 'a group policy keeps Remote Desktop off' }
+                Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0 -ErrorAction Stop
+                Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
                 $changesApplied++
                 Write-OutputColor "        RDP enabled." -color "Success"
                 Add-SessionChange -Category "System" -Description "Enabled RDP"
@@ -924,7 +925,7 @@ function Import-ConfigurationProfile {
         if ($configProfile.WinRM -and $configProfile.WinRM.Enable) {
             Write-OutputColor "  [5/13] Enabling PowerShell Remoting..." -color "Info"
             try {
-                Enable-PSRemoting -Force -SkipnetworkProfileCheck -ErrorAction Stop
+                Enable-PSRemoting -Force -SkipNetworkProfileCheck -ErrorAction Stop
                 Set-Item WSMan:\localhost\Service\Auth\Kerberos -Value $true -ErrorAction SilentlyContinue
                 $changesApplied++
                 Write-OutputColor "        WinRM enabled." -color "Success"
@@ -943,9 +944,9 @@ function Import-ConfigurationProfile {
         if ($configProfile.Firewall.ConfigureRecommended) {
             Write-OutputColor "  [6/13] Configuring firewall..." -color "Info"
             try {
-                Set-netFirewallProfile -Profile Domain -Enabled False -ErrorAction Stop
-                Set-netFirewallProfile -Profile Private -Enabled False -ErrorAction Stop
-                Set-netFirewallProfile -Profile Public -Enabled True -ErrorAction Stop
+                Set-NetFirewallProfile -Profile Domain -Enabled False -ErrorAction Stop
+                Set-NetFirewallProfile -Profile Private -Enabled False -ErrorAction Stop
+                Set-NetFirewallProfile -Profile Public -Enabled True -ErrorAction Stop
                 $changesApplied++
                 Write-OutputColor "        Firewall configured (Domain:Off Private:Off Public:On)." -color "Success"
                 Add-SessionChange -Category "Security" -Description "Configured firewall profiles"
@@ -963,7 +964,7 @@ function Import-ConfigurationProfile {
         if ($configProfile.PowerPlan) {
             Write-OutputColor "  [7/13] Setting power plan to '$($configProfile.PowerPlan)'..." -color "Info"
             if ($script:PowerPlanGUID.ContainsKey($configProfile.PowerPlan)) {
-                powercfg /setactive $script:PowerPlanGUID[$configProfile.PowerPlan] 2>&1 | Out-null
+                powercfg /setactive $script:PowerPlanGUID[$configProfile.PowerPlan] 2>&1 | Out-Null
                 if ($LASTEXITCODE -ne 0) {
                     Write-OutputColor "        Failed to set power plan (exit code $LASTEXITCODE)." -color "Error"
                 } else {
@@ -983,7 +984,7 @@ function Import-ConfigurationProfile {
         if ($configProfile.InstallHyperV -and $configProfile.InstallHyperV.Install -and -not (Test-HyperVInstalled)) {
             Write-OutputColor "  [8/13] Installing Hyper-V..." -color "Info"
             try {
-                Install-WindowsFeature -name Hyper-V -IncludeManagementTools -ErrorAction Stop
+                Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -ErrorAction Stop
                 $script:RebootNeeded = $true
                 $changesApplied++
                 Write-OutputColor "        Hyper-V installed. Reboot required." -color "Success"
@@ -1003,7 +1004,7 @@ function Import-ConfigurationProfile {
         if ($configProfile.InstallMPIO -and $configProfile.InstallMPIO.Install -and -not (Test-MPIOInstalled)) {
             Write-OutputColor "  [9/13] Installing MPIO..." -color "Info"
             try {
-                Install-WindowsFeature -name Multipath-IO -ErrorAction Stop
+                Install-WindowsFeature -Name Multipath-IO -ErrorAction Stop
                 $script:RebootNeeded = $true
                 $changesApplied++
                 Write-OutputColor "         MPIO installed. Reboot required." -color "Success"
@@ -1023,7 +1024,7 @@ function Import-ConfigurationProfile {
         if ($configProfile.InstallFailoverClustering -and $configProfile.InstallFailoverClustering.Install -and -not (Test-FailoverClusteringInstalled)) {
             Write-OutputColor "  [10/13] Installing Failover Clustering..." -color "Info"
             try {
-                Install-WindowsFeature -name Failover-Clustering -IncludeManagementTools -ErrorAction Stop
+                Install-WindowsFeature -Name Failover-Clustering -IncludeManagementTools -ErrorAction Stop
                 $script:RebootNeeded = $true
                 $changesApplied++
                 Write-OutputColor "          Failover Clustering installed. Reboot required." -color "Success"
@@ -1041,23 +1042,23 @@ function Import-ConfigurationProfile {
 
         # Create local admin account
         if ($configProfile.LocalAdmin -and $configProfile.LocalAdmin.CreateAccount) {
-            $adminname = if ($configProfile.LocalAdmin.Accountname) { $configProfile.LocalAdmin.Accountname } else { $script:localadminaccountname }
-            Write-OutputColor "  [11/13] Creating local admin '$adminname'..." -color "Info"
+            $adminName = if ($configProfile.LocalAdmin.AccountName) { $configProfile.LocalAdmin.AccountName } else { $script:localadminaccountname }
+            Write-OutputColor "  [11/13] Creating local admin '$adminName'..." -color "Info"
             try {
-                $existingUser = Get-LocalUser -name $adminname -ErrorAction SilentlyContinue
+                $existingUser = Get-LocalUser -Name $adminName -ErrorAction SilentlyContinue
                 if ($existingUser) {
-                    Write-OutputColor "        Account '$adminname' already exists." -color "Warning"
+                    Write-OutputColor "        Account '$adminName' already exists." -color "Warning"
                 } else {
-                    Write-OutputColor "        Enter password for $adminname" -color "Info"
+                    Write-OutputColor "        Enter password for $adminName" -color "Info"
                     $securePassword = Read-Host -Prompt "        Password" -AsSecureString
-                    $fullname = if ($configProfile.LocalAdmin.Fullname) { $configProfile.LocalAdmin.Fullname } else { $adminname }
-                    new-LocalUser -name $adminname -Password $securePassword -Fullname $fullname -Description "Local Admin" -PasswordneverExpires -ErrorAction Stop | Out-null
+                    $fullName = if ($configProfile.LocalAdmin.FullName) { $configProfile.LocalAdmin.FullName } else { $adminName }
+                    New-LocalUser -Name $adminName -Password $securePassword -FullName $fullName -Description "Local Admin" -PasswordNeverExpires -ErrorAction Stop | Out-Null
                     # Resolve Administrators by SID — non-EN locales use 'Administradores'/'Administratoren'/etc.
                     $adminGroupNameLocal = try { (Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction Stop).Name } catch { 'Administrators' }
                     Add-LocalGroupMember -Group $adminGroupNameLocal -Member $adminname -ErrorAction Stop
-                    Write-OutputColor "        Local admin '$adminname' created." -color "Success"
+                    Write-OutputColor "        Local admin '$adminName' created." -color "Success"
                     $changesApplied++
-                    Add-SessionChange -Category "Security" -Description "Created local admin account '$adminname'"
+                    Add-SessionChange -Category "Security" -Description "Created local admin account '$adminName'"
                     Clear-MenuCache
                 }
             }
@@ -1073,9 +1074,9 @@ function Import-ConfigurationProfile {
         if ($configProfile.BuiltInAdmin -and $configProfile.BuiltInAdmin.Disable) {
             Write-OutputColor "  [12/13] Disabling built-in Administrator..." -color "Info"
             try {
-                $builtInAdmin = Get-LocalUser -name "Administrator" -ErrorAction Stop
+                $builtInAdmin = Get-LocalUser -Name "Administrator" -ErrorAction Stop
                 if ($builtInAdmin.Enabled) {
-                    Disable-LocalUser -name "Administrator" -ErrorAction Stop
+                    Disable-LocalUser -Name "Administrator" -ErrorAction Stop
                     Write-OutputColor "        Built-in Administrator disabled." -color "Success"
                     $changesApplied++
                     Add-SessionChange -Category "Security" -Description "Disabled built-in Administrator account"
@@ -1094,29 +1095,29 @@ function Import-ConfigurationProfile {
 
         # Domain join (always last among quick tasks - prompts for creds)
         $domCim = Invoke-WithTimeout -ScriptBlock {
-            Get-CimInstance -Classname Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+            Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
         } -TimeoutSeconds 10 -Activity "Checking domain status"
         $domCs = if ($domCim.TimedOut) { $null } else { $domCim.Result }
         if ($configProfile.Domain.JoinDomain -and $null -ne $domCs -and -not $domCs.PartOfDomain) {
-            Write-OutputColor "  [13/13] Joining domain '$($configProfile.Domain.Domainname)'..." -color "Info"
+            Write-OutputColor "  [13/13] Joining domain '$($configProfile.Domain.DomainName)'..." -color "Info"
             # Validate before Add-Computer (mirrors the gate in 50-EntryPoint:13280).
             if (-not (Test-ValidDomainName -DomainName $configProfile.Domain.Domainname)) {
                 # Skip ONLY the domain-join step and fall through to the summary. A bare `return`
                 # here previously aborted the function before the "Profile applied" summary, the
                 # reboot notice and the Install-Updates prompt were ever reached.
-                Write-OutputColor "        ERROR: '$($configProfile.Domain.Domainname)' is not a valid domain name. Skipping." -color "Error"
+                Write-OutputColor "        ERROR: '$($configProfile.Domain.DomainName)' is not a valid domain name. Skipping." -color "Error"
                 $errors++
             }
             else {
             Write-OutputColor "        Enter domain credentials:" -color "Info"
             try {
-                $domainCred = Get-Credential -Message "Enter credentials to join $($configProfile.Domain.Domainname)"
+                $domainCred = Get-Credential -Message "Enter credentials to join $($configProfile.Domain.DomainName)"
                 if ($domainCred) {
-                    Add-Computer -Domainname $configProfile.Domain.Domainname -Credential $domainCred -Force -ErrorAction Stop
+                    Add-Computer -DomainName $configProfile.Domain.DomainName -Credential $domainCred -Force -ErrorAction Stop
                     $script:RebootNeeded = $true
                     $changesApplied++
                     Write-OutputColor "        Joined domain. Reboot required." -color "Success"
-                    Add-SessionChange -Category "System" -Description "Joined domain $($configProfile.Domain.Domainname)"
+                    Add-SessionChange -Category "System" -Description "Joined domain $($configProfile.Domain.DomainName)"
                     Clear-MenuCache
                 }
             }
@@ -1156,10 +1157,47 @@ function Import-ConfigurationProfile {
     }
     catch {
         Write-OutputColor "  Failed to load profile: $_" -color "Error"
-        Write-OutputColor "  Make sure the file is valid JSOn." -color "Info"
+        Write-OutputColor "  Make sure the file is valid JSON." -color "Info"
     }
 }
-# Compare current server state against a saved configuration profile
+
+# What's in a saved file: a profile, or a baseline. What DriftCheck prints as JSON has the baseline inside.
+function Read-SavedState {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$Path
+    )
+
+    $saved = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-JsonText
+    if ($saved -is [array]) { throw "That's a list, not one profile or baseline." }
+    if ($saved.Baseline._BaselineInfo) { return $saved.Baseline }
+    # Every other action prints the name of its server, too, and that isn't one this server should get
+    if ($saved.Tool -and $saved.Action) {
+        $from = if ($saved.Action -eq 'Export') { 'Export or Baseline' } else { $saved.Action }
+        throw "That file is from -Action $from. This needs a profile, or a baseline that DriftCheck saved."
+    }
+    return $saved
+}
+
+# The adapter a profile is about: the one it names, or the first that's up if this server has none of that name
+function Get-ProfileAdapter {
+    param($SavedProfile)
+
+    $wanted = $SavedProfile.Network.AdapterName
+    $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue)
+    $named = @($adapters | Where-Object { $wanted -and $_.Name -eq $wanted })
+    if ($named.Count -gt 0) { return $named[0] }
+    return ($adapters | Where-Object { $_.Status -eq "Up" } | Select-Object -First 1)
+}
+
+# Renaming a cluster node that hasn't left the cluster breaks the cluster
+function Test-ClusterMember {
+    if (-not (Get-Command Get-ClusterNode -ErrorAction SilentlyContinue)) { return $false }
+    try { return ($null -ne (Get-ClusterNode -Name $env:COMPUTERNAME -ErrorAction SilentlyContinue)) }
+    catch { return $false }
+}
+
+# Compare current server state against a saved configuration profile or baseline
 function Compare-ConfigurationDrift {
     param(
         [Parameter(Mandatory=$true)]
@@ -1172,52 +1210,62 @@ function Compare-ConfigurationDrift {
     }
 
     try {
-        $savedProfile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
+        $savedProfile = Read-SavedState -Path $ProfilePath
     }
     catch {
         Write-OutputColor "  Failed to parse profile: $_" -color "Error"
         return $null
     }
+
+    if ($savedProfile._BaselineInfo) { return (Compare-ServerWithBaseline -Baseline $savedProfile) }
+
+    # Right after a profile was saved, nothing may differ on the same server: Invoke-Remediation "repairs" what does
     $results = [ordered]@{}
 
     # Hostname
     if ($null -ne $savedProfile.Hostname -and $savedProfile.Hostname -ne "") {
         $results["Hostname"] = @{
             Expected = $savedProfile.Hostname
-            Current  = $env:COMPUTERnAME
-            Match    = ($savedProfile.Hostname -eq $env:COMPUTERnAME)
+            Current  = $env:COMPUTERNAME
+            Match    = ($savedProfile.Hostname -eq $env:COMPUTERNAME)
         }
     }
 
-    # network
-    $primaryAdapter = Get-netAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" } | Select-Object -First 1
+    # Network
+    $primaryAdapter = Get-ProfileAdapter -SavedProfile $savedProfile
     if ($primaryAdapter) {
-        $currentIP = (Get-netIPAddress -InterfaceAlias $primaryAdapter.name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne "WellKnown" } | Select-Object -First 1).IPAddress
-        $currentDnS = (Get-DnsClientServerAddress -InterfaceAlias $primaryAdapter.name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
-        $currentGW = (Get-netRoute -InterfaceAlias $primaryAdapter.name -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).nextHop
+        $currentIPs = @(Get-NetIPAddress -InterfaceAlias $primaryAdapter.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne "WellKnown" } | ForEach-Object { $_.IPAddress })
+        # An adapter can have more than one
+        $currentIP = if ($currentIPs -contains $savedProfile.Network.IPAddress) { $savedProfile.Network.IPAddress } else { $currentIPs | Select-Object -First 1 }
+        $currentDNS = (Get-DnsClientServerAddress -InterfaceAlias $primaryAdapter.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
+        $currentGW = (Get-NetRoute -InterfaceAlias $primaryAdapter.Name -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
 
-        if ($savedProfile.network) {
-            if ($null -ne $savedProfile.network.IPAddress -and $savedProfile.network.IPAddress -ne "") {
+        if ($savedProfile.Network) {
+            if ($null -ne $savedProfile.Network.IPAddress -and $savedProfile.Network.IPAddress -ne "") {
                 $results["IPAddress"] = @{
-                    Expected = $savedProfile.network.IPAddress
+                    Expected = $savedProfile.Network.IPAddress
                     Current  = $currentIP
-                    Match    = ($savedProfile.network.IPAddress -eq $currentIP)
+                    Match    = ($savedProfile.Network.IPAddress -eq $currentIP)
                 }
             }
-            if ($null -ne $savedProfile.network.Gateway -and $savedProfile.network.Gateway -ne "") {
+            if ($null -ne $savedProfile.Network.Gateway -and $savedProfile.Network.Gateway -ne "") {
                 $results["Gateway"] = @{
-                    Expected = $savedProfile.network.Gateway
+                    Expected = $savedProfile.Network.Gateway
                     Current  = $currentGW
-                    Match    = ($savedProfile.network.Gateway -eq $currentGW)
+                    Match    = ($savedProfile.Network.Gateway -eq $currentGW)
                 }
             }
-            if ($savedProfile.network.DnS1) {
-                $expectedDnS = @($savedProfile.network.DnS1)
-                if ($savedProfile.network.DnS2) { $expectedDnS += $savedProfile.network.DnS2 }
-                $results["DnS"] = @{
-                    Expected = ($expectedDnS -join ", ")
-                    Current  = ($currentDnS -join ", ")
-                    Match    = (($expectedDnS -join ",") -eq ($currentDnS -join ","))
+            if ($savedProfile.Network.DNS1) {
+                $expectedDNS = @($savedProfile.Network.DNS1)
+                if ($savedProfile.Network.DNS2) {
+                    $expectedDNS += $savedProfile.Network.DNS2
+                    # A profile has room for two, and a third one isn't a change
+                    $currentDNS = @($currentDNS | Select-Object -First 2)
+                }
+                $results["DNS"] = @{
+                    Expected = ($expectedDNS -join ", ")
+                    Current  = ($currentDNS -join ", ")
+                    Match    = (($expectedDNS -join ",") -eq ($currentDNS -join ","))
                 }
             }
         }
@@ -1228,12 +1276,14 @@ function Compare-ConfigurationDrift {
         Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
     } -TimeoutSeconds 10 -Activity "Checking domain membership"
     $cs = if ($driftCim.TimedOut) { $null } else { $driftCim.Result }
-    if ($savedProfile.Domain -and $savedProfile.Domain.Domainname) {
+    if ($savedProfile.Domain -and $savedProfile.Domain.DomainName) {
         $currentDomain = if ($cs.PartOfDomain) { $cs.Domain } else { "(workgroup)" }
+        # Saved in a workgroup, it has the domain from the settings as a suggestion, and doesn't ask to join it
+        $expectedDomain = if ($savedProfile.Domain.JoinDomain -eq $false -and -not $cs.PartOfDomain) { "(workgroup)" } else { $savedProfile.Domain.DomainName }
         $results["Domain"] = @{
-            Expected = $savedProfile.Domain.Domainname
+            Expected = $expectedDomain
             Current  = $currentDomain
-            Match    = ($cs.PartOfDomain -and $cs.Domain -eq $savedProfile.Domain.Domainname)
+            Match    = ($expectedDomain -eq $currentDomain)
         }
     }
 
@@ -1247,14 +1297,14 @@ function Compare-ConfigurationDrift {
         }
     }
 
-    # RDP
+    # RDP. A profile only knows "on" and "not on", and WinRM can be half set up.
     if ($savedProfile.RDP) {
         $currentRDP = Get-RDPState
         $expectedRDP = if ($savedProfile.RDP.Enable) { "Enabled" } else { "Disabled" }
         $results["RDP"] = @{
             Expected = $expectedRDP
             Current  = $currentRDP
-            Match    = ($expectedRDP -eq $currentRDP)
+            Match    = ([bool]$savedProfile.RDP.Enable -eq ($currentRDP -eq "Enabled"))
         }
     }
 
@@ -1265,13 +1315,13 @@ function Compare-ConfigurationDrift {
         $results["WinRM"] = @{
             Expected = $expectedWinRM
             Current  = $currentWinRM
-            Match    = ($expectedWinRM -eq $currentWinRM)
+            Match    = ([bool]$savedProfile.WinRM.Enable -eq ($currentWinRM -eq "Enabled"))
         }
     }
 
     # Power Plan
     if ($savedProfile.PowerPlan) {
-        $currentPlan = (Get-CurrentPowerPlan).name
+        $currentPlan = (Get-CurrentPowerPlan).Name
         $results["PowerPlan"] = @{
             Expected = $savedProfile.PowerPlan
             Current  = $currentPlan
@@ -1284,7 +1334,7 @@ function Compare-ConfigurationDrift {
         $hvInstalled = Test-HyperVInstalled
         $results["Hyper-V"] = @{
             Expected = "Installed"
-            Current  = if ($hvInstalled) { "Installed" } else { "not Installed" }
+            Current  = if ($hvInstalled) { "Installed" } else { "Not Installed" }
             Match    = $hvInstalled
         }
     }
@@ -1294,7 +1344,7 @@ function Compare-ConfigurationDrift {
         $mpioInstalled = Test-MPIOInstalled
         $results["MPIO"] = @{
             Expected = "Installed"
-            Current  = if ($mpioInstalled) { "Installed" } else { "not Installed" }
+            Current  = if ($mpioInstalled) { "Installed" } else { "Not Installed" }
             Match    = $mpioInstalled
         }
     }
@@ -1304,8 +1354,65 @@ function Compare-ConfigurationDrift {
         $fcInstalled = Test-FailoverClusteringInstalled
         $results["FailoverClustering"] = @{
             Expected = "Installed"
-            Current  = if ($fcInstalled) { "Installed" } else { "not Installed" }
+            Current  = if ($fcInstalled) { "Installed" } else { "Not Installed" }
             Match    = $fcInstalled
+        }
+    }
+
+    if ($results.Count -eq 0) {
+        Write-OutputColor "  There's nothing in that file to compare." -color "Error"
+        return $null
+    }
+    return $results
+}
+
+# The same for a baseline. Its values stand alone ("RDP": "Enabled"), where a profile says what to do ("RDP": { "Enable": true }).
+# What Invoke-Remediation can bring back has the same name as there.
+function Compare-ServerWithBaseline {
+    param(
+        [Parameter(Mandatory=$true)]
+        $Baseline
+    )
+
+    # Through JSON, because that's where the other one comes from
+    $now = Get-ServerBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+    $results = [ordered]@{}
+
+    $single = 'Hostname', 'Timezone', 'PowerPlan', 'RDP', 'WinRM', 'FirewallDomain', 'FirewallPrivate', 'FirewallPublic'
+    foreach ($name in $single) {
+        if (-not $Baseline.$name) { continue }
+        $results[$name] = @{
+            Expected = $Baseline.$name
+            Current  = $now.$name
+            Match    = ($Baseline.$name -eq $now.$name)
+        }
+    }
+
+    $domains = @(foreach ($one in $Baseline, $now) { if ($one.PartOfDomain) { $one.Domain } else { "(workgroup)" } })
+    $results["Domain"] = @{
+        Expected = $domains[0]
+        Current  = $domains[1]
+        Match    = ($domains[0] -eq $domains[1])
+    }
+
+    foreach ($name in 'Hyper-V', 'MPIO', 'FailoverClustering') {
+        $had = @($Baseline.InstalledFeatures) -contains $name
+        $has = @($now.InstalledFeatures) -contains $name
+        if (-not $had -and -not $has) { continue }
+        $results[$name] = @{
+            Expected = if ($had) { "Installed" } else { "Not Installed" }
+            Current  = if ($has) { "Installed" } else { "Not Installed" }
+            Match    = ($had -eq $has)
+        }
+    }
+
+    # The rest, if it's different. Not the number of firewall rules: Windows adds some at every new sign-in.
+    foreach ($change in @(Compare-Baseline -Before $Baseline -After $now)) {
+        if ($change.Setting -in $single -or $change.Setting -match '^((PartOf)?Domain$|Features (Added|Removed)$|FW Rules )') { continue }
+        $results[$change.Setting] = @{
+            Expected = $change.Before
+            Current  = $change.After
+            Match    = $false
         }
     }
 
@@ -1321,7 +1428,7 @@ function Show-DriftReport {
 
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ╔════════════════════════════════════════════════════════════════════════╗" -color "Info"
-    Write-OutputColor "  ║$(("                     COnFIGURATIOn DRIFT REPORT").PadRight(72))║" -color "Info"
+    Write-OutputColor "  ║$(("                     CONFIGURATION DRIFT REPORT").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
@@ -1339,7 +1446,7 @@ function Show-DriftReport {
 
         $expected = if ($item.Expected) { "$($item.Expected)" } else { "(not set)" }
         $current = if ($item.Current) { "$($item.Current)" } else { "(not set)" }
-        $settingname = $key.PadRight(20).Substring(0, 20)
+        $settingName = $key.PadRight(20).Substring(0, 20)
         $expectedStr = $expected.PadRight(22)
         if ($expectedStr.Length -gt 22) { $expectedStr = $expectedStr.Substring(0, 19) + "..." }
         $currentStr = $current.PadRight(22)
@@ -1355,7 +1462,7 @@ function Show-DriftReport {
             $driftCount++
         }
 
-        Write-OutputColor "  │ $settingname │ $expectedStr │ $currentStr │$status│" -color $color
+        Write-OutputColor "  │ $settingName │ $expectedStr │ $currentStr │$status│" -color $color
     }
 
     Write-OutputColor "  └──────────────────────┴────────────────────────┴────────────────────────┴────────┘" -color "Info"
@@ -1382,7 +1489,7 @@ function Show-DriftReport {
 # Remediate drifted settings by applying fixes from a baseline profile
 function Invoke-Remediation {
     <#
-    .SYnOPSIS
+    .SYNOPSIS
         Compares current state to a baseline profile and applies fixes for drifted settings.
         Returns structured remediation results.
     #>
@@ -1393,11 +1500,15 @@ function Invoke-Remediation {
 
     # Load the profile for reference during fixes
     try {
-        $savedProfile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
+        $savedProfile = Read-SavedState -Path $ProfilePath
     } catch {
         Write-OutputColor "  Failed to parse profile: $_" -color "Error"
         return $null
     }
+
+    # A baseline is a picture of one server, and its name is the one of that server. A profile only has a
+    # name if somebody typed it in.
+    $fromBaseline = [bool]$savedProfile._BaselineInfo
 
     # Run drift comparison
     $driftResults = Compare-ConfigurationDrift -ProfilePath $ProfilePath
@@ -1412,7 +1523,7 @@ function Invoke-Remediation {
     }
 
     if ($driftedKeys.Count -eq 0) {
-        Write-OutputColor "  no drift detected — server matches baseline." -color "Success"
+        Write-OutputColor "  No drift detected, this server matches the baseline." -color "Success"
         return @{
             Total          = 0
             Fixed          = 0
@@ -1429,7 +1540,7 @@ function Invoke-Remediation {
 
     # Remediation order (safe first, reboot-required last)
     $remediationOrder = @(
-        'Timezone', 'PowerPlan', 'RDP', 'WinRM', 'DnS',
+        'Timezone', 'PowerPlan', 'RDP', 'WinRM', 'DNS',
         'IPAddress', 'Gateway',
         'Hyper-V', 'MPIO', 'FailoverClustering',
         'Domain', 'Hostname'
@@ -1441,7 +1552,7 @@ function Invoke-Remediation {
     $skippedCount = 0
     $failedCount = 0
     $manualCount = 0
-    $rebootneeded = $false
+    $rebootNeeded = $false
 
     # Process in order, skip keys that aren't drifted
     $orderedKeys = @($remediationOrder | Where-Object { $driftedKeys -contains $_ })
@@ -1450,11 +1561,14 @@ function Invoke-Remediation {
         if ($orderedKeys -notcontains $k) { $orderedKeys += $k }
     }
 
-    # Get primary adapter for network fixes
-    $primaryAdapter = Get-netAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" } | Select-Object -First 1
-    $adaptername = if ($primaryAdapter) { $primaryAdapter.name } else { $null }
+    # Another adapter than the one in the profile doesn't get its address
+    $primaryAdapter = Get-ProfileAdapter -SavedProfile $savedProfile
+    $wanted = $savedProfile.Network.AdapterName
+    $adapterName = if ($primaryAdapter -and (-not $wanted -or $primaryAdapter.Name -eq $wanted)) { $primaryAdapter.Name } else { $null }
+    $noAdapter = if ($wanted) { "There's no network adapter '$wanted' here, and that's the one in the profile" } else { "No active network adapter found" }
 
-    foreach ($key in $orderedKeys) {
+    # With its name, because "continue" alone would only leave the switch further down
+    :setting foreach ($key in $orderedKeys) {
         $drift = $driftResults[$key]
         $expected = $drift.Expected
         $current = $drift.Current
@@ -1472,9 +1586,19 @@ function Invoke-Remediation {
             continue
         }
 
+        $why = if ($key -eq 'Hostname' -and $fromBaseline) { "It's the name of the server the baseline is from" }
+            elseif ($key -eq 'Hostname' -and (Test-ClusterMember)) { "This server is part of a cluster. It has to leave it before it can get another name" }
+            elseif ($key -in 'RDP', 'WinRM' -and $expected -notin 'Enabled', 'Disabled') { "It was neither on nor off when this was saved" }
+        if ($why) {
+            $items.Add(@{ Setting = $key; Expected = $expected; Current = $current; Action = "Skipped"; Detail = $why })
+            $skippedCount++
+            Write-OutputColor "  [SKIP] ${key}: $why" -color "Warning"
+            continue
+        }
+
         # Domain always requires manual intervention (needs credentials)
         if ($key -eq 'Domain') {
-            Write-OutputColor "  [MAnUAL] $key — requires credentials (cannot auto-remediate)" -color "Warning"
+            Write-OutputColor "  [MANUAL] ${key}: needs credentials, so you have to do it yourself" -color "Warning"
             $items.Add(@{
                 Setting  = $key
                 Expected = $expected
@@ -1491,7 +1615,7 @@ function Invoke-Remediation {
             switch ($key) {
                 'Timezone' {
                     Write-OutputColor "  [FIX] Timezone: $current → $expected" -color "Info"
-                    Microsoft.PowerShell.Management\Set-TimeZone -Id $expected -ErrorAction Stop
+                    $null = Microsoft.PowerShell.Management\Set-TimeZone -Id $expected -ErrorAction Stop
                     $detail = "Set timezone to $expected"
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
@@ -1514,13 +1638,15 @@ function Invoke-Remediation {
                 }
                 'RDP' {
                     Write-OutputColor "  [FIX] RDP: $current → $expected" -color "Info"
+                    $byPolicy = Get-RDPSetting -Name 'fDenyTSConnections' -Policy
+                    if ($null -ne $byPolicy -and ($byPolicy -eq 0) -ne ($expected -eq 'Enabled')) { throw "a group policy keeps Remote Desktop $(if ($byPolicy -eq 0) { 'on' } else { 'off' })" }
                     if ($expected -eq "Enabled") {
-                        Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -name "fDenyTSConnections" -Value 0 -ErrorAction Stop
-                        Enable-netFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
+                        $null = Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0 -ErrorAction Stop
+                        $null = Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
                         $detail = "Enabled RDP"
                     } else {
-                        Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -name "fDenyTSConnections" -Value 1 -ErrorAction Stop
-                        Disable-netFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
+                        $null = Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 1 -ErrorAction Stop
+                        $null = Disable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
                         $detail = "Disabled RDP"
                     }
                     Add-SessionChange -Category "Remediation" -Description $detail
@@ -1528,29 +1654,29 @@ function Invoke-Remediation {
                 'WinRM' {
                     Write-OutputColor "  [FIX] WinRM: $current → $expected" -color "Info"
                     if ($expected -eq "Enabled") {
-                        Enable-PSRemoting -Force -SkipnetworkProfileCheck -ErrorAction Stop
+                        $null = Enable-PSRemoting -Force -SkipNetworkProfileCheck -ErrorAction Stop
                         $detail = "Enabled WinRM"
                     } else {
-                        Disable-PSRemoting -Force -ErrorAction SilentlyContinue
+                        $null = Disable-PSRemoting -Force -ErrorAction SilentlyContinue
                         $detail = "Disabled WinRM"
                     }
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
-                'DnS' {
-                    if (-not $adaptername) { throw "no active network adapter found" }
-                    Write-OutputColor "  [FIX] DnS: $current → $expected" -color "Info"
+                'DNS' {
+                    if (-not $adapterName) { throw $noAdapter }
+                    Write-OutputColor "  [FIX] DNS: $current → $expected" -color "Info"
                     $dnsServers = @()
-                    if ($savedProfile.network.DnS1) { $dnsServers += $savedProfile.network.DnS1 }
-                    if ($savedProfile.network.DnS2) { $dnsServers += $savedProfile.network.DnS2 }
-                    Set-DnsClientServerAddress -InterfaceAlias $adaptername -ServerAddresses $dnsServers -ErrorAction Stop
-                    $detail = "Set DnS to $($dnsServers -join ', ')"
+                    if ($savedProfile.Network.DNS1) { $dnsServers += $savedProfile.Network.DNS1 }
+                    if ($savedProfile.Network.DNS2) { $dnsServers += $savedProfile.Network.DNS2 }
+                    $null = Set-DnsClientServerAddress -InterfaceAlias $adapterName -ServerAddresses $dnsServers -ErrorAction Stop
+                    $detail = "Set DNS to $($dnsServers -join ', ')"
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
                 'IPAddress' {
-                    if (-not $adaptername) { throw "no active network adapter found" }
-                    $newIP = $savedProfile.network.IPAddress
-                    $newGW = $savedProfile.network.Gateway
-                    $cidr = if ($savedProfile.network.SubnetCIDR) { [int]$savedProfile.network.SubnetCIDR } else { 24 }
+                    if (-not $adapterName) { throw $noAdapter }
+                    $newIP = $savedProfile.Network.IPAddress
+                    $newGW = $savedProfile.Network.Gateway
+                    $cidr = if ($savedProfile.Network.SubnetCIDR) { [int]$savedProfile.Network.SubnetCIDR } else { 24 }
                     Write-OutputColor "  [FIX] IPAddress: $current → $newIP (/$cidr, GW: $newGW)" -color "Info"
 
                     # SCOPED removal — the prior `Remove-NetIPAddress` / `Remove-NetRoute` with
@@ -1567,14 +1693,14 @@ function Invoke-Remediation {
                     $rbIP = if ($currentIPObj) { @{ IPAddress = $currentIPObj.IPAddress; PrefixLength = $currentIPObj.PrefixLength } } else { $null }
                     $rbGW = (Get-NetRoute -InterfaceAlias $adaptername -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
                     if ($currentIPObj) {
-                        Remove-NetIPAddress -InterfaceAlias $adaptername -IPAddress $currentIPObj.IPAddress -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
+                        $null = Remove-NetIPAddress -InterfaceAlias $adaptername -IPAddress $currentIPObj.IPAddress -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
                     }
-                    Remove-NetRoute -InterfaceAlias $adaptername -DestinationPrefix "0.0.0.0/0" -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
+                    $null = Remove-NetRoute -InterfaceAlias $adaptername -DestinationPrefix "0.0.0.0/0" -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
                     try {
                         if ($newGW) {
-                            new-netIPAddress -InterfaceAlias $adaptername -IPAddress $newIP -PrefixLength $cidr -DefaultGateway $newGW -ErrorAction Stop | Out-null
+                            New-NetIPAddress -InterfaceAlias $adapterName -IPAddress $newIP -PrefixLength $cidr -DefaultGateway $newGW -ErrorAction Stop | Out-Null
                         } else {
-                            new-netIPAddress -InterfaceAlias $adaptername -IPAddress $newIP -PrefixLength $cidr -ErrorAction Stop | Out-null
+                            New-NetIPAddress -InterfaceAlias $adapterName -IPAddress $newIP -PrefixLength $cidr -ErrorAction Stop | Out-Null
                         }
                     }
                     catch {
@@ -1588,63 +1714,63 @@ function Invoke-Remediation {
                 }
                 'Gateway' {
                     # Standalone gateway fix (only if IP wasn't also drifted)
-                    if (-not $adaptername) { throw "no active network adapter found" }
+                    if (-not $adapterName) { throw $noAdapter }
                     Write-OutputColor "  [FIX] Gateway: $current → $expected" -color "Info"
-                    Remove-netRoute -InterfaceAlias $adaptername -DestinationPrefix "0.0.0.0/0" -Confirm:$false -ErrorAction SilentlyContinue
-                    new-netRoute -InterfaceAlias $adaptername -DestinationPrefix "0.0.0.0/0" -nextHop $expected -ErrorAction Stop | Out-null
+                    $null = Remove-NetRoute -InterfaceAlias $adapterName -DestinationPrefix "0.0.0.0/0" -Confirm:$false -ErrorAction SilentlyContinue
+                    New-NetRoute -InterfaceAlias $adapterName -DestinationPrefix "0.0.0.0/0" -NextHop $expected -ErrorAction Stop | Out-Null
                     $detail = "Set default gateway to $expected"
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
                 'Hyper-V' {
                     if ($expected -eq "Installed") {
                         Write-OutputColor "  [FIX] Hyper-V: Installing..." -color "Info"
-                        Install-WindowsFeature -name Hyper-V -IncludeManagementTools -ErrorAction Stop | Out-null
-                        $rebootneeded = $true
+                        Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -ErrorAction Stop | Out-Null
+                        $rebootNeeded = $true
                         $detail = "Installed Hyper-V (reboot required)"
                     } else {
                         $detail = "Skipped — uninstalling features is destructive"
                         $items.Add(@{ Setting = $key; Expected = $expected; Current = $current; Action = "Skipped"; Detail = $detail })
                         $skippedCount++
                         Write-OutputColor "  [SKIP] $key — $detail" -color "Warning"
-                        continue
+                        continue setting
                     }
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
                 'MPIO' {
                     if ($expected -eq "Installed") {
                         Write-OutputColor "  [FIX] MPIO: Installing..." -color "Info"
-                        Install-WindowsFeature -name Multipath-IO -ErrorAction Stop | Out-null
-                        $rebootneeded = $true
+                        Install-WindowsFeature -Name Multipath-IO -ErrorAction Stop | Out-Null
+                        $rebootNeeded = $true
                         $detail = "Installed MPIO (reboot required)"
                     } else {
                         $detail = "Skipped — uninstalling features is destructive"
                         $items.Add(@{ Setting = $key; Expected = $expected; Current = $current; Action = "Skipped"; Detail = $detail })
                         $skippedCount++
                         Write-OutputColor "  [SKIP] $key — $detail" -color "Warning"
-                        continue
+                        continue setting
                     }
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
                 'FailoverClustering' {
                     if ($expected -eq "Installed") {
                         Write-OutputColor "  [FIX] FailoverClustering: Installing..." -color "Info"
-                        Install-WindowsFeature -name Failover-Clustering -IncludeManagementTools -ErrorAction Stop | Out-null
-                        $rebootneeded = $true
+                        Install-WindowsFeature -Name Failover-Clustering -IncludeManagementTools -ErrorAction Stop | Out-Null
+                        $rebootNeeded = $true
                         $detail = "Installed Failover Clustering (reboot required)"
                     } else {
                         $detail = "Skipped — uninstalling features is destructive"
                         $items.Add(@{ Setting = $key; Expected = $expected; Current = $current; Action = "Skipped"; Detail = $detail })
                         $skippedCount++
                         Write-OutputColor "  [SKIP] $key — $detail" -color "Warning"
-                        continue
+                        continue setting
                     }
                     Add-SessionChange -Category "Remediation" -Description $detail
                 }
                 'Hostname' {
                     Write-OutputColor "  [FIX] Hostname: $current → $expected" -color "Info"
                     if (Test-ValidHostname -Hostname $expected) {
-                        Rename-Computer -newname $expected -Force -ErrorAction Stop
-                        $rebootneeded = $true
+                        $null = Rename-Computer -NewName $expected -Force -ErrorAction Stop
+                        $rebootNeeded = $true
                         $detail = "Renamed to $expected (reboot required)"
                     } else {
                         throw "Invalid hostname: $expected"
@@ -1653,15 +1779,15 @@ function Invoke-Remediation {
                 }
                 default {
                     # Unknown drift key — skip
-                    $items.Add(@{ Setting = $key; Expected = $expected; Current = $current; Action = "Skipped"; Detail = "no remediation handler" })
+                    $items.Add(@{ Setting = $key; Expected = $expected; Current = $current; Action = "Skipped"; Detail = "No remediation handler" })
                     $skippedCount++
                     Write-OutputColor "  [SKIP] $key — no remediation handler" -color "Warning"
-                    continue
+                    continue setting
                 }
             }
 
             # If we got here, the fix succeeded
-            if ($rebootSettings -contains $key) { $rebootneeded = $true }
+            if ($rebootSettings -contains $key) { $rebootNeeded = $true }
             $items.Add(@{
                 Setting  = $key
                 Expected = $expected
@@ -1691,7 +1817,7 @@ function Invoke-Remediation {
         Skipped        = $skippedCount
         Failed         = $failedCount
         Manual         = $manualCount
-        RebootRequired = $rebootneeded
+        RebootRequired = $rebootNeeded
         Items          = @($items)
     }
 }
@@ -1714,7 +1840,7 @@ function Show-RemediationReport {
                 'Fixed'   { '[FIXED]' }
                 'Failed'  { '[FAIL] ' }
                 'Skipped' { '[SKIP] ' }
-                'Manual'  { '[MAnUAL]' }
+                'Manual'  { '[MANUAL]' }
                 default   { '[----] ' }
             }
             $itemColor = switch ($item.Action) {
@@ -1740,22 +1866,22 @@ function Start-DriftCheck {
     Clear-Host
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ╔════════════════════════════════════════════════════════════════════════╗" -color "Info"
-    Write-OutputColor "  ║$(("                    COnFIGURATIOn DRIFT CHECK").PadRight(72))║" -color "Info"
+    Write-OutputColor "  ║$(("                    CONFIGURATION DRIFT CHECK").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
-    Write-OutputColor "  This compares the current server state against a saved profile" -color "Info"
+    Write-OutputColor "  This compares the current server state against a saved profile or baseline" -color "Info"
     Write-OutputColor "  and highlights any settings that have drifted from the expected values." -color "Info"
     Write-OutputColor "" -color "Info"
-    Write-OutputColor "  Enter the path to a configuration profile JSOn file:" -color "Info"
+    Write-OutputColor "  Enter the path to its JSON file:" -color "Info"
     $profilePath = Read-Host "  "
 
-    $navResult = Test-navigationCommand -UserInput $profilePath
+    $navResult = Test-NavigationCommand -UserInput $profilePath
     if ($navResult.ShouldReturn) { return }
 
-    if (-not [string]::IsnullOrWhiteSpace($profilePath)) { $profilePath = $profilePath.Trim('"') }
-    if ([string]::IsnullOrWhiteSpace($profilePath)) {
-        Write-OutputColor "  no path entered." -color "Warning"
+    if (-not [string]::IsNullOrWhiteSpace($profilePath)) { $profilePath = $profilePath.Trim('"') }
+    if ([string]::IsNullOrWhiteSpace($profilePath)) {
+        Write-OutputColor "  No path entered." -color "Warning"
         return
     }
 
@@ -1784,175 +1910,190 @@ function Start-DriftCheck {
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  Drifted settings: $($drifted -join ', ')" -color "Warning"
         Write-OutputColor "" -color "Info"
-        Write-OutputColor "  To fix drift, re-apply the profile using Load Configuration Profile" -color "Info"
-        Write-OutputColor "  from the Settings menu." -color "Info"
+        if ((Read-SavedState -Path $profilePath)._BaselineInfo) {
+            Write-OutputColor "  To fix drift: RackStack.exe -Action Remediate -Config `"$profilePath`"" -color "Info"
+        } else {
+            Write-OutputColor "  To fix drift, re-apply the profile using Load Configuration Profile" -color "Info"
+            Write-OutputColor "  from the Settings menu." -color "Info"
+        }
     } else {
         Write-OutputColor "" -color "Info"
-        Write-OutputColor "  no drift detected — server matches the saved profile." -color "Success"
+        Write-OutputColor "  No drift detected, this server matches the saved file." -color "Success"
     }
 }
 
 # ============================================================================
-# DRIFT BASELInE PERSISTEnCE (v1.7.1)
+# DRIFT BASELINE PERSISTENCE (v1.7.1)
 # ============================================================================
 
-# Save current server state as a drift baseline JSOn file
+# How this server is right now: what Save-DriftBaseline writes into a file, and what a saved one gets compared with
+function Get-ServerBaseline {
+    param([string]$Description = "")
+
+    $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+    $tz = Get-TimeZone
+    $powerPlan = Get-CurrentPowerPlan
+    $fwState = Get-FirewallState
+    $rdpState = Get-RDPState
+    $winrmState = Get-WinRMState
+
+    # Network adapters (batch queries to avoid N+1)
+    $adapters = @()
+    $allIPv4 = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    $allDns = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    foreach ($adapter in (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" })) {
+        $ips = @($allIPv4 | Where-Object { $_.InterfaceAlias -eq $adapter.Name })
+        $ip = $ips | Select-Object -First 1
+        $dns = ($allDns | Where-Object { $_.InterfaceAlias -eq $adapter.Name }).ServerAddresses
+        $adapters += @{
+            Name = $adapter.Name
+            IP = if ($ip) { $ip.IPAddress } else { $null }
+            Prefix = if ($ip) { $ip.PrefixLength } else { $null }
+            Addresses = @($ips | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" } | Sort-Object)
+            DNS = $dns
+            LinkSpeed = $adapter.LinkSpeed
+            MediaType = $adapter.MediaType
+        }
+    }
+
+    # Installed features
+    $features = @()
+    if (Test-HyperVInstalled) { $features += "Hyper-V" }
+    if (Test-MPIOInstalled) { $features += "MPIO" }
+    if (Test-FailoverClusteringInstalled) { $features += "FailoverClustering" }
+
+    # VM switches
+    $switches = @()
+    $vmSwitches = Get-VMSwitch -ErrorAction SilentlyContinue
+    if ($vmSwitches) {
+        foreach ($sw in $vmSwitches) {
+            $swInfo = @{ Name = $sw.Name; Type = $sw.SwitchType.ToString(); EmbeddedTeaming = $sw.EmbeddedTeamingEnabled }
+            if ($sw.EmbeddedTeamingEnabled) {
+                try {
+                    $setTeam = Get-VMSwitchTeam -Name $sw.Name -ErrorAction SilentlyContinue
+                    if ($null -ne $setTeam) {
+                        $swInfo["TeamNicNames"] = @($setTeam.NetAdapterInterfaceDescription)
+                        $swInfo["LoadBalancingAlgorithm"] = $setTeam.LoadBalancingAlgorithm.ToString()
+                    }
+                }
+                catch {
+                    # The query failed, so the team has no details
+                }
+            }
+            $switches += $swInfo
+        }
+    }
+
+    # Firewall rule counts
+    $fwRuleCounts = [ordered]@{}
+    try {
+        $fwRulesAll = @(Get-NetFirewallRule -Enabled True -ErrorAction SilentlyContinue)
+        $fwRuleCounts["Total"] = $fwRulesAll.Count
+        $fwRuleCounts["Inbound"] = @($fwRulesAll | Where-Object { $_.Direction -eq "Inbound" }).Count
+        $fwRuleCounts["Outbound"] = @($fwRulesAll | Where-Object { $_.Direction -eq "Outbound" }).Count
+    }
+    catch {
+        $fwRuleCounts["Total"] = -1
+    }
+
+    # BitLocker volumes
+    $bitlockerVolumes = @()
+    try {
+        $blVolumes = Get-BitLockerVolume -ErrorAction SilentlyContinue
+        if ($null -ne $blVolumes) {
+            foreach ($blVol in $blVolumes) {
+                $protectors = @($blVol.KeyProtector | ForEach-Object { $_.KeyProtectorType.ToString() })
+                $bitlockerVolumes += @{
+                    MountPoint = $blVol.MountPoint
+                    VolumeStatus = $blVol.VolumeStatus.ToString()
+                    ProtectionStatus = $blVol.ProtectionStatus.ToString()
+                    KeyProtectorTypes = $protectors
+                }
+            }
+        }
+    }
+    catch {
+        # There's no BitLocker here
+    }
+
+    # Event log configuration
+    $eventLogs = @()
+    try {
+        foreach ($logName in @("Application", "System", "Security")) {
+            $logConfig = Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue
+            if ($null -ne $logConfig) {
+                $eventLogs += @{
+                    Name = $logName
+                    MaxSizeBytes = $logConfig.MaximumSizeInBytes
+                    LogMode = $logConfig.LogMode.ToString()
+                }
+            }
+        }
+    }
+    catch {
+        # The event log didn't answer
+    }
+
+    # Time synchronization
+    $timeSync = [ordered]@{
+        SystemTime = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+    }
+    try {
+        $timeSource = & w32tm /query /source 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $timeSync["NTPSource"] = "$timeSource"
+        }
+    }
+    catch {
+        # w32tm not available
+    }
+
+    return [ordered]@{
+        _BaselineInfo = [ordered]@{
+            Hostname = $env:COMPUTERNAME
+            CapturedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+            ScriptVersion = $script:ScriptVersion
+            Description = $Description
+        }
+        Hostname = $env:COMPUTERNAME
+        Domain = $cs.Domain
+        PartOfDomain = $cs.PartOfDomain
+        Timezone = $tz.Id
+        PowerPlan = $powerPlan.Name
+        RDP = $rdpState
+        WinRM = $winrmState
+        FirewallDomain = $fwState.Domain
+        FirewallPrivate = $fwState.Private
+        FirewallPublic = $fwState.Public
+        NetworkAdapters = $adapters
+        InstalledFeatures = $features
+        VMSwitches = $switches
+        FirewallRuleCounts = $fwRuleCounts
+        BitLockerVolumes = $bitlockerVolumes
+        EventLogs = $eventLogs
+        TimeSync = $timeSync
+    }
+}
+
+# Save current server state as a drift baseline JSON file
 function Save-DriftBaseline {
     param(
-        [string]$Description = ""
+        [string]$Description = "",
+        # Where to save it. Left empty, it gets a name with the time in the baselines folder.
+        [string]$BaselinePath = ""
     )
 
     $baselineDir = "$script:AppConfigDir\baselines"
     if (-not (Test-Path -LiteralPath $baselineDir)) {
-        $null = new-Item -Path $baselineDir -ItemType Directory -Force -ErrorAction SilentlyContinue
+        $null = New-Item -Path $baselineDir -ItemType Directory -Force -ErrorAction SilentlyContinue
     }
 
-    $hostname = $env:COMPUTERnAME
+    $hostname = $env:COMPUTERNAME
     $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-    $baselinePath = Join-Path $baselineDir "${hostname}_${timestamp}.json"
+    if (-not $BaselinePath) { $BaselinePath = Join-Path $baselineDir "${hostname}_${timestamp}.json" }
 
     try {
-        $cs = Get-CimInstance -Classname Win32_ComputerSystem -ErrorAction SilentlyContinue
-        $tz = Get-TimeZone
-        $powerPlan = Get-CurrentPowerPlan
-        $fwState = Get-FirewallState
-        $rdpState = Get-RDPState
-        $winrmState = Get-WinRMState
-
-        # network adapters (batch queries to avoid n+1)
-        $adapters = @()
-        $allIPv4 = Get-netIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
-        $allDns = Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue
-        foreach ($adapter in (Get-netAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" })) {
-            $ip = $allIPv4 | Where-Object { $_.InterfaceAlias -eq $adapter.name } | Select-Object -First 1
-            $dns = ($allDns | Where-Object { $_.InterfaceAlias -eq $adapter.name }).ServerAddresses
-            $adapters += @{
-                name = $adapter.name
-                IP = if ($ip) { $ip.IPAddress } else { $null }
-                Prefix = if ($ip) { $ip.PrefixLength } else { $null }
-                DnS = $dns
-                LinkSpeed = $adapter.LinkSpeed
-                MediaType = $adapter.MediaType
-            }
-        }
-
-        # Installed features
-        $features = @()
-        if (Test-HyperVInstalled) { $features += "Hyper-V" }
-        if (Test-MPIOInstalled) { $features += "MPIO" }
-        if (Test-FailoverClusteringInstalled) { $features += "FailoverClustering" }
-
-        # VM switches
-        $switches = @()
-        $vmSwitches = Get-VMSwitch -ErrorAction SilentlyContinue
-        if ($vmSwitches) {
-            foreach ($sw in $vmSwitches) {
-                $swInfo = @{ name = $sw.name; Type = $sw.SwitchType.ToString(); EmbeddedTeaming = $sw.EmbeddedTeamingEnabled }
-                if ($sw.EmbeddedTeamingEnabled) {
-                    try {
-                        $setTeam = Get-VMSwitchTeam -name $sw.name -ErrorAction SilentlyContinue
-                        if ($null -ne $setTeam) {
-                            $swInfo["Teamnicnames"] = @($setTeam.netAdapterInterfaceDescription)
-                            $swInfo["LoadBalancingAlgorithm"] = $setTeam.LoadBalancingAlgorithm.ToString()
-                        }
-                    }
-                    catch {
-                        # SET team query failed — skip details
-                    }
-                }
-                $switches += $swInfo
-            }
-        }
-
-        # Firewall rule counts
-        $fwRuleCounts = [ordered]@{}
-        try {
-            $fwRulesAll = @(Get-netFirewallRule -Enabled True -ErrorAction SilentlyContinue)
-            $fwRuleCounts["Total"] = $fwRulesAll.Count
-            $fwRuleCounts["Inbound"] = @($fwRulesAll | Where-Object { $_.Direction -eq "Inbound" }).Count
-            $fwRuleCounts["Outbound"] = @($fwRulesAll | Where-Object { $_.Direction -eq "Outbound" }).Count
-        }
-        catch {
-            $fwRuleCounts["Total"] = -1
-        }
-
-        # BitLocker volumes
-        $bitlockerVolumes = @()
-        try {
-            $blVolumes = Get-BitLockerVolume -ErrorAction SilentlyContinue
-            if ($null -ne $blVolumes) {
-                foreach ($blVol in $blVolumes) {
-                    $protectors = @($blVol.KeyProtector | ForEach-Object { $_.KeyProtectorType.ToString() })
-                    $bitlockerVolumes += @{
-                        MountPoint = $blVol.MountPoint
-                        VolumeStatus = $blVol.VolumeStatus.ToString()
-                        ProtectionStatus = $blVol.ProtectionStatus.ToString()
-                        KeyProtectorTypes = $protectors
-                    }
-                }
-            }
-        }
-        catch {
-            # BitLocker unavailable — skip
-        }
-
-        # Event log configuration
-        $eventLogs = @()
-        try {
-            foreach ($logname in @("Application", "System", "Security")) {
-                $logConfig = Get-WinEvent -ListLog $logname -ErrorAction SilentlyContinue
-                if ($null -ne $logConfig) {
-                    $eventLogs += @{
-                        name = $logname
-                        MaxSizeBytes = $logConfig.MaximumSizeInBytes
-                        LogMode = $logConfig.LogMode.ToString()
-                    }
-                }
-            }
-        }
-        catch {
-            # Event log query failed — skip
-        }
-
-        # Time synchronization
-        $timeSync = [ordered]@{
-            SystemTime = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-        }
-        try {
-            $timeSource = & w32tm /query /source 2>&1
-            if ($LASTEXITCODE -eq 0) {
-                $timeSync["nTPSource"] = "$timeSource"
-            }
-        }
-        catch {
-            # w32tm not available
-        }
-
-        $baseline = [ordered]@{
-            _BaselineInfo = [ordered]@{
-                Hostname = $hostname
-                CapturedAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-                ScriptVersion = $script:ScriptVersion
-                Description = $Description
-            }
-            Hostname = $hostname
-            Domain = $cs.Domain
-            PartOfDomain = $cs.PartOfDomain
-            Timezone = $tz.Id
-            PowerPlan = $powerPlan.name
-            RDP = $rdpState
-            WinRM = $winrmState
-            FirewallDomain = $fwState.Domain
-            FirewallPrivate = $fwState.Private
-            FirewallPublic = $fwState.Public
-            networkAdapters = $adapters
-            InstalledFeatures = $features
-            VMSwitches = $switches
-            FirewallRuleCounts = $fwRuleCounts
-            BitLockerVolumes = $bitlockerVolumes
-            EventLogs = $eventLogs
-            TimeSync = $timeSync
-        }
+        $baseline = Get-ServerBaseline -Description $Description
 
         # Atomic write-then-rename — a kill mid-Out-File on the baseline leaves a 0-byte file
         # that subsequent ConvertFrom-Json calls fail on with no recovery path. Mirrors the
@@ -1984,10 +2125,10 @@ function Get-DriftBaselines {
 
     foreach ($file in $files) {
         try {
-            $data = Get-Content -LiteralPath $file.Fullname -Raw | ConvertFrom-Json
+            $data = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
             $baselines += @{
-                Path = $file.Fullname
-                Filename = $file.name
+                Path = $file.FullName
+                FileName = $file.Name
                 Hostname = $data._BaselineInfo.Hostname
                 CapturedAt = $data._BaselineInfo.CapturedAt
                 Description = $data._BaselineInfo.Description
@@ -1995,10 +2136,147 @@ function Get-DriftBaselines {
             }
         }
         catch {
-            $baselines += @{ Path = $file.Fullname; Filename = $file.name; Hostname = "?"; CapturedAt = "?"; Description = "Parse error" }
+            $baselines += @{ Path = $file.FullName; FileName = $file.Name; Hostname = "?"; CapturedAt = "?"; Description = "Parse error" }
         }
     }
     return $baselines
+}
+
+# What two lists have under the same name. What only one of them has gets nothing on the other side.
+function Get-PairByName {
+    param($Before, $After, [string]$By = "Name")
+
+    foreach ($name in @(@($Before) + @($After) | Where-Object { $_ } | ForEach-Object { $_.$By } | Select-Object -Unique)) {
+        [pscustomobject]@{
+            Name   = $name
+            Before = @($Before) | Where-Object { $_.$By -eq $name } | Select-Object -First 1
+            After  = @($After) | Where-Object { $_.$By -eq $name } | Select-Object -First 1
+        }
+    }
+}
+
+# What's different between two baselines. An older one may not have all of it, and that isn't a change.
+function Compare-Baseline {
+    param(
+        [Parameter(Mandatory=$true)]
+        $Before,
+        [Parameter(Mandatory=$true)]
+        $After
+    )
+
+    $changes = @()
+    $skipKeys = @("_BaselineInfo", "NetworkAdapters", "VMSwitches", "InstalledFeatures", "FirewallRuleCounts", "BitLockerVolumes", "EventLogs", "TimeSync")
+    $allProps = @()
+    $Before.PSObject.Properties | Where-Object { $_.Name -notin $skipKeys } | ForEach-Object { $allProps += $_.Name }
+    $After.PSObject.Properties | Where-Object { $_.Name -notin $skipKeys -and $_.Name -notin $allProps } | ForEach-Object { $allProps += $_.Name }
+
+    foreach ($prop in $allProps) {
+        $val1 = "$($Before.$prop)"
+        $val2 = "$($After.$prop)"
+        if ($val1 -ne $val2) {
+            $changes += @{ Setting = $prop; Before = $val1; After = $val2 }
+        }
+    }
+
+    # Compare features
+    $feat1 = @($Before.InstalledFeatures)
+    $feat2 = @($After.InstalledFeatures)
+    $addedFeats = @($feat2 | Where-Object { $_ -notin $feat1 })
+    $removedFeats = @($feat1 | Where-Object { $_ -notin $feat2 })
+    if ($addedFeats.Count -gt 0) { $changes += @{ Setting = "Features Added"; Before = ""; After = $addedFeats -join ", " } }
+    if ($removedFeats.Count -gt 0) { $changes += @{ Setting = "Features Removed"; Before = $removedFeats -join ", "; After = "" } }
+
+    # Compare firewall rule counts
+    if ($Before.FirewallRuleCounts -and $After.FirewallRuleCounts) {
+        foreach ($countProp in @("Total", "Inbound", "Outbound")) {
+            $fc1 = "$($Before.FirewallRuleCounts.$countProp)"
+            $fc2 = "$($After.FirewallRuleCounts.$countProp)"
+            if ($fc1 -ne $fc2) {
+                $changes += @{ Setting = "FW Rules ($countProp)"; Before = $fc1; After = $fc2 }
+            }
+        }
+    }
+
+    # Compare BitLocker volumes
+    if ($null -ne $Before.BitLockerVolumes -and $null -ne $After.BitLockerVolumes) {
+        foreach ($pair in Get-PairByName -Before $Before.BitLockerVolumes -After $After.BitLockerVolumes -By MountPoint) {
+            if (-not $pair.Before -or -not $pair.After) {
+                $states = @(foreach ($one in $pair.Before, $pair.After) { if ($one) { "$($one.ProtectionStatus)" } else { "(not present)" } })
+                $changes += @{ Setting = "BitLocker $($pair.Name)"; Before = $states[0]; After = $states[1] }
+                continue
+            }
+            if ("$($pair.Before.ProtectionStatus)" -ne "$($pair.After.ProtectionStatus)") {
+                $changes += @{ Setting = "BitLocker $($pair.Name) Protection"; Before = "$($pair.Before.ProtectionStatus)"; After = "$($pair.After.ProtectionStatus)" }
+            }
+            if ("$($pair.Before.VolumeStatus)" -ne "$($pair.After.VolumeStatus)") {
+                $changes += @{ Setting = "BitLocker $($pair.Name) Encryption"; Before = "$($pair.Before.VolumeStatus)"; After = "$($pair.After.VolumeStatus)" }
+            }
+        }
+    }
+
+    # Compare event log configuration
+    if ($Before.EventLogs -or $After.EventLogs) {
+        $logs1 = @($Before.EventLogs)
+        $logs2 = @($After.EventLogs)
+        foreach ($log2 in $logs2) {
+            $log1 = $logs1 | Where-Object { $_.Name -eq $log2.Name }
+            if ($null -ne $log1) {
+                if ("$($log1.MaxSizeBytes)" -ne "$($log2.MaxSizeBytes)") {
+                    $changes += @{ Setting = "$($log2.Name) Log MaxSize"; Before = "$($log1.MaxSizeBytes)"; After = "$($log2.MaxSizeBytes)" }
+                }
+                if ("$($log1.LogMode)" -ne "$($log2.LogMode)") {
+                    $changes += @{ Setting = "$($log2.Name) Log Mode"; Before = "$($log1.LogMode)"; After = "$($log2.LogMode)" }
+                }
+            }
+        }
+    }
+
+    # Compare time sync source
+    if ($Before.TimeSync -and $After.TimeSync) {
+        $ntp1 = "$($Before.TimeSync.NTPSource)"
+        $ntp2 = "$($After.TimeSync.NTPSource)"
+        if ($ntp1 -ne $ntp2) {
+            $changes += @{ Setting = "NTP Source"; Before = $ntp1; After = $ntp2 }
+        }
+    }
+
+    # Compare network adapters: a baseline has the ones that were up
+    if ($null -ne $Before.NetworkAdapters -and $null -ne $After.NetworkAdapters) {
+        foreach ($pair in Get-PairByName -Before $Before.NetworkAdapters -After $After.NetworkAdapters) {
+            if (-not $pair.Before -or -not $pair.After) {
+                $states = @(foreach ($one in $pair.Before, $pair.After) { if ($one) { "Up" } else { "(not up)" } })
+                $changes += @{ Setting = "Adapter $($pair.Name)"; Before = $states[0]; After = $states[1] }
+                continue
+            }
+            # Before 1.123.2, a baseline had only the first address
+            $all = $null -ne $pair.Before.Addresses -and $null -ne $pair.After.Addresses
+            $ips = @(foreach ($one in $pair.Before, $pair.After) {
+                if ($all) { @($one.Addresses) -join ", " } elseif ($one.IP) { "$($one.IP)/$($one.Prefix)" } else { "" }
+            })
+            if ($ips[0] -ne $ips[1]) { $changes += @{ Setting = "$($pair.Name) IP"; Before = $ips[0]; After = $ips[1] } }
+            $dns = @(foreach ($one in $pair.Before, $pair.After) { @($one.DNS) -join ", " })
+            if ($dns[0] -ne $dns[1]) { $changes += @{ Setting = "$($pair.Name) DNS"; Before = $dns[0]; After = $dns[1] } }
+            if ("$($pair.Before.LinkSpeed)" -ne "$($pair.After.LinkSpeed)") {
+                $changes += @{ Setting = "$($pair.Name) LinkSpeed"; Before = "$($pair.Before.LinkSpeed)"; After = "$($pair.After.LinkSpeed)" }
+            }
+        }
+    }
+
+    # Compare VM switch teaming
+    if ($null -ne $Before.VMSwitches -and $null -ne $After.VMSwitches) {
+        foreach ($pair in Get-PairByName -Before $Before.VMSwitches -After $After.VMSwitches) {
+            if (-not $pair.Before) { $changes += @{ Setting = "vSwitch $($pair.Name)"; Before = "(not present)"; After = "Added ($($pair.After.Type))" }; continue }
+            if (-not $pair.After) { $changes += @{ Setting = "vSwitch $($pair.Name)"; Before = "$($pair.Before.Type)"; After = "(not present)" }; continue }
+            # In which order Windows names them doesn't matter
+            $teams = @(foreach ($one in $pair.Before, $pair.After) { @($one.TeamNicNames | Where-Object { $_ } | Sort-Object) -join ", " })
+            if ($teams[0] -ne $teams[1]) { $changes += @{ Setting = "vSwitch $($pair.Name) Team"; Before = $teams[0]; After = $teams[1] } }
+            if ("$($pair.Before.LoadBalancingAlgorithm)" -ne "$($pair.After.LoadBalancingAlgorithm)") {
+                $changes += @{ Setting = "vSwitch $($pair.Name) LB"; Before = "$($pair.Before.LoadBalancingAlgorithm)"; After = "$($pair.After.LoadBalancingAlgorithm)" }
+            }
+        }
+    }
+
+    return $changes
 }
 
 # Compare two baseline files
@@ -2016,117 +2294,10 @@ function Compare-DriftHistory {
     }
 
     try {
-        $b1 = Get-Content -LiteralPath $Baseline1Path -Raw | ConvertFrom-Json
-        $b2 = Get-Content -LiteralPath $Baseline2Path -Raw | ConvertFrom-Json
+        $b1 = Read-SavedState -Path $Baseline1Path
+        $b2 = Read-SavedState -Path $Baseline2Path
 
-        $changes = @()
-        $skipKeys = @("_BaselineInfo", "networkAdapters", "VMSwitches", "InstalledFeatures", "FirewallRuleCounts", "BitLockerVolumes", "EventLogs", "TimeSync")
-        $allProps = @()
-        $b1.PSObject.Properties | Where-Object { $_.name -notin $skipKeys } | ForEach-Object { $allProps += $_.name }
-        $b2.PSObject.Properties | Where-Object { $_.name -notin $skipKeys -and $_.name -notin $allProps } | ForEach-Object { $allProps += $_.name }
-
-        foreach ($prop in $allProps) {
-            $val1 = "$($b1.$prop)"
-            $val2 = "$($b2.$prop)"
-            if ($val1 -ne $val2) {
-                $changes += @{ Setting = $prop; Before = $val1; After = $val2 }
-            }
-        }
-
-        # Compare features
-        $feat1 = @($b1.InstalledFeatures)
-        $feat2 = @($b2.InstalledFeatures)
-        $addedFeats = @($feat2 | Where-Object { $_ -notin $feat1 })
-        $removedFeats = @($feat1 | Where-Object { $_ -notin $feat2 })
-        if ($addedFeats.Count -gt 0) { $changes += @{ Setting = "Features Added"; Before = ""; After = $addedFeats -join ", " } }
-        if ($removedFeats.Count -gt 0) { $changes += @{ Setting = "Features Removed"; Before = $removedFeats -join ", "; After = "" } }
-
-        # Compare firewall rule counts
-        if ($b1.FirewallRuleCounts -and $b2.FirewallRuleCounts) {
-            foreach ($countProp in @("Total", "Inbound", "Outbound")) {
-                $fc1 = "$($b1.FirewallRuleCounts.$countProp)"
-                $fc2 = "$($b2.FirewallRuleCounts.$countProp)"
-                if ($fc1 -ne $fc2) {
-                    $changes += @{ Setting = "FW Rules ($countProp)"; Before = $fc1; After = $fc2 }
-                }
-            }
-        }
-
-        # Compare BitLocker volumes
-        if ($b1.BitLockerVolumes -or $b2.BitLockerVolumes) {
-            $blVols1 = @($b1.BitLockerVolumes)
-            $blVols2 = @($b2.BitLockerVolumes)
-            foreach ($blv in $blVols2) {
-                $matching = $blVols1 | Where-Object { $_.MountPoint -eq $blv.MountPoint }
-                if ($null -ne $matching) {
-                    if ("$($matching.ProtectionStatus)" -ne "$($blv.ProtectionStatus)") {
-                        $changes += @{ Setting = "BitLocker $($blv.MountPoint) Protection"; Before = "$($matching.ProtectionStatus)"; After = "$($blv.ProtectionStatus)" }
-                    }
-                    if ("$($matching.VolumeStatus)" -ne "$($blv.VolumeStatus)") {
-                        $changes += @{ Setting = "BitLocker $($blv.MountPoint) Encryption"; Before = "$($matching.VolumeStatus)"; After = "$($blv.VolumeStatus)" }
-                    }
-                } else {
-                    $changes += @{ Setting = "BitLocker $($blv.MountPoint)"; Before = "(not present)"; After = "$($blv.ProtectionStatus)" }
-                }
-            }
-        }
-
-        # Compare event log configuration
-        if ($b1.EventLogs -or $b2.EventLogs) {
-            $logs1 = @($b1.EventLogs)
-            $logs2 = @($b2.EventLogs)
-            foreach ($log2 in $logs2) {
-                $log1 = $logs1 | Where-Object { $_.name -eq $log2.name }
-                if ($null -ne $log1) {
-                    if ("$($log1.MaxSizeBytes)" -ne "$($log2.MaxSizeBytes)") {
-                        $changes += @{ Setting = "$($log2.name) Log MaxSize"; Before = "$($log1.MaxSizeBytes)"; After = "$($log2.MaxSizeBytes)" }
-                    }
-                    if ("$($log1.LogMode)" -ne "$($log2.LogMode)") {
-                        $changes += @{ Setting = "$($log2.name) Log Mode"; Before = "$($log1.LogMode)"; After = "$($log2.LogMode)" }
-                    }
-                }
-            }
-        }
-
-        # Compare time sync source
-        if ($b1.TimeSync -and $b2.TimeSync) {
-            $ntp1 = "$($b1.TimeSync.nTPSource)"
-            $ntp2 = "$($b2.TimeSync.nTPSource)"
-            if ($ntp1 -ne $ntp2) {
-                $changes += @{ Setting = "nTP Source"; Before = $ntp1; After = $ntp2 }
-            }
-        }
-
-        # Compare adapter link speeds
-        if ($b1.networkAdapters -and $b2.networkAdapters) {
-            foreach ($a2 in @($b2.networkAdapters)) {
-                $a1 = @($b1.networkAdapters) | Where-Object { $_.name -eq $a2.name }
-                if ($null -ne $a1) {
-                    if ("$($a1.LinkSpeed)" -ne "$($a2.LinkSpeed)") {
-                        $changes += @{ Setting = "$($a2.name) LinkSpeed"; Before = "$($a1.LinkSpeed)"; After = "$($a2.LinkSpeed)" }
-                    }
-                }
-            }
-        }
-
-        # Compare VM switch teaming
-        if ($b1.VMSwitches -and $b2.VMSwitches) {
-            foreach ($sw2 in @($b2.VMSwitches)) {
-                $sw1 = @($b1.VMSwitches) | Where-Object { $_.name -eq $sw2.name }
-                if ($null -ne $sw1) {
-                    $team1 = if ($sw1.Teamnicnames) { ($sw1.Teamnicnames -join ", ") } else { "" }
-                    $team2 = if ($sw2.Teamnicnames) { ($sw2.Teamnicnames -join ", ") } else { "" }
-                    if ($team1 -ne $team2) {
-                        $changes += @{ Setting = "vSwitch $($sw2.name) Team"; Before = $team1; After = $team2 }
-                    }
-                    if ("$($sw1.LoadBalancingAlgorithm)" -ne "$($sw2.LoadBalancingAlgorithm)") {
-                        $changes += @{ Setting = "vSwitch $($sw2.name) LB"; Before = "$($sw1.LoadBalancingAlgorithm)"; After = "$($sw2.LoadBalancingAlgorithm)" }
-                    }
-                } else {
-                    $changes += @{ Setting = "vSwitch $($sw2.name)"; Before = "(not present)"; After = "Added ($($sw2.Type))" }
-                }
-            }
-        }
+        $changes = @(Compare-Baseline -Before $b1 -After $b2)
 
         return @{
             Baseline1 = $b1._BaselineInfo
@@ -2145,14 +2316,14 @@ function Compare-DriftHistory {
 function Show-DriftTrend {
     $baselines = @(Get-DriftBaselines)
     if ($baselines.Count -lt 2) {
-        Write-OutputColor "  need at least 2 baselines to show trends. Currently have $($baselines.Count)." -color "Warning"
+        Write-OutputColor "  Need at least 2 baselines to show trends. Currently have $($baselines.Count)." -color "Warning"
         return
     }
 
     Clear-Host
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ╔════════════════════════════════════════════════════════════════════════╗" -color "Info"
-    Write-OutputColor "  ║$(("                       DRIFT TREnD TIMELInE").PadRight(72))║" -color "Info"
+    Write-OutputColor "  ║$(("                       DRIFT TREND TIMELINE").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
@@ -2190,7 +2361,7 @@ function Show-DriftDetectionMenu {
         Clear-Host
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  ╔════════════════════════════════════════════════════════════════════════╗" -color "Info"
-        Write-OutputColor "  ║$(("                       DRIFT DETECTIOn").PadRight(72))║" -color "Info"
+        Write-OutputColor "  ║$(("                       DRIFT DETECTION").PadRight(72))║" -color "Info"
         Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
         Write-OutputColor "" -color "Info"
 
@@ -2204,7 +2375,7 @@ function Show-DriftDetectionMenu {
         Write-OutputColor "" -color "Info"
 
         $choice = Read-Host "  Select"
-        $navResult = Test-navigationCommand -UserInput $choice
+        $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
 
         switch ($choice) {
@@ -2215,7 +2386,7 @@ function Show-DriftDetectionMenu {
             "2" {
                 Write-OutputColor "  Enter description (optional):" -color "Info"
                 $desc = Read-Host "  "
-                $navResult = Test-navigationCommand -UserInput $desc
+                $navResult = Test-NavigationCommand -UserInput $desc
                 if ($navResult.ShouldReturn) { continue }
                 $path = Save-DriftBaseline -Description $desc
                 if ($path) {
@@ -2226,7 +2397,7 @@ function Show-DriftDetectionMenu {
             "3" {
                 $baselines = @(Get-DriftBaselines)
                 if ($baselines.Count -eq 0) {
-                    Write-OutputColor "  no baselines found." -color "Warning"
+                    Write-OutputColor "  No baselines found." -color "Warning"
                 }
                 else {
                     Write-OutputColor "  Saved baselines ($($baselines.Count)):" -color "Info"
@@ -2242,7 +2413,7 @@ function Show-DriftDetectionMenu {
             "4" {
                 $baselines = @(Get-DriftBaselines)
                 if ($baselines.Count -lt 2) {
-                    Write-OutputColor "  need at least 2 baselines to compare." -color "Warning"
+                    Write-OutputColor "  Need at least 2 baselines to compare." -color "Warning"
                     Write-PressEnter
                     continue
                 }
@@ -2254,10 +2425,10 @@ function Show-DriftDetectionMenu {
                 }
                 Write-OutputColor "" -color "Info"
                 $first = Read-Host "  First baseline number"
-                $navResult = Test-navigationCommand -UserInput $first
+                $navResult = Test-NavigationCommand -UserInput $first
                 if ($navResult.ShouldReturn) { continue }
                 $second = Read-Host "  Second baseline number"
-                $navResult = Test-navigationCommand -UserInput $second
+                $navResult = Test-NavigationCommand -UserInput $second
                 if ($navResult.ShouldReturn) { continue }
                 if ($first -notmatch '^\d+$' -or $second -notmatch '^\d+$') {
                     Write-OutputColor "  Invalid input — enter numeric baseline numbers." -color "Error"
@@ -2276,7 +2447,7 @@ function Show-DriftDetectionMenu {
                             }
                         }
                         else {
-                            Write-OutputColor "  no differences found." -color "Success"
+                            Write-OutputColor "  No differences found." -color "Success"
                         }
                     }
                 }
@@ -2300,24 +2471,24 @@ function Show-DriftDetectionMenu {
 }
 
 # ════════════════════════════════════════════════════════════════════════
-# Server Inventory — non-interactive structured data for CLI/JSOn output
+# Server inventory as data, for the command line and JSON. Asks nothing
 # ════════════════════════════════════════════════════════════════════════
 function Get-ServerInventory {
     Write-OutputColor "  Gathering server inventory..." -color "Info"
 
     $inventory = [ordered]@{
         Timestamp = (Get-Date).ToString('o')
-        Hostname  = $env:COMPUTERnAME
+        Hostname  = $env:COMPUTERNAME
     }
 
     # System info (batch CIM with timeout)
     $sysInfo = Invoke-WithTimeout -ScriptBlock {
         @{
-            CS   = Get-CimInstance -Classname Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
-            OS   = Get-CimInstance -Classname Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
-            CPU  = Get-CimInstance -Classname Win32_Processor -OperationTimeoutSec 8 -ErrorAction SilentlyContinue | Select-Object -First 1
-            BIOS = Get-CimInstance -Classname Win32_BIOS -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
-            MB   = Get-CimInstance -Classname Win32_BaseBoard -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+            CS   = Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+            OS   = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+            CPU  = Get-CimInstance -ClassName Win32_Processor -OperationTimeoutSec 8 -ErrorAction SilentlyContinue | Select-Object -First 1
+            BIOS = Get-CimInstance -ClassName Win32_BIOS -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+            MB   = Get-CimInstance -ClassName Win32_BaseBoard -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
         }
     } -TimeoutSeconds 15 -Activity "Querying system info"
 
@@ -2333,22 +2504,22 @@ function Get-ServerInventory {
             PartOfDomain   = if ($cs) { [bool]$cs.PartOfDomain } else { $false }
             Manufacturer   = if ($cs) { $cs.Manufacturer } else { '' }
             Model          = if ($cs) { $cs.Model } else { '' }
-            Serialnumber   = if ($bios) { $bios.Serialnumber } else { '' }
+            SerialNumber   = if ($bios) { $bios.SerialNumber } else { '' }
             BIOSVersion    = if ($bios) { $bios.SMBIOSBIOSVersion } else { '' }
             Motherboard    = if ($mb) { "$($mb.Manufacturer) $($mb.Product)" } else { '' }
         }
         $inventory.OS = [ordered]@{
             Caption   = if ($os) { $os.Caption } else { '' }
             Version   = if ($os) { $os.Version } else { '' }
-            Build     = if ($os) { $os.Buildnumber } else { '' }
+            Build     = if ($os) { $os.BuildNumber } else { '' }
             Arch      = if ($os) { $os.OSArchitecture } else { '' }
             InstallDate = if ($os -and $os.InstallDate) { $os.InstallDate.ToString('o') } else { '' }
             LastBoot    = if ($os -and $os.LastBootUpTime) { $os.LastBootUpTime.ToString('o') } else { '' }
         }
         $inventory.CPU = [ordered]@{
-            name           = if ($cpu) { $cpu.name.Trim() } else { '' }
-            Cores          = if ($cpu) { $cpu.numberOfCores } else { 0 }
-            LogicalCores   = if ($cpu) { $cpu.numberOfLogicalProcessors } else { 0 }
+            Name           = if ($cpu) { $cpu.Name.Trim() } else { '' }
+            Cores          = if ($cpu) { $cpu.NumberOfCores } else { 0 }
+            LogicalCores   = if ($cpu) { $cpu.NumberOfLogicalProcessors } else { 0 }
         }
         $totalRAM = 0
         if ($cs) { $totalRAM = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1) }
@@ -2367,10 +2538,10 @@ function Get-ServerInventory {
 
     # Licensing
     try {
-        $lic = Get-CimInstance -Classname SoftwareLicensingProduct -Filter "ApplicationId='$($script:WindowsLicensingAppId)' AnD LicenseStatus=1" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $lic = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter "ApplicationId='$($script:WindowsLicensingAppId)' AND LicenseStatus=1" -ErrorAction SilentlyContinue | Select-Object -First 1
         $inventory.Licensing = [ordered]@{
             Activated   = ($null -ne $lic)
-            Edition     = if ($lic) { $lic.name } else { '' }
+            Edition     = if ($lic) { $lic.Name } else { '' }
             Channel     = if ($lic) { $lic.Description } else { '' }
         }
     } catch {
@@ -2378,25 +2549,25 @@ function Get-ServerInventory {
     }
     Write-OutputColor "  [+] Licensing" -color "Debug"
 
-    # network adapters
-    $adapters = @(Get-netAdapter -ErrorAction SilentlyContinue)
+    # Network adapters
+    $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue)
     $adapterList = @()
     foreach ($a in $adapters) {
-        $ips = @(Get-netIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.AddressFamily -eq 'IPv4' })
+        $ips = @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.AddressFamily -eq 'IPv4' })
         $dns = @(Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ServerAddresses -ErrorAction SilentlyContinue)
         $adapterList += [ordered]@{
-            name        = $a.name
+            Name        = $a.Name
             Description = $a.InterfaceDescription
             Status      = $a.Status
             MacAddress  = $a.MacAddress
             Speed       = if ($a.LinkSpeed) { $a.LinkSpeed } else { '' }
             IPv4        = @($ips | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
-            DnS         = @($dns)
-            VLAn        = if ($a.VlanID) { $a.VlanID } else { $null }
+            DNS         = @($dns)
+            VLAN        = if ($a.VlanID) { $a.VlanID } else { $null }
         }
     }
-    $inventory.networkAdapters = $adapterList
-    Write-OutputColor "  [+] network adapters ($($adapterList.Count))" -color "Debug"
+    $inventory.NetworkAdapters = $adapterList
+    Write-OutputColor "  [+] Network adapters ($($adapterList.Count))" -color "Debug"
 
     # Disks and volumes
     $diskInfo = Invoke-WithTimeout -ScriptBlock {
@@ -2410,8 +2581,8 @@ function Get-ServerInventory {
         $diskList = @()
         foreach ($d in $diskInfo.Result.Disks) {
             $diskList += [ordered]@{
-                number       = $d.number
-                Friendlyname = $d.Friendlyname
+                Number       = $d.Number
+                FriendlyName = $d.FriendlyName
                 SizeGB       = [math]::Round($d.Size / 1GB, 1)
                 PartStyle    = "$($d.PartitionStyle)"
                 BusType      = "$($d.BusType)"
@@ -2449,7 +2620,7 @@ function Get-ServerInventory {
     if ($inventory.Roles.IsServer) {
         try {
             $installedFeatures = @(Get-WindowsFeature -ErrorAction SilentlyContinue | Where-Object { $_.Installed })
-            $inventory.InstalledFeatures = @($installedFeatures | ForEach-Object { $_.name })
+            $inventory.InstalledFeatures = @($installedFeatures | ForEach-Object { $_.Name })
         } catch {
             $inventory.InstalledFeatures = @()
         }
@@ -2503,16 +2674,23 @@ function Register-ScheduledExport {
             $true
         })]
         [string]$Sections,
-        [string]$OutputFormat = 'JSOn'
+        [string]$OutputFormat = 'JSON'
     )
 
-    $taskname = "$($script:Toolname)-ScheduledExport"
-    $taskPath = "\$($script:Toolname)\"
+    $taskName = "$($script:ToolName)-ScheduledExport"
+    $taskPath = "\$($script:ToolName)\"
+
+    $exe = Get-InstalledExePath
+    if (-not $exe) {
+        Write-OutputColor "  ERROR: Install RackStack first, with Install-RackStack.ps1 -Install." -color "Error"
+        Write-OutputColor "  The task runs as SYSTEM, so it only starts the RackStack.exe in Program Files." -color "Info"
+        return $false
+    }
 
     # Validate output directory
     if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
         try {
-            new-Item -Path $OutputDir -ItemType Directory -Force -ErrorAction Stop | Out-null
+            New-Item -Path $OutputDir -ItemType Directory -Force -ErrorAction Stop | Out-Null
             Write-OutputColor "  Created output directory: $OutputDir" -color "Success"
         } catch {
             Write-OutputColor "  ERROR: Cannot create output directory: $OutputDir" -color "Error"
@@ -2520,56 +2698,41 @@ function Register-ScheduledExport {
         }
     }
 
-    # Resolve the script path for the scheduled task action
-    $exePath = $script:ScriptPath
-    if (-not $exePath) {
-        Write-OutputColor "  ERROR: Cannot determine script path for scheduled task." -color "Error"
-        return $false
-    }
-
-    # Build the argument string
+    # What the task runs: Export saves into the folder in -Config
     $configArg = $OutputDir
-    if ($Sections) { $configArg = "$OutputDir|$Sections" }
-    $isExe = $exePath -match '\.exe$'
-
-    if ($isExe) {
-        $actionExe = $exePath
-        $actionArgs = "-Action Export -Config `"$configArg`" -OutputFormat $OutputFormat -Silent"
-    } else {
-        $actionExe = "powershell.exe"
-        $actionArgs = "-noProfile -ExecutionPolicy Bypass -File `"$exePath`" -Action Export -Config `"$configArg`" -OutputFormat $OutputFormat -Silent"
-    }
+    if ($Sections) { $configArg = "$OutputDir,$Sections" }
+    $command = Get-RestartCommand -Program $exe -Arguments '-Action', 'Export', '-Config', $configArg, '-OutputFormat', $OutputFormat, '-Silent'
 
     # Build the trigger based on frequency
     switch ($Frequency) {
         'Hourly' {
-            $trigger = new-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (new-TimeSpan -Hours 1)
+            $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1)
         }
         'Daily' {
-            $trigger = new-ScheduledTaskTrigger -Daily -At "02:00AM" -DaysInterval 1
+            $trigger = New-ScheduledTaskTrigger -Daily -At "02:00AM" -DaysInterval 1
         }
         'Weekly' {
-            $trigger = new-ScheduledTaskTrigger -Weekly -At "02:00AM" -DaysOfWeek Monday
+            $trigger = New-ScheduledTaskTrigger -Weekly -At "02:00AM" -DaysOfWeek Monday
         }
     }
 
-    $action = new-ScheduledTaskAction -Execute $actionExe -Argument $actionArgs
-    $principal = new-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-    $settings = new-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (new-TimeSpan -Hours 1)
+    $action = New-ScheduledTaskAction -Execute $command.FilePath -Argument $command.ArgumentList
+    $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
 
     # Remove existing task if present
     try {
-        $existing = Get-ScheduledTask -Taskname $taskname -TaskPath $taskPath -ErrorAction SilentlyContinue
+        $existing = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue
         if ($null -ne $existing) {
-            Unregister-ScheduledTask -Taskname $taskname -TaskPath $taskPath -Confirm:$false -ErrorAction Stop
+            Unregister-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Confirm:$false -ErrorAction Stop
             Write-OutputColor "  Removed existing scheduled export task." -color "Info"
         }
     } catch { }
 
     try {
-        Register-ScheduledTask -Taskname $taskname -TaskPath $taskPath -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "$($script:ToolFullname) Scheduled Export ($Frequency) - Output: $OutputDir" -ErrorAction Stop | Out-null
+        Register-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "$($script:ToolFullName) Scheduled Export ($Frequency) - Output: $OutputDir" -ErrorAction Stop | Out-Null
         Write-OutputColor "  Scheduled export task registered successfully." -color "Success"
-        Write-OutputColor "  Task:      $taskPath$taskname" -color "Info"
+        Write-OutputColor "  Task:      $taskPath$taskName" -color "Info"
         Write-OutputColor "  Frequency: $Frequency" -color "Info"
         Write-OutputColor "  Output:    $OutputDir" -color "Info"
         if ($Sections) {
@@ -2584,16 +2747,16 @@ function Register-ScheduledExport {
 
 # Unregister the scheduled export task
 function Unregister-ScheduledExport {
-    $taskname = "$($script:Toolname)-ScheduledExport"
-    $taskPath = "\$($script:Toolname)\"
+    $taskName = "$($script:ToolName)-ScheduledExport"
+    $taskPath = "\$($script:ToolName)\"
 
     try {
-        $existing = Get-ScheduledTask -Taskname $taskname -TaskPath $taskPath -ErrorAction SilentlyContinue
+        $existing = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue
         if ($null -eq $existing) {
-            Write-OutputColor "  no scheduled export task found." -color "Warning"
+            Write-OutputColor "  No scheduled export task found." -color "Warning"
             return $false
         }
-        Unregister-ScheduledTask -Taskname $taskname -TaskPath $taskPath -Confirm:$false -ErrorAction Stop
+        Unregister-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Confirm:$false -ErrorAction Stop
         Write-OutputColor "  Scheduled export task removed successfully." -color "Success"
         return $true
     } catch {
@@ -2604,15 +2767,15 @@ function Unregister-ScheduledExport {
 
 # Get the status of the scheduled export task
 function Get-ScheduledExportStatus {
-    $taskname = "$($script:Toolname)-ScheduledExport"
-    $taskPath = "\$($script:Toolname)\"
+    $taskName = "$($script:ToolName)-ScheduledExport"
+    $taskPath = "\$($script:ToolName)\"
 
     try {
-        $task = Get-ScheduledTask -Taskname $taskname -TaskPath $taskPath -ErrorAction SilentlyContinue
+        $task = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue
         if ($null -eq $task) {
             return @{
                 Registered = $false
-                Taskname   = $taskname
+                TaskName   = $taskName
             }
         }
 
@@ -2620,48 +2783,53 @@ function Get-ScheduledExportStatus {
         $lastRun = if ($null -ne $taskInfo -and $null -ne $taskInfo.LastRunTime -and $taskInfo.LastRunTime.Year -gt 1999) {
             $taskInfo.LastRunTime.ToString("yyyy-MM-ddTHH:mm:ss")
         } else { $null }
-        $nextRun = if ($null -ne $taskInfo -and $null -ne $taskInfo.nextRunTime -and $taskInfo.nextRunTime.Year -gt 1999) {
-            $taskInfo.nextRunTime.ToString("yyyy-MM-ddTHH:mm:ss")
+        $nextRun = if ($null -ne $taskInfo -and $null -ne $taskInfo.NextRunTime -and $taskInfo.NextRunTime.Year -gt 1999) {
+            $taskInfo.NextRunTime.ToString("yyyy-MM-ddTHH:mm:ss")
         } else { $null }
         $lastResult = if ($null -ne $taskInfo) { $taskInfo.LastTaskResult } else { $null }
 
         return @{
             Registered  = $true
-            Taskname    = "$taskPath$taskname"
+            TaskName    = "$taskPath$taskName"
             State       = "$($task.State)"
             Description = $task.Description
             LastRun     = $lastRun
             LastResult  = $lastResult
-            nextRun     = $nextRun
+            NextRun     = $nextRun
         }
     } catch {
         return @{
             Registered = $false
-            Taskname   = $taskname
+            TaskName   = $taskName
             Error      = $_.Exception.Message
         }
     }
 }
 
-# Rotate export files - keep only the n most recent
+# Rotate export files - keep only the N most recent
 function Invoke-ExportRotation {
     param(
         [Parameter(Mandatory=$true)]
         [string]$OutputDir,
-        [int]$KeepCount = 30
+        # Of each server, because several can write to the same folder
+        [int]$KeepCount = 30,
+        # Only this server's
+        [string]$Server
     )
 
     if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
         return @{ Removed = 0; Kept = 0 }
     }
 
-    $files = @(Get-ChildItem -Path $OutputDir -Filter "*.json" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+    # Only what Save-Export writes, no other JSON file. The names have the date in them, so they sort by age.
+    $ending = '_export_\d{8}_\d{6}\.json$'
+    $files = @(Get-ChildItem -LiteralPath $OutputDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $ending })
+    if ($Server) { $files = @($files | Where-Object { ($_.Name -replace $ending) -eq $Server }) }
     $removed = 0
-    if ($files.Count -gt $KeepCount) {
-        $toRemove = @($files | Select-Object -Skip $KeepCount)
-        foreach ($f in $toRemove) {
+    foreach ($group in $files | Group-Object { $_.Name -replace $ending }) {
+        foreach ($f in $group.Group | Sort-Object Name -Descending | Select-Object -Skip $KeepCount) {
             try {
-                Remove-Item -LiteralPath $f.Fullname -Force -ErrorAction Stop
+                Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
                 $removed++
             } catch { }
         }
@@ -2669,8 +2837,33 @@ function Invoke-ExportRotation {
 
     return @{
         Removed = $removed
-        Kept    = [math]::Min($files.Count, $KeepCount)
+        Kept    = $files.Count - $removed
     }
+}
+# Saves an export into a folder and keeps the last 30 of this server
+function Save-Export {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$OutputDir,
+        [Parameter(Mandatory=$true)]
+        [hashtable]$ExportData
+    )
+
+    $name = "$env:COMPUTERNAME" -replace '[^\w\-]', '_'
+    $path = Join-Path $OutputDir "${name}_export_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
+    try {
+        if (-not (Test-Path -LiteralPath $OutputDir)) { $null = New-Item -Path $OutputDir -ItemType Directory -Force -ErrorAction Stop }
+        # Under another name first, so nobody reads half a file
+        $ExportData | ConvertTo-Json -Depth 10 | Out-File -LiteralPath "$path.tmp" -Encoding UTF8 -Force -ErrorAction Stop
+        Move-Item -LiteralPath "$path.tmp" -Destination $path -Force -ErrorAction Stop
+    }
+    catch {
+        Write-OutputColor "  ERROR: Can't save the export to ${OutputDir}: $($_.Exception.Message)" -color "Error"
+        return $false
+    }
+    $null = Invoke-ExportRotation -OutputDir $OutputDir -Server $name
+    Write-OutputColor "  Saved: $path" -color "Success"
+    return $true
 }
 
 # Default thresholds for Watch action (used when no -Config is provided)
@@ -2773,9 +2966,9 @@ function Test-WatchThresholds {
             $minDays = $Thresholds.Certificates.MinDaysToExpiry
             $expiringCerts = 0
             foreach ($store in $stores) {
-                $certs = @(Get-ChildItem "Cert:\LocalMachine\$store" -ErrorAction SilentlyContinue | Where-Object { $_.notAfter })
+                $certs = @(Get-ChildItem "Cert:\LocalMachine\$store" -ErrorAction SilentlyContinue | Where-Object { $_.NotAfter })
                 foreach ($cert in $certs) {
-                    $daysLeft = [math]::Round(($cert.notAfter - (Get-Date)).TotalDays, 0)
+                    $daysLeft = [math]::Round(($cert.NotAfter - (Get-Date)).TotalDays, 0)
                     if ($daysLeft -le $minDays) { $expiringCerts++ }
                 }
             }
@@ -2787,11 +2980,11 @@ function Test-WatchThresholds {
     # Service check
     if ($Thresholds.Services -and $Thresholds.Services.RequireRunning -and @($Thresholds.Services.RequireRunning).Count -gt 0) {
         $failedSvcs = [System.Collections.Generic.List[string]]::new()
-        foreach ($svcname in @($Thresholds.Services.RequireRunning)) {
+        foreach ($svcName in @($Thresholds.Services.RequireRunning)) {
             try {
-                $svc = Get-Service -name $svcname -ErrorAction SilentlyContinue
+                $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
                 if ($null -ne $svc -and $svc.Status -ne 'Running') {
-                    $failedSvcs.Add($svcname)
+                    $failedSvcs.Add($svcName)
                 }
             } catch { }
         }
@@ -2806,9 +2999,9 @@ function Test-WatchThresholds {
         $startTime = (Get-Date).AddHours(-$hoursBack)
         $critCount = 0
         try {
-            $critEvents = @(Get-WinEvent -FilterHashtable @{ Logname = 'System'; Level = 1; StartTime = $startTime } -MaxEvents 100 -ErrorAction SilentlyContinue)
+            $critEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1; StartTime = $startTime } -MaxEvents 100 -ErrorAction SilentlyContinue)
             $critCount += $critEvents.Count
-            $critEventsApp = @(Get-WinEvent -FilterHashtable @{ Logname = 'Application'; Level = 1; StartTime = $startTime } -MaxEvents 100 -ErrorAction SilentlyContinue)
+            $critEventsApp = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1; StartTime = $startTime } -MaxEvents 100 -ErrorAction SilentlyContinue)
             $critCount += $critEventsApp.Count
         } catch { }
         $status = if ($critCount -gt $Thresholds.Events.MaxCriticalCount) { "ALERT" } else { "OK" }
@@ -2829,7 +3022,7 @@ function Save-ExportBaseline {
 
     if (-not (Test-Path -LiteralPath $BaselineDir -PathType Container)) {
         try {
-            new-Item -Path $BaselineDir -ItemType Directory -Force -ErrorAction Stop | Out-null
+            New-Item -Path $BaselineDir -ItemType Directory -Force -ErrorAction Stop | Out-Null
         } catch {
             Write-OutputColor "  ERROR: Cannot create baseline directory: $BaselineDir" -color "Error"
             return $null
@@ -2840,11 +3033,11 @@ function Save-ExportBaseline {
     # import contexts where a remote host's stored hostname may contain `..\` or path separators
     # (same threat model as the v1.98.28 fleet-export hostname fix at line 3178). $env:COMPUTERNAME
     # is also process-writable. Slug both before composing the path.
-    $rawHost = if ($ExportData.Hostname) { $ExportData.Hostname } else { $env:COMPUTERnAME }
+    $rawHost = if ($ExportData.Hostname) { $ExportData.Hostname } else { $env:COMPUTERNAME }
     $hostname = $rawHost -replace '[^\w\-]', '_'
     $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-    $filename = "${hostname}_baseline_${timestamp}.json"
-    $filePath = Join-Path $BaselineDir $filename
+    $fileName = "${hostname}_baseline_${timestamp}.json"
+    $filePath = Join-Path $BaselineDir $fileName
 
     # Add baseline metadata
     $ExportData['IsBaseline'] = $true
@@ -2880,10 +3073,10 @@ function Get-LatestBaseline {
     $files = @(Get-ChildItem -Path $BaselineDir -Filter $pattern -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
 
     if ($files.Count -eq 0) { return $null }
-    return $files[0].Fullname
+    return $files[0].FullName
 }
 
-# Send alert notification via webhook (Slack, Teams, or generic JSOn POST)
+# Send alert notification via webhook (Slack, Teams, or generic JSON POST)
 function Send-AlertWebhook {
     param(
         [Parameter(Mandatory=$true)]
@@ -2893,12 +3086,12 @@ function Send-AlertWebhook {
     )
 
     if (-not $Config.URL) {
-        return @{ Channel = 'Webhook'; Success = $false; Error = 'no URL configured' }
+        return @{ Channel = 'Webhook'; Success = $false; Error = 'No URL configured' }
     }
 
     try {
         $template = if ($Config.BodyTemplate) { $Config.BodyTemplate } else { 'payload' }
-        $hostname = if ($AlertData.Hostname) { $AlertData.Hostname } else { $env:COMPUTERnAME }
+        $hostname = if ($AlertData.Hostname) { $AlertData.Hostname } else { $env:COMPUTERNAME }
         $summary = "RackStack Alert on $hostname — $($AlertData.AlertCount) alert(s) detected"
 
         switch ($template) {
@@ -2928,11 +3121,11 @@ function Send-AlertWebhook {
         }
         if ($Config.Headers) {
             $headers = @{}
-            foreach ($prop in $Config.Headers.PSObject.Properties) { $headers[$prop.name] = $prop.Value }
+            foreach ($prop in $Config.Headers.PSObject.Properties) { $headers[$prop.Name] = $prop.Value }
             $params['Headers'] = $headers
         }
 
-        Invoke-RestMethod @params | Out-null
+        Invoke-RestMethod @params | Out-Null
         return @{ Channel = 'Webhook'; Success = $true; Error = $null }
     } catch {
         return @{ Channel = 'Webhook'; Success = $false; Error = $_.Exception.Message }
@@ -2953,10 +3146,10 @@ function Send-AlertEmail {
     }
 
     try {
-        $hostname = if ($AlertData.Hostname) { $AlertData.Hostname } else { $env:COMPUTERnAME }
+        $hostname = if ($AlertData.Hostname) { $AlertData.Hostname } else { $env:COMPUTERNAME }
         $subject = "RackStack Alert: $hostname — $($AlertData.AlertCount) alert(s)"
         $bodyLines = @(
-            "RackStack Alert notification"
+            "RackStack Alert Notification"
             "============================"
             ""
             "Hostname:  $hostname"
@@ -3004,19 +3197,19 @@ function Send-AlertEventLog {
     )
 
     try {
-        $logname = if ($Config.Logname) { $Config.Logname } else { 'Application' }
+        $logName = if ($Config.LogName) { $Config.LogName } else { 'Application' }
         $source = if ($Config.Source) { $Config.Source } else { 'RackStack' }
 
         # Create event source if it doesn't exist
         if (-not [System.Diagnostics.EventLog]::SourceExists($source)) {
-            new-EventLog -Logname $logname -Source $source -ErrorAction Stop
+            New-EventLog -LogName $logName -Source $source -ErrorAction Stop
         }
 
-        $hostname = if ($AlertData.Hostname) { $AlertData.Hostname } else { $env:COMPUTERnAME }
+        $hostname = if ($AlertData.Hostname) { $AlertData.Hostname } else { $env:COMPUTERNAME }
         $message = "RackStack Alert on $hostname`r`nAction: $($AlertData.Action)`r`nAlerts: $($AlertData.AlertCount)`r`nTimestamp: $($AlertData.Timestamp)"
 
         $entryType = if ($AlertData.AlertCount -gt 0) { 'Warning' } else { 'Information' }
-        Write-EventLog -Logname $logname -Source $source -EventId 1000 -EntryType $entryType -Message $message -ErrorAction Stop
+        Write-EventLog -LogName $logName -Source $source -EventId 1000 -EntryType $entryType -Message $message -ErrorAction Stop
 
         return @{ Channel = 'EventLog'; Success = $true; Error = $null }
     } catch {
@@ -3038,17 +3231,17 @@ function Invoke-AlertDispatch {
 
     if ($null -ne $channels.Webhook -and $channels.Webhook.Enabled) {
         $whConfig = @{}
-        foreach ($prop in $channels.Webhook.PSObject.Properties) { $whConfig[$prop.name] = $prop.Value }
+        foreach ($prop in $channels.Webhook.PSObject.Properties) { $whConfig[$prop.Name] = $prop.Value }
         $results.Add((Send-AlertWebhook -Config $whConfig -AlertData $AlertData))
     }
     if ($null -ne $channels.Email -and $channels.Email.Enabled) {
         $emConfig = @{}
-        foreach ($prop in $channels.Email.PSObject.Properties) { $emConfig[$prop.name] = $prop.Value }
+        foreach ($prop in $channels.Email.PSObject.Properties) { $emConfig[$prop.Name] = $prop.Value }
         $results.Add((Send-AlertEmail -Config $emConfig -AlertData $AlertData))
     }
     if ($null -ne $channels.EventLog -and $channels.EventLog.Enabled) {
         $elConfig = @{}
-        foreach ($prop in $channels.EventLog.PSObject.Properties) { $elConfig[$prop.name] = $prop.Value }
+        foreach ($prop in $channels.EventLog.PSObject.Properties) { $elConfig[$prop.Name] = $prop.Value }
         $results.Add((Send-AlertEventLog -Config $elConfig -AlertData $AlertData))
     }
 
@@ -3072,7 +3265,7 @@ function Get-FleetTargets {
 
     # If already an array, return validated
     if ($Targets -is [array]) {
-        return @($Targets | Where-Object { -not [string]::IsnullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+        return @($Targets | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
     }
 
     # If a string path, load from file
@@ -3084,17 +3277,17 @@ function Get-FleetTargets {
 
     if ($targetPath -match '\.json$') {
         try {
-            $content = Get-Content -LiteralPath $targetPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-            return @($content | Where-Object { -not [string]::IsnullOrWhiteSpace($_) } | ForEach-Object { "$_".Trim() })
+            $content = Get-Content -LiteralPath $targetPath -Raw -ErrorAction Stop | ConvertFrom-JsonText
+            return @($content | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { "$_".Trim() })
         } catch {
-            Write-OutputColor "  ERROR: Failed to parse targets JSOn: $($_.Exception.Message)" -color "Error"
+            Write-OutputColor "  ERROR: Failed to parse targets JSON: $($_.Exception.Message)" -color "Error"
             return $null
         }
     } else {
         # Treat as .txt — one hostname per line
         try {
             $lines = @(Get-Content -LiteralPath $targetPath -ErrorAction Stop)
-            return @($lines | Where-Object { -not [string]::IsnullOrWhiteSpace($_) -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() })
+            return @($lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -notmatch '^\s*#' } | ForEach-Object { $_.Trim() })
         } catch {
             Write-OutputColor "  ERROR: Failed to read targets file: $($_.Exception.Message)" -color "Error"
             return $null
@@ -3121,14 +3314,18 @@ function Invoke-FleetAction {
 
     $scriptBlock = {
         param($rackExe, $rackAction, $rackConfig, $rackTier)
-        $cmdArgs = @($rackExe, '-Action', $rackAction, '-OutputFormat', 'JSOn', '-Silent')
+        $cmdArgs = @($rackExe, '-Action', $rackAction, '-OutputFormat', 'JSON', '-Silent')
         if ($rackConfig) { $cmdArgs += @('-Config', $rackConfig) }
         if ($rackTier) { $cmdArgs += @('-Tier', $rackTier) }
         try {
-            $output = & $cmdArgs[0] $cmdArgs[1..($cmdArgs.Count-1)] 2>&1
-            return @{ Output = ($output -join "`n"); ExitCode = $LASTEXITCODE }
+            # Errors come next to the JSON, not in it
+            $lines = @(& $cmdArgs[0] $cmdArgs[1..($cmdArgs.Count-1)] 2>&1)
+            $exitCode = $LASTEXITCODE
+            $problems = @($lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+            $output = @($lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
+            return @{ Output = ($output -join "`n"); Problems = ($problems -join "`n"); ExitCode = $exitCode }
         } catch {
-            return @{ Output = $_.Exception.Message; ExitCode = 99 }
+            return @{ Output = ''; Problems = $_.Exception.Message; ExitCode = 99 }
         }
     }
 
@@ -3141,7 +3338,7 @@ function Invoke-FleetAction {
         foreach ($target in $batch) {
             $startTime = Get-Date
             try {
-                $job = Invoke-Command -Computername $target -ScriptBlock $scriptBlock `
+                $job = Invoke-Command -ComputerName $target -ScriptBlock $scriptBlock `
                     -ArgumentList $exePath, $Action, $ActionConfig, $ActionTier `
                     -AsJob -ErrorAction Stop
                 $jobs += @{ Job = $job; Target = $target; StartTime = $startTime }
@@ -3186,7 +3383,7 @@ function Invoke-FleetAction {
                         Status   = if ($exitCode -eq 0) { 'Success' } else { 'Failed' }
                         ExitCode = $exitCode
                         Duration = $duration
-                        Error    = $null
+                        Error    = if ($exitCode -ne 0 -and $jobResult.Problems) { $jobResult.Problems } else { $null }
                         Result   = $parsed
                     })
                 } catch {
@@ -3207,7 +3404,7 @@ function Invoke-FleetAction {
     return @($results)
 }
 
-# Save fleet scan results to individual JSOn files and summary
+# Save fleet scan results to individual JSON files and summary
 function Save-FleetResults {
     param(
         [Parameter(Mandatory=$true)]
@@ -3219,7 +3416,7 @@ function Save-FleetResults {
 
     if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
         try {
-            new-Item -Path $OutputDir -ItemType Directory -Force -ErrorAction Stop | Out-null
+            New-Item -Path $OutputDir -ItemType Directory -Force -ErrorAction Stop | Out-Null
         } catch {
             Write-OutputColor "  ERROR: Cannot create output directory: $OutputDir" -color "Error"
             return $null

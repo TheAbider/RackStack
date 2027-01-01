@@ -201,6 +201,7 @@ function Invoke-DefenderEndpointOffboard {
     $scriptPath = Test-MDEScriptPath -Path $script:DefenderEndpoint.OffboardingScriptPath
     if (-not $scriptPath) { return $false }
 
+    if (Test-DryRunStop 'offboarding') { return $false }
     if (-not (Confirm-UserAction -Message "  Offboard this machine from Defender for Endpoint?")) {
         Write-OutputColor "  Cancelled." -color "Info"
         return $false
@@ -235,12 +236,13 @@ function Test-DefenderEndpointSensor {
         Write-OutputColor "  Machine is not onboarded — onboard before running the detection test." -color "Warning"
         return $false
     }
+    if (Test-DryRunStop 'the detection test') { return $false }
     Write-OutputColor "  Running the Defender for Endpoint detection test..." -color "Info"
     Write-OutputColor "  (creates a benign test file; expect a test alert in the portal within ~10 min)" -color "Info"
     $testDir = $null
     try {
         $testDir = Join-Path $env:TEMP ("mde-test-" + [guid]::NewGuid().ToString('N'))
-        $null = New-Item -LiteralPath $testDir -ItemType Directory -Force -ErrorAction Stop
+        $null = New-Item -Path $testDir -ItemType Directory -Force -ErrorAction Stop
         $testFile = Join-Path $testDir 'mde-detection-test.txt'
         # A powershell.exe child process the sensor observes. No payload, no
         # real malware. The test-file path is GUID-based under %TEMP%, but

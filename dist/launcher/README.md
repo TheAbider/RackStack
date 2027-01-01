@@ -3,10 +3,10 @@
 `RackStack.exe` is a small native host for the monolithic script, not a packed
 or converted copy of it.
 
-| File | Purpose |
-|---|---|
-| `RackStack.Launcher.cs` | The whole program. Starts Windows PowerShell's own console host in-process and runs the embedded script in it. |
-| `app.manifest` | Requests elevation (`requireAdministrator`), declares supported Windows versions, opts into long paths. |
+- `RackStack.Launcher.cs` is the whole program. It starts Windows PowerShell's
+  own console host in-process and runs the embedded script in it.
+- `app.manifest` requests elevation (`requireAdministrator`), declares the
+  supported Windows versions, and opts into long paths.
 
 ## How the executable is built
 

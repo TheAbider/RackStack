@@ -312,13 +312,10 @@ function Show-SystemConfigMenu {
     if ($powerPlan.Length -gt 30) { $powerPlan = $powerPlan.Substring(0,27) + "..." }
 
     Write-OutputColor "" -color "Info"
-    # Uptime + last boot (cheap — no CIM call; TickCount64 needs .NET 4.8+, fallback to TickCount)
-    try { $uptimeMs = [Environment]::TickCount64 }
-    catch { $uptimeMs = [math]::Abs([Environment]::TickCount) }
-    $uptimeDays = [math]::Floor($uptimeMs / 86400000)
-    $uptimeHrs = [math]::Floor(($uptimeMs % 86400000) / 3600000)
-    $uptimeStr = if ($uptimeDays -gt 0) { "${uptimeDays}d ${uptimeHrs}h" } else { "${uptimeHrs}h" }
-    $lastBoot = (Get-Date).AddMilliseconds(-$uptimeMs).ToString("yyyy-MM-dd HH:mm")
+    # Uptime + last boot (cheap, no CIM call)
+    $uptime = Get-TimeSinceStart
+    $uptimeStr = if ($uptime.Days -gt 0) { "$($uptime.Days)d $($uptime.Hours)h" } else { "$($uptime.Hours)h" }
+    $lastBoot = ((Get-Date) - $uptime).ToString("yyyy-MM-dd HH:mm")
 
     Write-OutputColor "  ╔════════════════════════════════════════════════════════════════════════╗" -color "Info"
     Write-OutputColor "  ║$(("                         SYSTEM CONFIGURATION").PadRight(72))║" -color "Info"

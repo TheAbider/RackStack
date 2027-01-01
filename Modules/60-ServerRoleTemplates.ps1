@@ -324,6 +324,8 @@ function Install-ServerRoleTemplate {
     }
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'installing a role template' -Pause) { return }
+
     # Confirm with user
     if (-not (Confirm-UserAction -Message "Install $fullName role template?")) {
         Write-OutputColor "  Installation cancelled." -color "Info"

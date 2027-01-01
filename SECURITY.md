@@ -88,7 +88,7 @@ before running:
 ```
 
 Every release artifact is also signed with Sigstore cosign (keyless)
-and carries SLSA Level 3 build provenance. The matching `.sig` and
+and carries build provenance (SLSA Build Level 2). The matching `.sig` and
 `.pem` files are attached to each release. Verify the EXE with:
 
 ```powershell

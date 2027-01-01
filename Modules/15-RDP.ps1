@@ -5,9 +5,7 @@ function Enable-RDP {
     Write-CenteredOutput "Remote Desktop" -color "Info"
 
     try {
-        # Check current RDP status (null-safe — registry key may be missing on stripped builds)
-        $rdpStatus = Get-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -ErrorAction SilentlyContinue
-        $rdpAlreadyEnabled = ($null -ne $rdpStatus -and $rdpStatus.fDenyTSConnections -eq 0)
+        $rdpAlreadyEnabled = (Get-RDPSetting -Name 'fDenyTSConnections') -eq 0
 
         if ($rdpAlreadyEnabled) {
             Write-OutputColor "  Remote Desktop is already enabled." -color "Info"
@@ -37,6 +35,7 @@ function Enable-RDP {
                     -Preflight {
                         $svc = Get-Service -Name TermService -ErrorAction SilentlyContinue
                         if ($null -eq $svc) { "TermService not present — RDP cannot be enabled on this SKU" }
+                        elseif ((Get-RDPSetting -Name 'fDenyTSConnections' -Policy) -eq 1) { "A group policy keeps Remote Desktop off" }
                         else { $true }
                     } `
                     -Apply {
@@ -56,9 +55,7 @@ function Enable-RDP {
             # Enable Remote Desktop
             Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0 -ErrorAction Stop
 
-            # Verify (null-safe re-read)
-            $rdpStatus = Get-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -ErrorAction SilentlyContinue
-            $rdpEnabledNow = ($null -ne $rdpStatus -and $rdpStatus.fDenyTSConnections -eq 0)
+            $rdpEnabledNow = (Get-RDPSetting -Name 'fDenyTSConnections') -eq 0
             if ($rdpEnabledNow) {
                 Write-OutputColor "  Remote Desktop has been enabled." -color "Success"
             }
@@ -195,7 +192,7 @@ function Show-RDPSecurityStatus {
 
     # Check if RDP is enabled
     try {
-        $rdpEnabled = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -ErrorAction SilentlyContinue).fDenyTSConnections
+        $rdpEnabled = Get-RDPSetting -Name 'fDenyTSConnections'
         $status = if ($rdpEnabled -eq 0) { "Enabled" } else { "Disabled" }
         $color = if ($rdpEnabled -eq 0) { "Success" } else { "Warning" }
         Write-OutputColor "  RDP Status: $status" -color $color
@@ -205,7 +202,7 @@ function Show-RDPSecurityStatus {
 
     # Check NLA requirement
     try {
-        $nla = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'UserAuthentication' -ErrorAction SilentlyContinue).UserAuthentication
+        $nla = Get-RDPSetting -Name 'UserAuthentication'
         $nlaStatus = if ($nla -eq 1) { "Required (Secure)" } else { "Not Required" }
         $nlaColor = if ($nla -eq 1) { "Success" } else { "Warning" }
         Write-OutputColor "  Network Level Auth: $nlaStatus" -color $nlaColor
@@ -215,7 +212,7 @@ function Show-RDPSecurityStatus {
 
     # Check security layer
     try {
-        $secLayer = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'SecurityLayer' -ErrorAction SilentlyContinue).SecurityLayer
+        $secLayer = Get-RDPSetting -Name 'SecurityLayer'
         $layerName = switch ($secLayer) {
             0 { "RDP Security (Legacy)" }
             1 { "Negotiate" }
@@ -452,7 +449,7 @@ function Enable-PowerShellRemoting {
                 Write-OutputColor "  Basic Auth: DISABLED (secure)" -color "Success"
             }
             else {
-                Write-OutputColor "  Basic Auth: ENABLED (WARNING - should be disabled!)" -color "Error"
+                Write-OutputColor "  Basic Auth: ENABLED (WARNING - should be disabled!)" -color "Warning"
             }
 
             $credSSP = (Get-Item -Path WSMan:\localhost\Service\Auth\CredSSP -ErrorAction SilentlyContinue).Value
@@ -460,7 +457,7 @@ function Enable-PowerShellRemoting {
                 Write-OutputColor "  CredSSP: DISABLED (secure)" -color "Success"
             }
             else {
-                Write-OutputColor "  CredSSP: ENABLED (WARNING - security risk!)" -color "Error"
+                Write-OutputColor "  CredSSP: ENABLED (WARNING - security risk!)" -color "Warning"
             }
 
             $unencrypted = (Get-Item -Path WSMan:\localhost\Service\AllowUnencrypted -ErrorAction SilentlyContinue).Value
@@ -468,7 +465,7 @@ function Enable-PowerShellRemoting {
                 Write-OutputColor "  Encryption: REQUIRED (secure)" -color "Success"
             }
             else {
-                Write-OutputColor "  Encryption: NOT REQUIRED (WARNING!)" -color "Error"
+                Write-OutputColor "  Encryption: NOT REQUIRED (WARNING!)" -color "Warning"
             }
 
             $kerberos = (Get-Item -Path WSMan:\localhost\Service\Auth\Kerberos -ErrorAction SilentlyContinue).Value

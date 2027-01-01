@@ -142,6 +142,7 @@ function Show-ServiceManager {
         $choice = Read-Host "  Select"
         $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
+        if ($choice -match '^[STRC]$' -and (Test-DryRunStop 'changing a service' -Pause)) { continue }
 
         switch -Regex ($choice) {
             "^[Ss]$" {

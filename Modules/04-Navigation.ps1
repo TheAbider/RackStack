@@ -183,6 +183,8 @@ function Write-PressEnter {
     param (
         [string]$Message = "Press Enter to continue..."
     )
+    # An action pauses so that somebody can read the screen. With these two there's nobody or nothing to read.
+    if ($script:NonInteractive -and ($script:CLISilent -or $script:CLIOutputFormat -eq 'JSON')) { return }
     Write-OutputColor $Message -color "Info"
     Read-Host | Out-Null
 }
@@ -210,6 +212,31 @@ function Add-UndoAction {
     })
 }
 
+# Runs a block that was made with GetNewClosure() in the tool's own scope.
+# Called with &, such a block runs in a small module of its own. It has the values it captured, but it
+# doesn't see the tool's $script: variables, and what it sets there never comes back: a queued rename
+# didn't say that a restart is needed. Started from an open prompt, it doesn't find the tool's
+# functions either.
+function Invoke-CapturedBlock {
+    param (
+        [Parameter(Mandatory=$true)]
+        [scriptblock]$CapturedBlock,
+        [hashtable]$CapturedParams = @{}
+    )
+
+    if ($null -ne $CapturedBlock.Module) {
+        # These are in every module, nobody captured them
+        $capturedSkip = @('args', 'input', 'null', 'MyInvocation', 'PSBoundParameters', 'PSCommandPath', 'PSDefaultParameterValues', 'PSScriptRoot')
+        foreach ($capturedVar in @(& $CapturedBlock.Module { Get-Variable -Scope Script })) {
+            if ($capturedVar.Options -ne 'None' -or $capturedVar.Name -in $capturedSkip -or $capturedVar.Name -like 'Maximum*Count') { continue }
+            Set-Variable -Name $capturedVar.Name -Value $capturedVar.Value
+        }
+        # The same code, but no longer tied to that module
+        $CapturedBlock = $CapturedBlock.Ast.GetScriptBlock()
+    }
+    . $CapturedBlock @CapturedParams
+}
+
 # Function to undo the last change
 function Undo-LastChange {
     Clear-Host
@@ -233,6 +260,8 @@ function Undo-LastChange {
         return
     }
 
+    if (Test-DryRunStop 'undoing a change') { return }
+
     # Get the last action
     $lastAction = $script:UndoStack[-1]
 
@@ -251,13 +280,7 @@ function Undo-LastChange {
         Write-OutputColor "  Undoing change..." -color "Info"
 
         # Execute the undo script with parameters
-        if ($lastAction.UndoParams.Count -gt 0) {
-            $undoParams = $lastAction.UndoParams
-            & $lastAction.UndoScript @undoParams
-        }
-        else {
-            & $lastAction.UndoScript
-        }
+        Invoke-CapturedBlock $lastAction.UndoScript $lastAction.UndoParams
 
         Write-OutputColor "  Change undone successfully!" -color "Success"
 
@@ -289,6 +312,8 @@ function Invoke-ExtendedUndo {
         Write-OutputColor "  exclusions, service changes, disk online/offline, scheduled tasks, themes." -color "Info"
         return
     }
+
+    if (Test-DryRunStop 'undoing a change') { return }
 
     $count = $script:UndoStack.Count
     Write-OutputColor "  Undoable changes (most recent first):" -color "Info"
@@ -342,13 +367,7 @@ function Invoke-ExtendedUndo {
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  Undoing: $($action.Category) — $($action.Description)" -color "Info"
         try {
-            if ($action.UndoParams.Count -gt 0) {
-                $undoParams = $action.UndoParams
-                & $action.UndoScript @undoParams
-            }
-            else {
-                & $action.UndoScript
-            }
+            Invoke-CapturedBlock $action.UndoScript $action.UndoParams
             # Only drop the entry once its undo succeeded, so a failure leaves it
             # (and everything older) intact for inspection.
             $script:UndoStack.RemoveAt($script:UndoStack.Count - 1)

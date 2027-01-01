@@ -51,7 +51,8 @@ Accept wildcard characters: False
 ```
 
 ### -Tier
-Light, Standard, or Aggressive, for actions that have levels, such as Cleanup.
+Light, Standard, or Aggressive for Cleanup and Debloat.
+Register, Unregister, or Status for ScheduledExport, Save or Status for Baseline, and Watch, Diff, or Test for Alert.
 
 ```yaml
 Type: String
@@ -96,7 +97,8 @@ Accept wildcard characters: False
 ```
 
 ### -Silent
-Answers yes to every question, for scripts that nobody watches.
+Asks nothing, for scripts that nobody watches.
+Every question gets its default answer, which is often no.
 
 ```yaml
 Type: SwitchParameter

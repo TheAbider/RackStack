@@ -2,7 +2,7 @@
 
 Serve files over a Tailscale network. The traffic is encrypted, and you don't need a Cloudflare account or a tunnel. Each machine on your tailnet gets a stable `100.x.x.x` IP and optional MagicDNS hostname.
 
-See [FileServer-Setup.md](FileServer-Setup.md) for architecture overview and alternatives.
+See [File Server Setup](FileServer-Setup.md) for how it fits together and the alternatives.
 
 ## Architecture
 

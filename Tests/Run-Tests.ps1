@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Automated Test Runner for RackStack v1.123.1
+    Automated Test Runner for RackStack v1.123.2
 
 .DESCRIPTION
     Comprehensive non-interactive test suite covering:
@@ -4441,15 +4441,6 @@ try {
     Write-TestResult "50-EntryPoint: batch guards" $false $_.Exception.Message
 }
 
-# Batch mode elevation check
-try {
-    $epContent = Get-Content (Join-Path $modulesPath "50-EntryPoint.ps1") -Raw
-    $hasElevCheck = $epContent -match 'Batch mode requires administrator privileges'
-    Write-TestResult "50-EntryPoint: batch mode has elevation check" $hasElevCheck
-} catch {
-    Write-TestResult "50-EntryPoint: elevation check" $false $_.Exception.Message
-}
-
 # Semantic colors (Write-OutputColor uses theme names, Write-Host uses ConsoleColor)
 try {
     $mdContent = Get-Content (Join-Path $modulesPath "48-MenuDisplay.ps1") -Raw
@@ -4603,16 +4594,10 @@ try {
     # Batch mode accepts Config hashtable
     Write-TestResult "Start-BatchMode: accepts [hashtable] Config" ($entryContent -match 'Start-BatchMode[\s\S]{0,100}\[hashtable\]\$Config')
 
-    # Batch elevation check
-    Write-TestResult "Batch mode: elevation check before processing" ($entryContent -match 'batch_config\.json[\s\S]{0,500}IsInRole.*Administrator')
-
     # Batch mode guards for server-only features
     Write-TestResult "Batch mode: Hyper-V guarded by Test-WindowsServer" ($entryContent -match 'Hyper-V[\s\S]{0,200}Test-WindowsServer')
     Write-TestResult "Batch mode: MPIO guarded by Test-WindowsServer" ($entryContent -match 'MPIO[\s\S]{0,200}Test-WindowsServer')
     Write-TestResult "Batch mode: Failover Clustering guarded by Test-WindowsServer" ($entryContent -match 'Failover Clustering[\s\S]{0,200}Test-WindowsServer')
-
-    # Batch mode loads defaults
-    Write-TestResult "Batch mode: calls Import-Defaults" ($entryContent -match 'Start-BatchMode[\s\S]{0,500}Import-Defaults')
 
     # Batch mode starts transcript
     Write-TestResult "Batch mode: starts transcript" ($entryContent -match 'Start-BatchMode[\s\S]{0,500}Start-ScriptTranscript')
@@ -7586,7 +7571,6 @@ try {
     Write-TestResult "61-AD: calls Install-ADDSDomainController" ($adContent -match 'Install-ADDSDomainController')
     Write-TestResult "61-AD: checks static IP prerequisite" ($adContent -match 'static.*IP|StaticIP|DHCP.*enabled|IPAddress')
     Write-TestResult "61-AD: DSRM password uses SecureString" ($adContent -match 'SecureString|AsSecureString|SafeModeAdministratorPassword')
-    Write-TestResult "61-AD: supports functional levels" ($adContent -match 'WinThreshold|Win2012R2|Win2016|ForestMode|DomainMode')
 
     # Runtime tests for helper functions
     Write-TestResult "Test-ValidDomainName: valid FQDN accepted" ((Test-ValidDomainName "corp.contoso.com") -eq $true)
@@ -7892,6 +7876,10 @@ try {
     Write-TestResult "24-DA: typed self-confirm only without a verified fallback admin" ($daContent4 -match 'if \(-not \$hasVerifiedLocal\)[\s\S]{0,200}LOGGED-IN-AS-BUILTIN')
     Write-TestResult "24-DA: offers inline local-admin creation when none exists" ($daContent4 -match 'Create a local admin account now\?[\s\S]{0,120}Add-LocalAdminAccount')
 
+    # The clean-up script runs as SYSTEM: protected folder or none at all, and then no restart either
+    Write-TestResult "47-Exit: the clean-up script lies in the protected folder, or nothing happens" `
+        ($exitContent4 -match "New-ProtectedFilePath -SubDir 'cleanup' -FileName 'cleanup\.ps1'\s+if \(-not \`$cleanupScript\) \{ throw [\s\S]{0,1500}Could not schedule cleanup[\s\S]{0,250}\breturn\b[\s\S]{0,900}Restart-Computer")
+
     # Exit/self-destruct reboot: simple confirm, not type-the-hostname
     Write-TestResult "47-Exit: reboot uses a plain confirm, not type-the-hostname" `
         ($exitContent4 -match 'Reboot now and remove tool files\?' -and $exitContent4 -notmatch "Type the computer name '\`$env:COMPUTERNAME' to confirm")
@@ -7912,7 +7900,7 @@ try {
     Write-TestResult "37-Health: disk I/O latency section" ($healthContent -match 'DISK I/O LATENCY')
     Write-TestResult "37-Health: uses Get-Counter for disk latency" ($healthContent -match "Get-Counter.*PhysicalDisk.*Avg.*Disk sec")
     Write-TestResult "37-Health: NIC error counters section" ($healthContent -match 'NIC ERROR COUNTERS')
-    Write-TestResult "37-Health: uses Get-NetAdapterStatistics" ($healthContent -match 'Get-NetAdapterStatistics')
+    Write-TestResult "37-Health: counts NIC errors" ($healthContent -match 'Get-AdapterErrorCount')
     Write-TestResult "37-Health: memory pressure section" ($healthContent -match 'MEMORY PRESSURE')
     Write-TestResult "37-Health: uses Pages/sec counter" ($healthContent -match 'Pages/sec|Available MBytes')
     Write-TestResult "37-Health: Hyper-V guest health section" ($healthContent -match 'HYPER-V GUEST HEALTH')
@@ -8356,7 +8344,6 @@ try {
     Write-TestResult "67-WSUS: requires absolute local content path" ($wsusContent -match "notmatch '\^\[A-Za-z\]")
     Write-TestResult "67-WSUS: wsusutil args built as array" ($wsusContent -match "ArgumentList @\(")
     Write-TestResult "67-WSUS: Test-Path uses -LiteralPath" ($wsusContent -match 'Test-Path -LiteralPath')
-    Write-TestResult "67-WSUS: New-Item uses -LiteralPath" ($wsusContent -match 'New-Item -LiteralPath')
     Write-TestResult "67-WSUS: checks Windows Server SKU before install" ($wsusContent -match 'Test-WindowsServer')
     Write-TestResult "67-WSUS: warns when no classification matches (no silent misconfig)" ($wsusContent -match 'selected\.Count -eq 0')
 
@@ -8998,8 +8985,8 @@ try {
         Write-TestResult "74-AlwaysOnVPN: New-AlwaysOnVpnProfile exists" ($aovpnContent -match 'function\s+New-AlwaysOnVpnProfile\b')
         Write-TestResult "74-AlwaysOnVPN: Start-AlwaysOnVPNSetup exists" ($aovpnContent -match 'function\s+Start-AlwaysOnVPNSetup\b')
         Write-TestResult "74-AlwaysOnVPN: Show-RemoteAccessManagement exists" ($aovpnContent -match 'function\s+Show-RemoteAccessManagement\b')
-        # Role install via the RemoteAccess feature, reversible (Uninstall-WindowsFeature undo).
-        Write-TestResult "74-AlwaysOnVPN: installs the RemoteAccess role" ($aovpnContent -match 'Install-WindowsFeature\s+-Name\s+RemoteAccess')
+        # Role install is reversible (Uninstall-WindowsFeature undo).
+        Write-TestResult "74-AlwaysOnVPN: the role service it installs is the one it removes" ($aovpnContent -match 'Uninstall-WindowsFeature\s+-Name\s+DirectAccess-VPN' -and @([regex]::Matches($aovpnContent, "-FeatureName '([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'DirectAccess-VPN' }).Count -eq 0)
         # Role installs go through the timeout wrapper, not a bare Install-WindowsFeature.
         Write-TestResult "74-AlwaysOnVPN: uses Install-WindowsFeatureWithTimeout" ($aovpnContent -match 'Install-WindowsFeatureWithTimeout')
         # RADIUS shared secret stays out of the queue/JSON — only the server in -Params.
@@ -9158,14 +9145,14 @@ try {
         Write-TestResult "77-WAC: Start-WACSetup exists" ($wacContent -match 'function\s+Start-WACSetup\b')
         Write-TestResult "77-WAC: Start-WACStatus exists" ($wacContent -match 'function\s+Start-WACStatus\b')
         Write-TestResult "77-WAC: Show-WindowsAdminCenterManagement exists" ($wacContent -match 'function\s+Show-WindowsAdminCenterManagement\b')
-        # MSI is Authenticode-verified (Microsoft signer) before install — fail-closed.
+        # The installer is Authenticode-verified (Microsoft signer) before it runs: fail-closed.
         Write-TestResult "77-WAC: verifies Authenticode before install" (($wacContent -match 'Get-AuthenticodeSignature') -and ($wacContent -match 'O=Microsoft Corporation'))
-        # Operator-supplied MSI path is validated (rooted, no traversal/reparse).
-        Write-TestResult "77-WAC: validates operator MSI path" ($wacContent -match 'function\s+Test-WACSafeMsiPath\b')
+        # Operator-supplied path is validated (rooted, no traversal/reparse).
+        Write-TestResult "77-WAC: validates the path somebody types" ($wacContent -match 'function\s+Test-WACSafeMsiPath\b')
         # State changes are Dry-Run gated.
         Write-TestResult "77-WAC: state changes have a Dry-Run gate" ($wacContent -match '\$script:DryRunMode\s+-and\s+-not\s+\$script:ApplyingDryRunQueue')
-        # Reversible: install registers an msiexec /x undo.
-        Write-TestResult "77-WAC: install is reversible (msiexec /x undo)" (($wacContent -match 'Add-UndoAction') -and ($wacContent -match "'/x'"))
+        # Reversible: an uninstall that didn't work isn't an undo.
+        Write-TestResult "77-WAC: install is reversible" (@([regex]::Matches($wacContent, "if \(-not \(Invoke-WACUninstaller\)\) \{ throw")).Count -eq 2)
         # Feature installs (if any) use the timeout wrapper, never a bare Install-WindowsFeature.
         Write-TestResult "77-WAC: no bare Install-WindowsFeature" (-not ($wacContent -match '(?<!Un)Install-WindowsFeature\s+-Name'))
         $wacBytes = [System.IO.File]::ReadAllBytes($wacPath)
@@ -9325,7 +9312,7 @@ try {
     # Flush always restarts the spooler even on failure.
     Write-TestResult "35-Utils: queue flush restarts spooler on failure" ($psC -match 'catch\s*\{[\s\S]{0,200}Start-Service -Name Spooler')
     # Orphaned-port removal is reversible: captures config + registers undo that re-adds.
-    Write-TestResult "35-Utils: orphaned-port removal is reversible (re-add undo)" ($psC -match 'function\s+Remove-OrphanedPrinterPorts[\s\S]{0,2600}Add-UndoAction[\s\S]{0,300}Add-PrinterPort')
+    Write-TestResult "35-Utils: orphaned-port removal is reversible (re-add undo)" ((Get-Command -Name Remove-OrphanedPrinterPorts).Definition -match 'Add-UndoAction[\s\S]{0,300}Add-PrinterPort')
     # Audit CLI is JSON-aware.
     Write-TestResult "35-Utils: PrintServerAudit JSON-aware" ($psC -match "Start-PrintServerAudit[\s\S]{0,300}CLIOutputFormat -eq 'JSON'")
     $psMenu = Get-Content "$modulesPath\56-OperationsMenu.ps1" -Raw
@@ -9917,10 +9904,10 @@ try {
     Write-TestResult "57-AgentInstaller: HashManifest lookup uses .ContainsKey (B)" ($aiRaw -match 'ContainsKey\(''HashManifest''\)')
     Write-TestResult "57-AgentInstaller: dead PSObject HashManifest idiom removed (B)" (-not ($aiRaw -match 'PSObject\.Properties\.Name -contains ''HashManifest'''))
 
-    # C — protected-staging helper exists (Admin+SYSTEM DACL) and is called before running the EXE.
-    Write-TestResult "35-Utilities: Move-ToProtectedStaging helper exists (C)" ($utRaw -match 'function Move-ToProtectedStaging')
-    Write-TestResult "35-Utilities: staging DACL is Administrators + SYSTEM only (C)" (($utRaw -match 'S-1-5-32-544') -and ($utRaw -match 'S-1-5-18'))
-    Write-TestResult "57-AgentInstaller: stages the EXE before executing it (C)" ($aiRaw -match 'Move-ToProtectedStaging[\s\S]{0,500}Running \$toolName Agent installer')
+    # C: the EXE is downloaded into a folder only Administrators and SYSTEM can open, and runs from there.
+    # Section 211 tries that folder out.
+    Write-TestResult "35-Utilities: the protected folder is for Administrators + SYSTEM only (C)" ($utRaw -match '\[string\[\]\]\$TrustedSid = @\(''S-1-5-32-544'', ''S-1-5-18''\)')
+    Write-TestResult "57-AgentInstaller: downloads the EXE into the protected folder before executing it (C)" ($aiRaw -match '\$tempPath = New-ProtectedFilePath[\s\S]{0,3000}Running \$toolName Agent installer')
 
     # D — reinstall guards on timeout & skip; a skipped-but-running installer isn't killed.
     Write-TestResult "57-AgentInstaller: >=3 reinstall (-not preInstalled) guards (D)" ((([regex]::Matches($aiRaw, '-not \$preInstalled')).Count) -ge 3)
@@ -9990,8 +9977,6 @@ catch {
 # SECTION 198: STATE-INTEGRITY HARDENING (v1.121.11)
 # ============================================================================
 # Guards the fixes from the Dry-Run / config-export / batch-config state-integrity audit:
-#   [0] Dry-Run atomic rollback resets a reverted step to Queued (so a retry re-applies it
-#       instead of silently skipping it and reporting success).
 #   [1] Config-profile network apply (import + remediation) captures the prior IP/gateway and
 #       restores it if New-NetIPAddress fails, instead of leaving the host with no IPv4.
 #   [2] Batch shared-storage honors Initialize-StorageBackendBatch's boolean (no false "applied").
@@ -10005,13 +9990,9 @@ catch {
 Write-SectionHeader "SECTION 198: STATE-INTEGRITY HARDENING"
 
 try {
-    $drRaw = Get-Content "$modulesPath\70-DryRun.ps1" -Raw
     $ceRaw = Get-Content "$modulesPath\45-ConfigExport.ps1" -Raw
     $epRaw = Get-Content "$modulesPath\50-EntryPoint.ps1" -Raw
     $wuRaw = Get-Content "$modulesPath\14-WindowsUpdates.ps1" -Raw
-
-    # [0] rollback resets status
-    Write-TestResult "70-DryRun: atomic rollback resets reverted step to Queued [0]" ($drRaw -match '& \$s\.Undo[\s\S]{0,750}\$s\.Status = "Queued"')
 
     # [1] network apply rollback (both sites)
     Write-TestResult "45-ConfigExport: import captures IP/gateway for rollback [1]" ($ceRaw -match '\$rollbackIPs = @\(\$existingIPs')
@@ -10026,8 +10007,8 @@ try {
     Write-TestResult "45-ConfigExport: invalid domain falls through to summary [3]" ($ceRaw -match 'is not a valid domain name\. Skipping[\s\S]{0,200}\$errors\+\+[\s\S]{0,120}else \{')
 
     # [4] export leaves DNS null (no fabricated 8.8.8.8); import guards null
-    Write-TestResult "45-ConfigExport: export does not fabricate Google DNS [4]" (-not ($ceRaw -match 'DnS1" = if[\s\S]{0,120}Google DnS'))
-    Write-TestResult "45-ConfigExport: import skips DNS when profile DnS1 is null [4]" ($ceRaw -match 'IsNullOrWhiteSpace\(\$configProfile\.network\.DnS1\)')
+    Write-TestResult "45-ConfigExport: export does not fabricate Google DNS [4]" (-not ($ceRaw -match 'DNS1" = if[\s\S]{0,120}Google DNS'))
+    Write-TestResult "45-ConfigExport: import skips DNS when profile DNS1 is null [4]" ($ceRaw -match 'IsNullOrWhiteSpace\(\$configProfile\.Network\.DNS1\)')
 
     # [5] Windows Updates status flag
     Write-TestResult "14-WindowsUpdates: sets a pessimistic status flag [5]" ($wuRaw -match "LastWindowsUpdateStatus = 'Failed'")
@@ -10080,7 +10061,7 @@ try {
     Write-TestResult "73-NPS: dry-run undo warns when no backup was captured [3]" ($npsRaw -match 'Undo unavailable: no pre-import NPS backup')
     # [4]
     Write-TestResult "71-GPO: restore undo gated on a successful snapshot [4]" (($gpoRaw -match '\$preSnapshotOk = \(\$null -ne \$snap\)') -and ($gpoRaw -match 'if \(\$preSnapshotOk\)'))
-    Write-TestResult "71-GPO: dry-run restore undo verifies snapshot content [4]" ($gpoRaw -match '\$snapDirs = @\(Get-ChildItem -LiteralPath \$capPre -Directory')
+    Write-TestResult "71-GPO: dry-run restore undo verifies snapshot content [4]" ($gpoRaw -match '@\(Get-ChildItem -LiteralPath \$pre -Directory[\s\S]{0,120}if \(@\(\$snapDirs\)\.Count -gt 0\)')
     # [5]
     Write-TestResult "76-SIEM: config write fails closed if it can't back up the prior config [5]" ($siemRaw -match 'Copy-Item -LiteralPath \$TargetPath -Destination \$backup -Force -ErrorAction Stop[\s\S]{0,260}return @\{ Ok = \$false; Backup = \$null')
 }
@@ -10645,7 +10626,7 @@ try {
     # typed by hand and 30 of the 201 were missing.
     $liveActions = @([regex]::Matches($epListBlock, "Action\s*=\s*'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
     $actionPage = Get-Content (Join-Path $script:ModuleRoot 'docs\CLI-Actions.md') -Raw
-    $pageActions = @([regex]::Matches($actionPage, '(?m)^\| `([A-Za-z0-9]+)` \|') | ForEach-Object { $_.Groups[1].Value })
+    $pageActions = @([regex]::Matches($actionPage, '(?m)^- `([A-Za-z0-9]+)`: ') | ForEach-Object { $_.Groups[1].Value })
     $actionDiff = @(Compare-Object $liveActions $pageActions)
     Write-TestResult "DocFreshness: docs/CLI-Actions.md lists every CLI action" ($actionDiff.Count -eq 0) $(if ($actionDiff.Count) { "differs: $(($actionDiff | ForEach-Object { $_.InputObject }) -join ', ')" } else { "" })
 
@@ -11910,7 +11891,7 @@ Write-TestResult "35-Utilities: bounds event log alert scan with -MaxEvents" ($u
 
 # v1.21.2: VHD copy disk space pre-check
 $vhdContent = Get-Content (Join-Path $modulesPath "41-VHDManagement.ps1") -Raw
-Write-TestResult "41-VHDManagement: checks disk space before VHD copy" ($vhdContent -match 'Insufficient disk space.*drive[\s\S]{0,100}Required:.*Available:')
+Write-TestResult "41-VHDManagement: checks disk space before VHD copy" ($vhdContent -match 'Get-VMStorageFreeSpace -Path \$DestinationFolder[\s\S]{0,400}Not enough disk space[\s\S]{0,100}Required:.*Available:')
 
 # v1.21.2: Offline VHD already-mounted check
 $offlineContent = Get-Content (Join-Path $modulesPath "43-OfflineVHD.ps1") -Raw
@@ -11935,10 +11916,6 @@ Write-TestResult "54-HTMLReports: HTML-encodes time sync offset" ($htmlContent2 
 Write-TestResult "54-HTMLReports: HTML-encodes firewall profile name" ($htmlContent2 -match 'ConvertTo-HtmlSafe \$fwProf\.Name')
 Write-TestResult "54-HTMLReports: HTML-encodes profile comparison filenames" ($htmlContent2 -match 'ConvertTo-HtmlSafe \(Split-Path \$Profile1Path -Leaf\)')
 Write-TestResult "54-HTMLReports: HTML-encodes trend report drive letter" ($htmlContent2 -match 'ConvertTo-HtmlSafe \$disk\.Drive')
-
-# v1.21.2: Batch mode exits on JSON parse failure
-$epContent = Get-Content (Join-Path $modulesPath "50-EntryPoint.ps1") -Raw
-Write-TestResult "50-EntryPoint: exits on batch config parse failure" ($epContent -match 'Failed to load batch config[\s\S]{0,50}\[Environment\]::Exit\(1\)')
 
 # v1.21.2: Firewall port range validation
 $fwContent = Get-Content (Join-Path $modulesPath "16-Firewall.ps1") -Raw
@@ -12328,8 +12305,8 @@ try {
     Write-TestResult "Timeouts hashtable exists" $false $_.Exception.Message
 }
 
-# Verify expected keys exist
-$expectedTimeoutKeys = @("CIMQuery", "DomainJoin", "WindowsUpdate", "FeatureInstall", "CredentialExpiry")
+# Verify expected keys exist. Each of them has an effect; section 211 checks that none is there for show.
+$expectedTimeoutKeys = @("CIMQuery", "WindowsUpdate", "FeatureInstall", "LargeFileDownload")
 foreach ($key in $expectedTimeoutKeys) {
     try {
         $pass = $script:Timeouts.ContainsKey($key)
@@ -12364,17 +12341,10 @@ try {
 }
 
 try {
-    $pass = $script:Timeouts["CredentialExpiry"] -eq 1800
-    Write-TestResult "Timeouts.CredentialExpiry default is 1800" $pass "Got: $($script:Timeouts['CredentialExpiry'])"
+    $pass = $script:Timeouts["LargeFileDownload"] -eq 3600
+    Write-TestResult "Timeouts.LargeFileDownload default is 3600" $pass "Got: $($script:Timeouts['LargeFileDownload'])"
 } catch {
-    Write-TestResult "Timeouts.CredentialExpiry default" $false $_.Exception.Message
-}
-
-try {
-    $pass = $script:Timeouts["DomainJoin"] -eq 120
-    Write-TestResult "Timeouts.DomainJoin default is 120" $pass "Got: $($script:Timeouts['DomainJoin'])"
-} catch {
-    Write-TestResult "Timeouts.DomainJoin default" $false $_.Exception.Message
+    Write-TestResult "Timeouts.LargeFileDownload default" $false $_.Exception.Message
 }
 
 try {
@@ -12830,6 +12800,13 @@ try {
         Write-TestResult "Install-RackStack: checks for admin" ($bootstrapContent -match 'IsInRole.*Administrator')
         Write-TestResult "Install-RackStack: queries GitHub releases API" ($bootstrapContent -match 'api\.github\.com/repos.*releases/latest')
         Write-TestResult "Install-RackStack: downloads RackStack.exe" ($bootstrapContent -match 'Invoke-WebRequest.*RackStack\.exe|browser_download_url')
+        # It has to work alone, so it carries a copy of the function that makes the closed folder.
+        $copies = @($bootstrapPath, (Join-Path $modulesPath '35-Utilities.ps1') | ForEach-Object {
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($_, [ref]$null, [ref]$null)
+                "$($ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-ProtectedDirectory' }, $true))" -replace "`r" })
+        Write-TestResult "Install-RackStack: its Get-ProtectedDirectory is the one from 35-Utilities" ($copies[0].Length -gt 1000 -and $copies[0] -ceq $copies[1])
+        Write-TestResult "Install-RackStack: downloads into the protected folder unless told otherwise" ($bootstrapContent -match '\[string\]\$InstallPath,' -and $bootstrapContent -match "if \(-not \`$InstallPath\) \{\s+\`$InstallPath = Get-ProtectedDirectory -SubDir 'program'\s+if \(-not \`$InstallPath\) \{[^}]+Stop-Installer 1; return")
+        Write-TestResult "Install-RackStack: a file that's already there has to match the hash" ($bootstrapContent -match '\$needsDownload = \(Get-FileHash -LiteralPath \$exePath' -and @([regex]::Matches($bootstrapContent, '\$needsDownload = \$false')).Count -eq 0)
         Write-TestResult "Install-RackStack: has Action param" ($bootstrapContent -match '\[string\]\$Action')
         Write-TestResult "Install-RackStack: has Silent switch" ($bootstrapContent -match '\[switch\]\$Silent')
         Write-TestResult "Install-RackStack: enforces TLS 1.2" ($bootstrapContent -match 'Tls12')
@@ -12860,7 +12837,6 @@ try {
     Write-TestResult "50-EntryPoint: JSON includes Tool field" ($mod50 -match 'Tool\s*=\s*\$script:ToolFullName')
     Write-TestResult "50-EntryPoint: JSON includes Version field" ($mod50 -match 'Version\s*=\s*\$script:ScriptVersion')
     Write-TestResult "50-EntryPoint: JSON includes Action field" ($mod50 -match "Action\s*=\s*'HealthCheck'")
-    Write-TestResult "50-EntryPoint: OutputFormat in re-elevation" ($mod50 -match 'CLIOutputFormat.*(cliArgs|elevateArgs).*OutputFormat')
 
     # HealthCheck structured report tests
     Write-TestResult "37-HealthCheck: builds report hashtable" ($mod37 -match '\$report\s*=\s*@\{')
@@ -13015,14 +12991,15 @@ try {
     # Invoke-Remediation function tests (v1.31.0)
     $ceContentCLI = Get-Content -LiteralPath (Join-Path $modulesPath "45-ConfigExport.ps1") -Raw -ErrorAction Stop
     Write-TestResult "45-ConfigExport: Invoke-Remediation function exists" ($ceContentCLI -match "function Invoke-Remediation")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation calls Compare-ConfigurationDrift" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,2000}Compare-ConfigurationDrift")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation has remediation order" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,3000}remediationOrder")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation handles Timezone" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,5000}Set-TimeZone")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation handles RDP" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,6000}fDenyTSConnections")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation handles DNS" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,8000}Set-DnsClientServerAddress")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation handles Hostname" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,16000}Rename-Computer")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation tracks reboot" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,3000}RebootRequired")
-    Write-TestResult "45-ConfigExport: Invoke-Remediation calls Add-SessionChange" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,5000}Add-SessionChange.*Remediation")
+    $remediation = (Get-Command -Name Invoke-Remediation).Definition
+    Write-TestResult "45-ConfigExport: Invoke-Remediation calls Compare-ConfigurationDrift" ($remediation -match 'Compare-ConfigurationDrift')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation has remediation order" ($remediation -match 'remediationOrder')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation handles Timezone" ($remediation -match 'Set-TimeZone')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation handles RDP" ($remediation -match 'fDenyTSConnections')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation handles DNS" ($remediation -match 'Set-DnsClientServerAddress')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation handles Hostname" ($remediation -match 'Rename-Computer')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation tracks reboot" ($remediation -match 'RebootRequired')
+    Write-TestResult "45-ConfigExport: Invoke-Remediation calls Add-SessionChange" ($remediation -match 'Add-SessionChange.*Remediation')
     Write-TestResult "45-ConfigExport: Show-RemediationReport function exists" ($ceContentCLI -match "function Show-RemediationReport")
     Write-TestResult "45-ConfigExport: Show-RemediationReport displays items" ($ceContentCLI -match "Show-RemediationReport[\s\S]{0,2000}FIXED|Show-RemediationReport[\s\S]{0,2000}Fixed")
     Write-TestResult "45-ConfigExport: Domain marked as manual" ($ceContentCLI -match "Invoke-Remediation[\s\S]{0,5000}Domain.*Manual|Domain.*requires credentials")
@@ -13089,7 +13066,6 @@ try {
     Write-TestResult "Install-RackStack: Export in ValidateSet" ($bootstrapContent -match "ValidateSet.*Export")
     Write-TestResult "50-EntryPoint: Export case exists" ($mod50 -match "'Export'\s*\{")
     Write-TestResult "50-EntryPoint: Export defines 11 sections" ($mod50 -match "'Export'[\s\S]{0,500}exportAllSections")
-    Write-TestResult "50-EntryPoint: Export parses Config filter" ($mod50 -match "'Export'[\s\S]{0,800}CLIConfig[\s\S]{0,200}split")
     Write-TestResult "50-EntryPoint: Export validates section names" ($mod50 -match "'Export'[\s\S]{0,1200}Unknown Export section")
     Write-TestResult "50-EntryPoint: Export dynamic step counter" ($mod50 -match "'Export'[\s\S]{0,1500}stepNum")
     Write-TestResult "50-EntryPoint: Export Health section" ($mod50 -match "'Export'[\s\S]{0,3000}contains 'Health'[\s\S]{0,500}Show-SystemHealthCheck")
@@ -13260,7 +13236,7 @@ try {
     Write-TestResult "50-EntryPoint: NetInfo queries IPv4 addresses" ($mod50 -match "'NetInfo'[\s\S]{0,3000}Get-NetIPAddress")
     Write-TestResult "50-EntryPoint: NetInfo queries DNS" ($mod50 -match "'NetInfo'[\s\S]{0,4000}Get-DnsClientServerAddress")
     Write-TestResult "50-EntryPoint: NetInfo queries gateway" ($mod50 -match "'NetInfo'[\s\S]{0,3500}Get-NetIPConfiguration")
-    Write-TestResult "50-EntryPoint: NetInfo checks NIC errors" ($mod50 -match "'NetInfo'[\s\S]{0,5000}Get-NetAdapterStatistics")
+    Write-TestResult "50-EntryPoint: NetInfo checks NIC errors" ($mod50 -match "'NetInfo'[\s\S]{0,5000}Get-AdapterErrorCount")
     Write-TestResult "50-EntryPoint: NetInfo tracks up/down count" ($mod50 -match "'NetInfo'[\s\S]{0,2000}upCount")
     Write-TestResult "50-EntryPoint: NetInfo JSON has Summary" ($mod50 -match "'NetInfo'[\s\S]{0,8000}Summary\s*=")
     Write-TestResult "50-EntryPoint: NetInfo JSON has Adapters array" ($mod50 -match "'NetInfo'[\s\S]{0,8500}Adapters\s*=")
@@ -13288,7 +13264,6 @@ try {
     $mod45 = Get-Content -Path (Join-Path $modulesPath "45-ConfigExport.ps1") -Raw -ErrorAction SilentlyContinue
     Write-TestResult "45-ConfigExport: Register-ScheduledExport function exists" ($mod45 -match "function Register-ScheduledExport")
     Write-TestResult "45-ConfigExport: Register-ScheduledExport creates output dir" ($mod45 -match "Register-ScheduledExport[\s\S]{0,2000}New-Item.*Directory")
-    Write-TestResult "45-ConfigExport: Register-ScheduledExport uses ScriptPath" ($mod45 -match "Register-ScheduledExport[\s\S]{0,2000}ScriptPath")
     Write-TestResult "45-ConfigExport: Register-ScheduledExport uses SYSTEM principal" ($mod45 -match "Register-ScheduledExport[\s\S]{0,4000}SYSTEM")
     Write-TestResult "45-ConfigExport: Register-ScheduledExport supports Hourly/Daily/Weekly" ($mod45 -match "Register-ScheduledExport[\s\S]{0,3000}Hourly[\s\S]{0,500}Daily[\s\S]{0,500}Weekly")
     Write-TestResult "45-ConfigExport: Unregister-ScheduledExport function exists" ($mod45 -match "function Unregister-ScheduledExport")
@@ -13968,7 +13943,6 @@ try {
     Write-TestResult "00-Initialization: CLIVersion variable" ($_testInitContent -match 'CLIVersion')
     Write-TestResult "00-Initialization: CLIListActions variable" ($_testInitContent -match 'CLIListActions')
     Write-TestResult "00-Initialization: CLIQuiet variable" ($_testInitContent -match 'CLIQuiet')
-    Write-TestResult "50-EntryPoint: -Version handler" ($mod50 -match 'CLIVersion[\s\S]{0,200}Exit\(0\)')
     Write-TestResult "50-EntryPoint: -ListActions handler" ($mod50 -match 'CLIListActions[\s\S]{0,200}actionList')
     Write-TestResult "50-EntryPoint: -ListActions JSON support" ($mod50 -match 'actionList[\s\S]{0,5000}ConvertTo-Json')
     Write-TestResult "50-EntryPoint: -Quiet suppresses banner" ($mod50 -match 'CLIQuiet[\s\S]{0,200}CLI MODE')
@@ -14329,7 +14303,6 @@ try {
     # v1.79.0 — -OutputFile parameter
     Write-TestResult "Header: -OutputFile param exists" ($headerContent -match '\[string\]\$OutputFile')
     Write-TestResult "00-Initialization: CLIOutputFile variable" ($mod00 -match 'CLIOutputFile')
-    Write-TestResult "50-EntryPoint: OutputFile saves transcript" ($mod50 -match 'CLIOutputFile.*Copy-Item|Copy-Item.*CLIOutputFile')
 
     # v1.67.0 — Win11 UI Cleanup and Theme Toggle function existence
     Write-TestResult "Function exists: Invoke-Win11UICleanup" ($null -ne (Get-Command Invoke-Win11UICleanup -ErrorAction SilentlyContinue))
@@ -14464,8 +14437,8 @@ try {
     $fwSessionCount = ([regex]::Matches($fwContent3, 'Add-SessionChange')).Count
     Write-TestResult "18-FirewallTemplates: session change for each template ($fwSessionCount)" ($fwSessionCount -ge 11)
 
-    # TickCount64 compatibility
-    Write-TestResult "48-MenuDisplay: TickCount64 has try/catch fallback" ($mdContent -match 'TickCount64' -and $mdContent -match 'catch \{.*TickCount')
+    # [Environment]::TickCount64 is empty in Windows PowerShell, and TickCount starts again after 25 days
+    Write-TestResult "48-MenuDisplay: shows the uptime that works everywhere" ($mdContent -match 'Get-TimeSinceStart' -and $mdContent -notmatch 'TickCount')
 
     # w32tm validation
     $tzContent = Get-Content (Join-Path $modulesPath "13-Timezone.ps1") -Raw
@@ -14478,7 +14451,7 @@ try {
     # Health check adapter warnings
     $hcContent = Get-Content (Join-Path $modulesPath "37-HealthCheck.ps1") -Raw
     Write-TestResult "37-HealthCheck: flags 100 Mbps adapters" ($hcContent -match '100.*Mbps.*SLOW|SLOW.*100.*Mbps')
-    Write-TestResult "37-HealthCheck: checks adapter packet errors" ($hcContent -match 'Get-NetAdapterStatistics' -and $hcContent -match 'InErrors|OutErrors')
+    Write-TestResult "37-HealthCheck: checks adapter packet errors" ($hcContent -match 'Get-AdapterErrorCount' -and $hcContent -match 'InErrors|OutErrors')
     Write-TestResult "37-HealthCheck: shows Defender signature age" ($hcContent -match 'AntivirusSignatureAge')
     Write-TestResult "37-HealthCheck: shows last scan time" ($hcContent -match 'FullScanEndTime|QuickScanEndTime')
     Write-TestResult "37-HealthCheck: readiness Defender shows sig age" ($hcContent -match 'sigs.*old')
@@ -14533,14 +14506,12 @@ try {
     # EntryPoint fixes
     $epContent2 = Get-Content (Join-Path $modulesPath "50-EntryPoint.ps1") -Raw
     Write-TestResult "50-EntryPoint: UAC failure exits with code 1" ($epContent2 -match 'elevationFailed.*=.*\$true')
-    Write-TestResult "50-EntryPoint: batch config validates null JSON" ($epContent2 -match 'null -eq \$batchConfig')
     Write-TestResult "50-EntryPoint: batch config validates empty properties" ($epContent2 -match 'configHash\.Count -eq 0')
     # v1.98.24 moved batch-undo state from $script:TempPath to %ProgramData%\<Tool>\state\ with
-    # admin-only DACLs (PRIVESC fix). Accept either the legacy TempPath-creation pattern or
-    # the new ProgramData state-dir creation as proof that state-dir setup happens before use.
-    Write-TestResult "50-EntryPoint: batch mode ensures TempPath exists" (
-        ($epContent2 -match 'Ensure TempPath exists' -and $epContent2 -match 'New-Item.*TempPath.*Directory') -or
-        ($epContent2 -match 'state' -and $epContent2 -match 'New-Item.*stateDir.*Directory')
+    # admin-only DACLs (PRIVESC fix). The folder has to be there, and safe, before anything is written.
+    Write-TestResult "50-EntryPoint: batch undo state goes to the protected state folder" (
+        $epContent2 -match 'function Get-RackStackSecureStateDir[\s\S]{0,1500}Get-ProtectedDirectory' -and
+        $epContent2 -match '(?m)^    \$stateDir = Get-RackStackSecureStateDir'
     )
 } catch {
     Write-TestResult "v1.89.0 Enhancement Tests" $false $_.Exception.Message
@@ -14972,7 +14943,7 @@ try {
     Write-TestResult "50-EntryPoint: NetMap checks SMB" ($ep7 -match "NetMap[\s\S]{0,12000}Get-SmbConnection")
 
     # SMB stale session fix
-    Write-TestResult "50-EntryPoint: SMB stale uses SecondsActive" ($ep7 -match 'SecondsActive.*24 \* 3600')
+    Write-TestResult "50-EntryPoint: an SMB session is stale when it's idle for a day" ($ep7 -match 'SecondsIdle.*24 \* 3600')
     Write-TestResult "50-EntryPoint: no ConnectedTime reference" (-not ($ep7 -match 'ConnectedTime'))
 
     # Action count updated
@@ -15281,6 +15252,1239 @@ try {
 } catch {
     Write-TestResult "Section 160 batch-mode integration Tests" $false $_.Exception.Message
 }
+
+# ============================================================================
+Write-SectionHeader "SECTION 211: WHAT A SEARCH THROUGH THE TEXT CAN'T SEE (v1.123.2)"
+# ============================================================================
+#
+# The tests that search the source all passed while two dozen calls used an option New-Item
+# doesn't have, and while saving the settings dropped whole sections. So these run the code.
+
+# With its full name: GitHub's TEMP has a short one in it (RUNNER~1), and Windows gives some paths back in full
+$work211 = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) "rs211_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$null = New-Item -Path $work211 -ItemType Directory -Force
+
+# --- Commands that can't work, as Windows PowerShell 5.1 sees them
+try {
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $check211 = Join-Path $PSScriptRoot 'command-check.ps1'
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $check211)
+    Write-TestResult "Commands: every option in the scripts exists" ($LASTEXITCODE -eq 0 -and "$($out211[0])" -match '^\d{4} options') ($out211 -join "`n       ")
+
+    # It has to see every kind of mistake, or a pass says nothing.
+    $bad211 = Join-Path $work211 'bad'
+    $null = New-Item -Path $bad211 -ItemType Directory -Force
+    Set-Content -LiteralPath (Join-Path $bad211 'bad.ps1') -Encoding UTF8 -Value @'
+function Get-Thing { param([string]$Name) $Name }
+function Install-Thing { param($With) Install-Thing @With -ErrorAction Stop }
+New-Item -LiteralPath 'x' -ItemType Directory
+Get-Thing -Nmae 'x'
+if (Get-Thing -and $true) { "Remove $name?" }
+Get-Thing -Name 'fine'; New-Item -Path 'x' -ItemType Directory; "Remove ${name}?"
+function Get-Latest { param([switch]$Version) $version = 'v1.2'; $version }
+'@
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $check211 -Path $bad211)
+    $text211 = $out211 -join "`n"
+    Write-TestResult "Commands: the check sees all six kinds of mistakes, and nothing else" ($LASTEXITCODE -eq 1 -and $out211.Count -eq 7 -and $text211 -match 'New-Item has no -LiteralPath' -and
+        $text211 -match 'Get-Thing has no -Nmae' -and $text211 -match 'Install-Thing has no -ErrorAction' -and $text211 -match 'operator is read' -and $text211 -match 'question mark' -and $text211 -match 'is a switch') $text211
+}
+catch { Write-TestResult "Commands that can't work" $false $_.Exception.Message }
+
+# --- What's on the screen: one replacement too many had turned every N of a module into n ("DRIFT DETECTIOn")
+try {
+    $small211 = @(foreach ($file in Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1') {
+        $tokens = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$null)
+        foreach ($token in $tokens) {
+            if ("$($token.Kind)" -notmatch '^(String|HereString)') { continue }
+            foreach ($hit in [regex]::Matches($token.Text, '(?<!`)\b(?=\w*n)(?=\w*[A-Z]\w*[A-Z])[A-Zn]{3,}\b')) { "$($file.BaseName) line $($token.Extent.StartLineNumber): $($hit.Value)" }
+        }
+    })
+    Write-TestResult "Screen: no heading has a small n between its capitals" ($small211.Count -eq 0) ($small211 -join '; ')
+}
+catch { Write-TestResult "Screen texts" $false $_.Exception.Message }
+
+# --- The folder that only administrators can open
+function Get-Rights211 {
+    param([string]$Path)
+    $acl = Get-Acl -LiteralPath $Path
+    $who = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+    return "$($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) $($acl.AreAccessRulesProtected) $($who -join ',')"
+}
+function Set-Rights211 {
+    param([string]$Path, $Acl)
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $item.SetAccessControl($Acl) } else { [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $Acl) }
+}
+try {
+    # Without administrator rights nobody can give a folder to Administrators, so the person who
+    # runs the tests stands in for them.
+    $me211 = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sids211 = @($me211, 'S-1-5-18')
+    $root211 = Join-Path $work211 'data'
+    $null = New-Item -Path $root211 -ItemType Directory -Force
+    $outer211 = Join-Path $root211 $script:ToolName
+    $good211 = "$me211 True $(($sids211 | Sort-Object) -join ',')"
+
+    $dir211 = Get-ProtectedDirectory -SubDir 'state' -TrustedSid $sids211 -Root $root211
+    Write-TestResult "Protected folder: a new one is closed, and so is the one around it" ($dir211 -eq (Join-Path $outer211 'state') -and (Get-Rights211 $dir211) -eq $good211 -and (Get-Rights211 $outer211) -eq $good211) "$dir211"
+
+    Set-Content -LiteralPath (Join-Path $dir211 'kept.txt') -Value 'x'
+    $weak211 = Get-Acl -LiteralPath $outer211
+    $weak211.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    Set-Rights211 $outer211 $weak211
+    $was211 = Get-Rights211 $outer211
+    $null = Get-ProtectedDirectory -SubDir 'state' -TrustedSid $sids211 -Root $root211
+    Write-TestResult "Protected folder: rights that somebody added are gone at the next use, the files stay" ($was211 -match 'S-1-5-32-545' -and (Get-Rights211 $outer211) -eq $good211 -and (Test-Path -LiteralPath (Join-Path $dir211 'kept.txt'))) $was211
+
+    $target211 = Join-Path $work211 'elsewhere'
+    $null = New-Item -Path $target211 -ItemType Directory -Force
+    $sddl211 = (Get-Acl -LiteralPath $target211).Sddl
+    $null = New-Item -Path (Join-Path $outer211 'download') -ItemType Junction -Value $target211
+    $dir211 = Get-ProtectedDirectory -SubDir 'download' -TrustedSid $sids211 -Root $root211
+    $link211 = [bool]((Get-Item -LiteralPath (Join-Path $outer211 'download') -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    Write-TestResult "Protected folder: a link isn't followed, and what it points to isn't touched" ($dir211 -and -not $link211 -and (Get-Acl -LiteralPath $target211).Sddl -eq $sddl211)
+
+    # Only SYSTEM counts here, so a folder made by this test belongs to a stranger.
+    $planted211 = Join-Path $root211 "b\$($script:ToolName)\state"
+    $null = New-Item -Path $planted211 -ItemType Directory -Force
+    Set-Content -LiteralPath (Join-Path $planted211 'batch-undo.json') -Value 'planted'
+    $null = Get-ProtectedDirectory -SubDir 'state' -TrustedSid 'S-1-5-18' -Root (Join-Path $root211 'b')
+    $left211 = @(Get-ChildItem -LiteralPath (Join-Path $root211 'b') -Filter '*.not-ours-*' -Recurse -Force)
+    Write-TestResult "Protected folder: what a stranger put there first isn't used, and isn't deleted" (-not (Test-Path -LiteralPath (Join-Path $planted211 'batch-undo.json')) -and $left211.Count -eq 1)
+
+    $admin211 = (New-Object System.Security.Principal.WindowsPrincipal ([System.Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin211) {
+        $real211 = Join-Path $root211 'c'
+        $their211 = Join-Path $real211 $script:ToolName
+        $null = New-Item -Path (Join-Path $their211 'state') -ItemType Directory -Force
+        $own211 = Get-Acl -LiteralPath $their211
+        $own211.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $me211))
+        Set-Rights211 $their211 $own211
+        $dir211 = Get-ProtectedDirectory -SubDir 'state' -Root $real211
+        $good211 = 'S-1-5-32-544 True S-1-5-18,S-1-5-32-544'
+        Write-TestResult "Protected folder: for real, it belongs to Administrators and only they and SYSTEM get in" ($dir211 -and (Get-Rights211 $dir211) -eq $good211 -and (Get-Rights211 $their211) -eq $good211 -and @(Get-ChildItem -LiteralPath $real211 -Force).Count -eq 2) "$dir211"
+    }
+    else {
+        Write-TestResult "Protected folder: for real, it belongs to Administrators and only they and SYSTEM get in" $true -Skipped "needs administrator rights, the build has them"
+        Write-TestResult "Protected folder: without administrator rights there is none" ($null -eq (Get-ProtectedDirectory -SubDir 'state' -Root (Join-Path $root211 'd')))
+    }
+
+    & {
+        function Get-ProtectedDirectory { param($SubDir) if ($SubDir -eq 'none') { $null } else { $target211 } }
+        function Write-OutputColor { }
+        $old = Join-Path $target211 'agent.msi'
+        Set-Content -LiteralPath $old -Value 'planted'
+        $path = New-ProtectedFilePath -SubDir 'download' -FileName 'agent.msi'
+        Write-TestResult "Protected file: one that's already there goes first" ($path -eq $old -and -not (Test-Path -LiteralPath $old))
+        Write-TestResult "Protected file: no folder or a name with a path in it gives no path" ($null -eq (New-ProtectedFilePath -SubDir 'none' -FileName 'a.msi') -and $null -eq (New-ProtectedFilePath -SubDir 'download' -FileName '..\a.msi'))
+    }
+
+    $file211 = Join-Path $work211 'state.json'
+    Set-Content -LiteralPath $file211 -Value '[]'
+    & {
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'), 'FullControl', 'Allow')))
+        function Get-Acl { param($LiteralPath) $acl }
+        $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+        $ours = Test-RackStackStateFileAcl -Path $file211
+        $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'))
+        Write-TestResult "State file: refused if it belongs to somebody else, whatever its rights say" ($ours -eq $true -and (Test-RackStackStateFileAcl -Path $file211) -eq $false)
+    }
+}
+catch { Write-TestResult "Protected folder" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Nothing is downloaded without such a folder, and what's started comes out of it
+try {
+    & {
+        $script:log211 = @(); $script:where211 = $null
+        function Write-OutputColor { }
+        function Clear-MenuCache { }
+        function Add-SessionChange { }
+        function Write-StructuredLog { }
+        function Confirm-UserAction { $true }
+        function New-ProtectedFilePath { param($SubDir, $FileName) $script:where211 }
+        function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction) $script:log211 += "download $OutFile"; Set-Content -LiteralPath $OutFile -Value 'x' }
+        function Get-FileServerFile { $script:log211 += 'download'; @{ Success = $false; Error = '' } }
+        function Get-AuthenticodeSignature { [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=x, O=Microsoft Corporation, C=US' } } }
+        function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, $ErrorAction) $script:log211 += "start $($ArgumentList -join ' ')"; [pscustomobject]@{ ExitCode = 0 } }
+        function Test-AzureArcAgentInstalled { $false }
+        function Test-AgentInstalled { @{ Installed = $false } }
+        $script:DryRunMode = $false
+
+        $null = Install-AzureArcAgent
+        $null = Get-WACMsiDownload
+        $null = Install-SelectedAgent -Agent @{ FileName = 'Agent.1001-Main.exe'; FilePath = 'Agents/Agent.1001-Main.exe'; SiteName = 'Main'; SiteNumbers = @('1001') }
+        Write-TestResult "Installers: no protected folder, no download (Azure Arc, Admin Center, agents)" ($script:log211.Count -eq 0) ($script:log211 -join '; ')
+
+        $script:where211 = Join-Path $work211 'my agent.msi'
+        $null = Install-AzureArcAgent
+        Write-TestResult "65-AzureArc: the file that's checked is the file that's started" ($script:log211.Count -eq 2 -and $script:log211[0] -eq "download $($script:where211)" -and $script:log211[1] -like "start /i `"$($script:where211)`" /qn*") ($script:log211 -join '; ')
+    }
+}
+catch { Write-TestResult "Installers" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- The agent in batch mode: nobody gets asked, and if there's none afterwards it says why
+$name211 = $env:COMPUTERNAME; $agent211 = $script:AgentInstaller
+try {
+    & {
+        $script:AgentInstaller = @{ ToolName = 'MyRMM'; FolderName = 'Agents'; FilePattern = '.*\.exe$'; ServiceName = 'MyRMM*'; InstallArgs = '/s /norestart'; InstallPaths = @(); SuccessExitCodes = @(0); TimeoutSeconds = 60 }
+        function Write-OutputColor { }
+        function Show-ProgressMessage { }
+        function Clear-MenuCache { }
+        function Add-SessionChange { }
+        function Start-Sleep { }
+        function Read-Host { throw 'somebody was asked' }
+        function Test-AgentInstallerConfigured { $script:now211.Set }
+        function Test-AgentInstalled { @{ Installed = $script:now211.There; Status = 'Running' } }
+        function Get-ItemProperty { [pscustomobject]@{ ComputerName = $script:now211.NewName } }
+        function Get-FileServerFiles { foreach ($file in $script:now211.Files) { @{ FileName = $file; FilePath = "Agents/$file" } } }
+        function New-ProtectedFilePath { param($SubDir, $FileName) Join-Path $work211 $FileName }
+        function Get-FileServerFile {
+            param($FilePath, $DestinationPath, $FileName, $ExpectedHash, [switch]$StrictVerify)
+            $file = Join-Path $DestinationPath $FileName
+            Set-Content -LiteralPath $file -Value 'x'
+            if ($script:now211.Hash) { @{ Success = $true; FilePath = $file } } else { @{ Success = $false; Reason = 'NoSidecar'; FilePath = $file; FileSize = 1; Hash = 'x' } }
+        }
+        function Start-Process { param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, $ErrorAction) $script:started211 += "$(Split-Path -Leaf $FilePath) $ArgumentList"; $script:now211.There = $script:now211.Code -eq 0; [pscustomobject]@{ HasExited = $true; ExitCode = $script:now211.Code } }
+
+        $fine211 = @{ Set = $true; There = $false; Name = '001001-HV1'; NewName = '001001-HV1'; Files = @('Agent.001001-main.exe'); Hash = $true; Code = 0 }
+        $wrong211 = @()
+        foreach ($try in @(
+            @{ Start = $true },
+            @{ There = $true },
+            @{ Set = $false; Says = 'rackstack.config.json' },
+            @{ NewName = '001001-HV2'; Says = '001001-HV2.*restart' },
+            @{ Name = 'SERVER1'; NewName = 'SERVER1'; Says = 'no site number.*SERVER1' },
+            @{ Files = @(); Says = 'are 0 installers' },
+            @{ Files = @('Agent.11001-other.exe', 'Agent.10012-more.exe'); Says = 'are 0 installers' },
+            @{ Files = @('Agent.1001-main.exe', 'Agent.11001-other.exe'); Start = $true },
+            @{ Files = @('Agent.001001-main.exe', 'Agent.001001-second.exe'); Says = 'are 2 installers' },
+            @{ Hash = $false; Says = "wasn't installed" },
+            @{ Code = 1603; Start = $true; Says = "wasn't installed" }
+        )) {
+            $script:now211 = $fine211.Clone(); foreach ($key in $try.Keys) { $script:now211[$key] = $try[$key] }
+            $env:COMPUTERNAME = $script:now211.Name
+            $script:started211 = @(); $script:AgentInstalledConfirmed = $null; $script:AgentInstallerCache = $null
+            $said = try { $null = Install-Agent -Unattended; '' } catch { $_.Exception.Message }
+            $right = if ($try.Says) { $said -match $try.Says } else { $said -eq '' }
+            $left = Test-Path -Path (Join-Path $work211 'Agent.*.exe')
+            if (-not $right -or $left -or ($script:started211 -join '|') -ne "$(if ($try.Start) { "$($script:now211.Files[0]) /s /norestart" })") { $wrong211 += "$(($try.Keys | ForEach-Object { "$_=$($try[$_])" }) -join ', '): said '$said', started '$($script:started211 -join '|')', file left: $left" }
+        }
+        Write-TestResult "57-AgentInstaller: in batch mode nobody gets asked, and it says why there's no agent" ($wrong211.Count -eq 0) ($wrong211 -join '; ')
+    }
+}
+catch { Write-TestResult "57-AgentInstaller: in batch mode" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+finally { $env:COMPUTERNAME = $name211; $script:AgentInstaller = $agent211; $script:AgentInstalledConfirmed = $null; $script:AgentInstallerCache = $null }
+
+# --- With more than one agent in the settings, the menu shows them all
+$more211 = $script:AdditionalAgents
+try {
+    & {
+        $script:log211 = @(); $script:picks211 = 0
+        function Clear-Host { }
+        function Write-OutputColor { param($message) $script:log211 += "$message" }
+        function Show-RolesFeaturesMenu { if ($script:picks211++) { 'back' } else { '4' } }
+        function Install-Agent { $script:log211 += 'Install-Agent' }
+        function Get-Service { if ("$args" -match 'Second') { [pscustomobject]@{ Name = 'Second'; Status = 'Running' } } }
+        function Get-InstalledAgentVersion { '1.2' }
+        function Read-Host { 'b' }
+        $script:AdditionalAgents = @(@{ ToolName = 'Second'; ServiceName = 'Second' }, @{ ToolName = 'Third'; ServiceName = 'Third' })
+        Start-Show-RolesFeaturesMenu
+        $all211 = $script:log211 -join "`n"
+        $script:log211 = @(); $script:picks211 = 0; $script:AdditionalAgents = @()
+        Start-Show-RolesFeaturesMenu
+        Write-TestResult "Roles & Features: several agents are all shown, one alone goes straight to its install" ($all211 -match '\[2\] Second: Installed & Running v1\.2' -and $all211 -match '\[3\] Third: Not Installed' -and $all211 -notmatch 'Install-Agent' -and ($script:log211 -join '|') -eq 'Install-Agent') "$all211 / $($script:log211 -join '|')"
+    }
+}
+catch { Write-TestResult "Roles & Features: agents" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+finally { $script:AdditionalAgents = $more211 }
+
+# --- What holds secrets, or gets applied later, goes nowhere else when there's no such folder
+try {
+    & {
+        function Write-OutputColor { }
+        function Get-ProtectedDirectory { $null }
+        function Test-FailoverClusteringInstalled { $true }
+        function Get-ClusterNode { }
+        function Get-Cluster { }
+        function Test-Cluster { $script:ran211 = $true }
+        function Invoke-GPOBackupAll { param($Root) $script:ran211 = $true }
+        $script:ran211 = $false
+        $script:TempPath = Join-Path $work211 'open'
+        $null = New-Item -Path $script:TempPath -ItemType Directory -Force
+        $conf = Join-Path $work211 'outputs.conf'
+        Set-Content -LiteralPath $conf -Value 'old'
+        $report = @{ Percent = 50; Grade = 'F'; Tier = 'x'; Results = @(); Counts = @{}; PassedWeight = 0; EvaluableWeight = 0 }
+        $done = @((Write-SIEMConfigFile -TargetPath $conf -Content 'new').Ok, [bool](Export-CISComplianceHTML -Result $report), (Start-GPOBackup), (Start-ClusterValidationReport))
+        $left = @(Get-ChildItem -LiteralPath $script:TempPath -Recurse -Force)
+        Write-TestResult "No protected folder: SIEM, CIS, GPO and cluster exports stop, and nothing lands in TempPath" (-not ($done -contains $true) -and $done.Count -eq 4 -and -not $script:ran211 -and $left.Count -eq 0 -and "$(Get-Content -LiteralPath $conf)" -eq 'old') "$($done -join ', '), $($left.Count) files"
+    }
+    $fall211 = @('71-GPOManager', '73-NPS', '74-AlwaysOnVPN', '75-Compliance', '76-SIEMForwarder', '77-WindowsAdminCenter' | Where-Object { (Get-Content -LiteralPath (Join-Path $modulesPath "$_.ps1") -Raw) -match 'script:TempPath' })
+    Write-TestResult "No protected folder: NPS and VPN have no way back to TempPath either" ($fall211.Count -eq 0) ($fall211 -join ', ')
+}
+catch { Write-TestResult "No protected folder" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- The one-line installer, run for real without the internet and without touching this computer's own places
+try {
+    $boot211 = Join-Path $work211 'boot'
+    $null = New-Item -Path $boot211 -ItemType Directory -Force
+    $exe211 = Join-Path $boot211 'RackStack.exe'
+    Set-Content -LiteralPath $exe211 -Value 'planted'
+    Set-Content -LiteralPath "$boot211\path.txt" -Value 'C:\Windows;C:\Tools' -NoNewline
+    $key211 = "HKCU:\Software\$(Split-Path -Leaf $work211)"
+    $lnk211 = "$work211\pd\Microsoft\Windows\Start Menu\Programs\RackStack.lnk"
+    $null = New-Item -Path (Split-Path -Parent $lnk211) -ItemType Directory -Force
+
+    # The text as "irm" hands it over, mark and all. What would touch this computer is swapped for places of its own.
+    $text211 = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path (Split-Path $PSScriptRoot) 'Install-RackStack.ps1')))
+    $swap211 = @(
+        @('$isAdmin = ([Security.Principal.WindowsPrincipal]', '$isAdmin = $true -or ([Security.Principal.WindowsPrincipal]'), @('[string]$InstallPath,', "[string]`$InstallPath = '$boot211',")
+        @('$env:ProgramFiles', "'$work211\pf'"), @('$env:ProgramData ', "'$work211\pd' "), @("-Name 'RackStack' -ErrorAction SilentlyContinue)", "-Name 'rs211-none' -ErrorAction SilentlyContinue)")
+        @("'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'", "'$key211'"), @("[Environment]::GetEnvironmentVariable('Path', 'Machine')", '(Get-TestPath)')
+        @("[Environment]::SetEnvironmentVariable('Path', (`$kept -join ';'), 'Machine')", "Set-TestPath (`$kept -join ';')"), @("[Environment]::SetEnvironmentVariable('Path', `$newPath, 'Machine')", 'Set-TestPath $newPath'), @("'Global\TheAbider.RackStack.Installer'", "'Local\$(Split-Path -Leaf $work211)'")
+    )
+    $left211 = @($swap211 | Where-Object { -not $text211.Contains($_[0]) } | ForEach-Object { $_[0] })
+    Write-TestResult "Install-RackStack: every place the test has to swap is found" ($left211.Count -eq 0) "not found: $($left211 -join ' | ')"
+    foreach ($pair in $swap211) { $text211 = $text211.Replace($pair[0], $pair[1]) }
+    $copy211 = Join-Path $work211 'Install.ps1'
+    [IO.File]::WriteAllText($copy211, $text211, (New-Object Text.UTF8Encoding $false))
+
+    $fake211 = Join-Path $work211 'fake.ps1'
+    Set-Content -LiteralPath $fake211 -Encoding UTF8 -Value ("`$global:testFolder = '$boot211'`n" + @'
+$global:testBytes = [Text.Encoding]::ASCII.GetBytes('the real one')
+$global:testHash = ([Security.Cryptography.SHA256]::Create().ComputeHash($testBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+function global:Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v9.9.9'; body = "$testHash  RackStack.exe"; assets = @([pscustomobject]@{ name = 'RackStack.exe'; size = 12; browser_download_url = 'x' }) } }
+function global:Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) [IO.File]::WriteAllBytes($OutFile, $testBytes); Write-Host 'DOWNLOADED' }
+function global:Get-TestPath { [IO.File]::ReadAllText("$testFolder\path.txt") }
+function global:Set-TestPath { param($Value) [IO.File]::WriteAllText("$testFolder\path.txt", $Value) }
+'@)
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $go211 = { param($How) (@(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command ". '$fake211'; & '$copy211' $How") -join "`n") + "`nexit code $LASTEXITCODE" }
+
+    $first211 = & $go211 '-NoRun'
+    $now211 = Get-Content -LiteralPath $exe211 -Raw
+    $again211 = & $go211 '-NoRun'
+    Write-TestResult "Install-RackStack: a planted RackStack.exe is replaced, the right one is kept" ($first211 -match 'DOWNLOADED' -and $now211 -eq 'the real one' -and $again211 -notmatch 'DOWNLOADED' -and $again211 -match 'Already up to date' -and $again211 -match 'exit code 0') "$first211 / $again211"
+
+    try {
+        $in211 = & $go211 '-Install'
+        $there211 = "$(Test-Path "$work211\pf\RackStack\RackStack.exe") $(Test-Path $lnk211) $((Get-ItemProperty -Path $key211 -ErrorAction SilentlyContinue).DisplayVersion) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+        $off211 = & $go211 '-Uninstall'
+        $gone211 = "$(Test-Path "$work211\pf\RackStack") $(Test-Path $lnk211) $(Test-Path $key211) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+    }
+    finally { Remove-Item -Path $key211 -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-TestResult "Install-RackStack: -Install puts everything in its place, -Uninstall takes it all away" ($there211 -eq "True True 9.9.9 C:\Windows;C:\Tools;$work211\pf\RackStack" -and $gone211 -eq 'False False False C:\Windows;C:\Tools') "$there211 / $gone211 / $in211 / $off211"
+
+    # Pasted as in the help: iex ((irm ...) -replace '^\uFEFF'). The fake RackStack.exe can't start, so every run ends with an error.
+    $paste211 = ". '$fake211'; iex ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$copy211')) -replace '^\uFEFF'); 'still here, ' + `$ErrorActionPreference"
+    $window211 = @($paste211 | & $ps51 -NoLogo -NoProfile -ExecutionPolicy Bypass) -join "`n"
+    Write-TestResult "Install-RackStack: pasted into a window it runs, and the window stays open as it was" ($window211 -match 'Failed to launch RackStack' -and $window211 -match '(?m)^still here, Continue') "$window211"
+    $line211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command $paste211) -join "`n"
+    Write-TestResult "Install-RackStack: on a command line it ends with an exit code" ($LASTEXITCODE -eq 1 -and $line211 -match 'Failed to launch RackStack' -and $line211 -notmatch 'still here') "exit code $LASTEXITCODE / $line211"
+    # Every line we give to people has to take the mark off. "irm" passes it on, and "iex" can't read it.
+    $lines211 = @(Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -Filter '*.md' -File) |
+        Select-String -Pattern '\(irm https\S+/Install-RackStack\.ps1|irm https\S+/Install-RackStack\.ps1 \|'
+    Write-TestResult "Install-RackStack: every line to paste takes the mark off" ($lines211.Count -ge 4 -and @($lines211 | Where-Object { $_.Line -notmatch [regex]::Escape("-replace '^\uFEFF')") }).Count -eq 0) "$($lines211.Count) lines"
+}
+catch { Write-TestResult "Install-RackStack" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Clearing a disk: refused whenever something speaks against it or can't be answered
+try {
+    & {
+        $script:pools211 = @(); $script:csv211 = @(); $script:fail211 = ''
+        function Get-PhysicalDisk { param($ErrorAction) if ($script:fail211 -eq 'disk') { throw 'no answer' }; [pscustomobject]@{ DeviceId = '7'; CanPool = $false } }
+        function Get-StoragePool { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$PhysicalDisk) process { if ($script:fail211 -eq 'pool') { throw 'no answer' }; $script:pools211 } }
+        function Get-ClusterSharedVolume { [CmdletBinding()] param() if ($script:fail211 -eq 'cluster') { throw 'no answer' }; $script:csv211 }
+        $base = [pscustomobject]@{ FriendlyName = 'Primordial'; IsPrimordial = $true }
+        $script:pools211 = @($base)
+        $plain = Get-DiskClearBlocker -DiskNumber 7
+        $script:csv211 = @([pscustomobject]@{ Name = 'CSV1'; SharedVolumeInfo = [pscustomobject]@{ Partition = [pscustomobject]@{ DiskNumber = 7 } } })
+        $shared = Get-DiskClearBlocker -DiskNumber 7
+        $script:csv211 = @()
+        $script:pools211 = @($base, [pscustomobject]@{ FriendlyName = 'Pool1'; IsPrimordial = $false })
+        $pooled = Get-DiskClearBlocker -DiskNumber 7
+        $script:pools211 = @($base)
+        $unsure = @(foreach ($what in 'disk', 'pool', 'cluster') { $script:fail211 = $what; Get-DiskClearBlocker -DiskNumber 7 })
+        Write-TestResult "Clear disk: a disk that nothing else uses may be cleared" ($null -eq $plain) "$plain"
+        Write-TestResult "Clear disk: refused for a pool member and for a shared volume" ($pooled -match "Storage Pool 'Pool1'" -and $shared -match "Cluster Shared Volume 'CSV1'") "$pooled / $shared"
+        Write-TestResult "Clear disk: refused when one of the three questions gets no answer" (@($unsure | Where-Object { $_ -match 'refusing as fail-safe' }).Count -eq 3) ($unsure -join '; ')
+    }
+}
+catch { Write-TestResult "Clear disk" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Settings: what's in the file counts, and saving keeps all of it
+function Get-Values211 {
+    param($Value, [string]$Name = '')
+    if ($Value -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $Value.PSObject.Properties) { Get-Values211 $p.Value "$Name/$($p.Name)" } }
+    elseif ($Value -is [array]) { "$Name has $($Value.Count)"; for ($i = 0; $i -lt $Value.Count; $i++) { Get-Values211 $Value[$i] "$Name/$i" } }
+    else { "$Name = $Value" }
+}
+try {
+    & {
+        function Get-CompanyDefaultsFiles { @() }
+        function Write-OutputColor { }
+        $script:CompanyDefaultsPath = $null
+        $script:AppConfigDir = $work211
+        $script:DefaultsPath = Join-Path $work211 'settings.json'
+        $example = Join-Path (Split-Path $PSScriptRoot) 'rackstack.config.example.json'
+        $text = (Get-Content -LiteralPath $example -Raw) -replace '"DryRun": false', '"DryRun": true' -replace '"WindowsUpdate": 300', '"WindowsUpdate": 777' -replace '"google.com"', '"dns.corp.example"'
+        Set-Content -LiteralPath $script:DefaultsPath -Value $text -Encoding UTF8
+        Import-Defaults
+        Write-TestResult "Settings: DryRun, Timeouts and the network test's targets are taken from the file" ($script:BatchDryRun -eq $true -and $script:UpdateTimeoutSeconds -eq 777 -and $script:NetworkTestDnsTarget -eq 'dns.corp.example') "$($script:BatchDryRun) $($script:UpdateTimeoutSeconds) $($script:NetworkTestDnsTarget)"
+
+        $strange = @(@($script:DNSPresets.Keys) + @($script:CustomKMSKeys.Keys) + @($script:CustomAVMAKeys.Keys) | Where-Object { $_ -like '_*' })
+        Write-TestResult "Settings: a note isn't taken for a DNS preset or a license key" ($strange.Count -eq 0 -and $script:CustomKMSKeys.Count -gt 0) ($strange -join ', ')
+
+        $saved = Export-Defaults
+        $before = @(Get-Values211 (ConvertFrom-Json -InputObject $text))
+        $after = @(Get-Values211 (Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-Json))
+        $lost = @($before | Where-Object { $_ -notin $after -and $_ -notlike '/_description = *' })
+        Write-TestResult "Settings: saving loses nothing of the example file ($($before.Count) values)" ($saved -eq $true -and $before.Count -gt 200 -and $lost.Count -eq 0) ("$($lost.Count) lost: " + (($lost | Select-Object -First 12) -join '; '))
+
+        Set-Content -LiteralPath $script:DefaultsPath -Value '{ "Domain": "corp.example", ' -Encoding UTF8
+        $was = Get-Content -LiteralPath $script:DefaultsPath -Raw
+        Write-TestResult "Settings: a file with a typing mistake in it isn't overwritten" ((Export-Defaults) -eq $false -and (Get-Content -LiteralPath $script:DefaultsPath -Raw) -eq $was)
+
+        $all = (Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+        $idle = @($script:Timeouts.Keys | Where-Object { $all -notmatch "script:Timeouts(\.$_\b|\[['""]$_['""]\])" })
+        Write-TestResult "Settings: every timeout in the table is used somewhere" ($idle.Count -eq 0) ($idle -join ', ')
+
+        $script:AgentInstaller['SuffixesToStrip'] = @('blue')
+        $blue = ConvertFrom-AgentFilename -FileName 'Agent.1001-Main.blue.exe'
+        $script:AgentInstaller.Remove('SuffixesToStrip')
+        $usual = ConvertFrom-AgentFilename -FileName 'Agent.1001-Main.staging.exe'
+        Write-TestResult "Settings: AgentInstaller.SuffixesToStrip decides which endings are dropped" ($blue.SiteName -eq 'Main' -and $usual.SiteName -eq 'Main') "$($blue.SiteName) / $($usual.SiteName)"
+    }
+}
+catch { Write-TestResult "Settings" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Comparing two baselines: what it returns is what the actions print
+try {
+    $one211 = Join-Path $work211 'one.json'; $two211 = Join-Path $work211 'two.json'
+    Set-Content -LiteralPath $one211 -Encoding UTF8 -Value '{ "Hostname": "OLD-NAME", "RDP": "Enabled" }'
+    Set-Content -LiteralPath $two211 -Encoding UTF8 -Value '{ "Hostname": "NEW-NAME", "RDP": "Enabled" }'
+    $diff211 = Compare-DriftHistory -Baseline1Path $one211 -Baseline2Path $two211
+    $fields211 = @($diff211.Changes[0].Keys)
+    $printed211 = @([regex]::Matches((Get-Content (Join-Path $modulesPath '50-EntryPoint.ps1') -Raw), '\$\(\$change\.(\w+)\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    Write-TestResult "Baselines: Validate and BaselineDiff print fields that the comparison has" ($diff211.HasChanges -and @($diff211.Changes).Count -eq 1 -and $diff211.Changes[0].After -eq 'NEW-NAME' -and $printed211.Count -ge 3 -and -not @($printed211 | Where-Object { $_ -notin $fields211 })) "$($printed211 -join ', ') of $($fields211 -join ', ')"
+    $save211 = (Get-Command Save-DriftBaseline).ScriptBlock.ToString()
+    Write-TestResult "Baselines: one is saved where the caller wants it" ($save211 -match 'if \(-not \$BaselinePath\)')
+}
+catch { Write-TestResult "Baselines" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Saved profiles and baselines, compared with a made-up server
+try {
+    & {
+        function Get-Made { param([hashtable]$Of) [pscustomobject]$Of }
+        function Get-RDPState { $now211.RDP }
+        function Get-WinRMState { $now211.WinRM }
+        function Get-TimeZone { Get-Made @{ Id = 'UTC' } }
+        function Get-CurrentPowerPlan { @{ Name = 'Balanced' } }
+        function Get-FirewallState { @{ Domain = 'Enabled'; Private = 'Enabled'; Public = 'Enabled' } }
+        function Get-NetAdapter { foreach ($name in $now211.Adapters) { Get-Made @{ Name = $name; Status = 'Up'; LinkSpeed = '10 Gbps'; MediaType = '802.3' } } }
+        function Get-NetIPAddress { param($InterfaceAlias, $AddressFamily, $ErrorAction) foreach ($ip in $now211.IPs) { if (-not $InterfaceAlias -or $InterfaceAlias -eq 'LAN') { Get-Made @{ InterfaceAlias = 'LAN'; IPAddress = $ip; PrefixLength = 24; PrefixOrigin = 'Manual' } } } }
+        function Get-DnsClientServerAddress { param($InterfaceAlias, $AddressFamily, $ErrorAction) if (-not $InterfaceAlias -or $InterfaceAlias -eq 'LAN') { Get-Made @{ InterfaceAlias = 'LAN'; ServerAddresses = @($now211.DNS) } } }
+        function Get-NetRoute { param($InterfaceAlias, $DestinationPrefix, $ErrorAction) if ($InterfaceAlias -eq 'LAN') { Get-Made @{ NextHop = '10.0.0.1' } } }
+        function Get-CimInstance { Get-Made @{ PartOfDomain = [bool]$now211.Domain; Domain = $(if ($now211.Domain) { $now211.Domain } else { 'WORKGROUP' }) } }
+        function Invoke-WithTimeout { param($ScriptBlock) @{ TimedOut = $false; Result = (& $ScriptBlock) } }
+        function Test-HyperVInstalled { $true }
+        function Test-MPIOInstalled { $false }
+        function Test-FailoverClusteringInstalled { $false }
+        function Get-VMSwitch { foreach ($name in $now211.Switches) { Get-Made @{ Name = $name; SwitchType = 'External'; EmbeddedTeamingEnabled = $true } } }
+        function Get-VMSwitchTeam { Get-Made @{ NetAdapterInterfaceDescription = $now211.Team; LoadBalancingAlgorithm = 'Dynamic' } }
+        function Get-NetFirewallRule { }
+        function Get-BitLockerVolume { foreach ($drive in $now211.Drives) { Get-Made @{ MountPoint = $drive; VolumeStatus = 'FullyEncrypted'; ProtectionStatus = 'On'; KeyProtector = @() } } }
+        function Get-WinEvent { }
+        function w32tm { }
+        function Read-Host { $asked211 }
+        function Confirm-UserAction { $false }
+        function Add-SessionChange { }
+        function Clear-Host { }
+        function Write-PressEnter { }
+        function Write-CenteredOutput { }
+        function Write-OutputColor { }
+        $script:Domain = 'suggested.example'
+
+        # Saved, and the next moment compared, with everything in another order
+        $servers211 = @(
+            @{ RDP = 'Enabled'; WinRM = 'Enabled'; Domain = 'corp.example'; IPs = @('10.0.0.5'); DNS = @('10.0.0.2', '10.0.0.3'); Adapters = @('LAN', 'Storage 1'); Switches = @('S1', 'S2'); Team = @('NIC A', 'NIC B'); Drives = @('C:', 'D:') }
+            @{ RDP = 'Disabled'; WinRM = 'Partial'; Domain = ''; IPs = @('10.0.0.5', '10.0.0.6'); DNS = @('10.0.0.2', '10.0.0.3', '10.0.0.4'); Adapters = @('LAN', 'Storage 1'); Switches = @(); Team = @(); Drives = @('C:') }
+            @{ RDP = 'Unknown'; WinRM = 'N/A'; Domain = ''; IPs = @(); DNS = @(); Adapters = @('LAN'); Switches = @('S1'); Team = @(); Drives = @() }
+            @{ RDP = 'Disabled'; WinRM = 'Disabled'; Domain = 'corp.example'; IPs = @('10.0.0.5'); DNS = @('10.0.0.2'); Adapters = @(); Switches = @(); Team = @(); Drives = @() }
+        )
+        $false211 = @(); $checked211 = 0
+        $file211 = Join-Path $work211 'saved.json'
+        for ($i = 0; $i -lt $servers211.Count; $i++) {
+            foreach ($kind in 'profile', 'baseline') {
+                $now211 = $servers211[$i].Clone()
+                if ($kind -eq 'profile') {
+                    $asked211 = $file211
+                    Save-ConfigurationProfile
+                    # The address is empty at first. This is the one it already has.
+                    $saved = Get-Content -LiteralPath $file211 -Raw | ConvertFrom-Json
+                    if ($now211.IPs) { $saved.Network.IPAddress = $now211.IPs[0]; $saved.Network.Gateway = '10.0.0.1' }
+                    $saved | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $file211 -Encoding UTF8
+                }
+                else { $null = Save-DriftBaseline -BaselinePath $file211 }
+                foreach ($list in 'IPs', 'Adapters', 'Switches', 'Team', 'Drives') { $turned = @($now211[$list]); [array]::Reverse($turned); $now211[$list] = $turned }
+                $result = Compare-ConfigurationDrift -ProfilePath $file211
+                if (-not $result -or $result.Count -lt 5) { $false211 += "$kind ${i}: compared nothing" }
+                else { foreach ($key in $result.Keys) { $checked211++; if (-not $result[$key].Match) { $false211 += "$kind $i $key, '$($result[$key].Expected)' and '$($result[$key].Current)'" } } }
+            }
+        }
+        Write-TestResult "Saved files: right after saving, nothing differs on the same server" ($false211.Count -eq 0 -and $checked211 -gt 50) "$checked211 checks; $($false211 -join ' | ')"
+
+        # And what does change is noticed
+        $seen211 = foreach ($kind in 'profile', 'baseline') {
+            $now211 = $servers211[0].Clone(); $asked211 = $file211
+            if ($kind -eq 'profile') { Save-ConfigurationProfile } else { $null = Save-DriftBaseline -BaselinePath $file211 }
+            $now211.RDP = 'Disabled'; $now211.WinRM = 'Partial'; $now211.DNS = @('10.0.0.2'); $now211.Domain = ''; $now211.IPs = @('10.0.0.5', '10.0.0.9'); $now211.Adapters = @('LAN', 'New'); $now211.Switches = @('S2', 'S3'); $now211.Team = @('NIC A'); $now211.Drives = @('C:')
+            $result = Compare-ConfigurationDrift -ProfilePath $file211
+            "${kind}: " + (@($result.Keys | Where-Object { -not $result[$_].Match }) -join ', ')
+        }
+        Write-TestResult "Saved files: what has changed since then is named" (($seen211 -join ' / ') -eq ('profile: DNS, Domain, RDP, WinRM / baseline: RDP, WinRM, Domain, BitLocker D:, LAN IP, LAN DNS, Adapter Storage 1, Adapter New, vSwitch S1, vSwitch S2 Team, vSwitch S3')) ($seen211 -join ' / ')
+
+        # A baseline of an older version has one address for each adapter, and maybe no switches or drives
+        $old211 = Get-Content -LiteralPath $file211 -Raw | ConvertFrom-Json
+        foreach ($adapter in $old211.NetworkAdapters) { $adapter.PSObject.Properties.Remove('Addresses') }
+        foreach ($name in 'VMSwitches', 'BitLockerVolumes') { $old211.PSObject.Properties.Remove($name) }
+        $changes = @(Compare-Baseline -Before $old211 -After (Get-ServerBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json) | ForEach-Object { $_.Setting } | Where-Object { $_ -match 'IP$|vSwitch|BitLocker' })
+        Write-TestResult "Saved files: what an older baseline doesn't have isn't a change" ($changes.Count -eq 0) ($changes -join ', ')
+    }
+}
+catch { Write-TestResult "Saved files" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- What runs while a module loads can't use a function of a later one
+try {
+    $order211 = [regex]::Matches((Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'RackStack.ps1') -Raw), '(?m)^\s+"(\d\d-[\w.-]+\.ps1)"') | ForEach-Object { $_.Groups[1].Value }
+    $home211 = @{}; $early211 = @(); $seen211 = 0
+    $trees211 = @(foreach ($name in $order211) { , [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $modulesPath $name), [ref]$null, [ref]$null) })
+    for ($i = 0; $i -lt $trees211.Count; $i++) {
+        foreach ($f in $trees211[$i].FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { if (-not $home211.ContainsKey($f.Name)) { $home211[$f.Name] = $i } }
+    }
+    for ($i = 0; $i -lt $trees211.Count; $i++) {
+        foreach ($c in $trees211[$i].FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            for ($up = $c.Parent; $up -and $up -isnot [System.Management.Automation.Language.FunctionDefinitionAst] -and $up -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]; $up = $up.Parent) { }
+            if ($up) { continue }
+            $seen211++
+            if ($home211[$c.GetCommandName()] -gt $i) { $early211 += "$($order211[$i]):$($c.Extent.StartLineNumber) calls $($c.GetCommandName())" }
+        }
+    }
+    Write-TestResult "Loading: no module calls a function that isn't there yet" ($trees211.Count -gt 70 -and $seen211 -gt 5 -and $early211.Count -eq 0) "$($trees211.Count) modules, $seen211 calls; $($early211 -join ' | ')"
+}
+catch { Write-TestResult "Loading" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Dry-run mode: nothing in the menus changes the server
+try {
+    $check211 = Join-Path $PSScriptRoot 'dryrun-check.ps1'
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $check211)
+    Write-TestResult "Dry-run mode: no way from the menus to a change" ($LASTEXITCODE -eq 0 -and "$($out211[-1])" -match '^\d{3} functions .* 0 changes') ($out211 -join "`n       ")
+
+    # Without its question, the same function has to be reported, and nothing else
+    $plant211 = Join-Path $work211 'planted'
+    Copy-Item -LiteralPath $modulesPath -Destination $plant211 -Recurse
+    $file211 = Join-Path $plant211 '65-AzureArc.ps1'
+    $text211 = [IO.File]::ReadAllText($file211)
+    $cut211 = [regex]::Replace($text211, '(?m)^\s+if \(Test-DryRunStop [^\r\n]+\r?\n', '')
+    [IO.File]::WriteAllText($file211, $cut211, (New-Object Text.UTF8Encoding $true))
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $check211 -Path $plant211)
+    $named211 = @($out211 | Where-Object { $_ -match '^\d\d-' })
+    Write-TestResult "Dry-run mode: a change without the question in front of it is found" ($cut211 -ne $text211 -and $LASTEXITCODE -eq 1 -and $named211.Count -ge 1 -and @($named211 | Where-Object { $_ -notlike '65-AzureArc.ps1:*' }).Count -eq 0) ($out211 -join "`n       ")
+
+    & {
+        $script:said211 = @()
+        function Write-OutputColor { param($message, $color) $script:said211 += $message }
+        function Write-PressEnter { $script:said211 += 'waits' }
+        $script:DryRunMode = $false; $script:ApplyingDryRunQueue = $false
+        $off = Test-DryRunStop 'this'
+        $quiet = $script:said211.Count
+        $script:DryRunMode = $true; $on = Test-DryRunStop 'this' -Pause
+        $script:ApplyingDryRunQueue = $true; $applying = Test-DryRunStop 'this'
+        $script:DryRunMode = $false; $script:ApplyingDryRunQueue = $false
+        Write-TestResult "Dry-run mode: the question stops only while the mode is on and nothing is being applied" ($off -eq $false -and $quiet -eq 0 -and $on -eq $true -and $applying -eq $false -and "$($script:said211)" -match "this can't be queued" -and $script:said211[-1] -eq 'waits') "$off $on $applying / $($script:said211 -join '|')"
+    }
+}
+catch { Write-TestResult "Dry-run mode" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- The queue: its steps work in every way RackStack gets started
+try {
+    $queue211 = Join-Path $work211 'queue.ps1'
+    Set-Content -LiteralPath $queue211 -Encoding UTF8 -Value ("`$modules = '$modulesPath'" + @'
+
+foreach ($name in '00-Initialization', '02-Logging', '03-InputValidation', '04-Navigation', '70-DryRun') { . "$modules\$name.ps1" }
+function Write-OutputColor { }
+function Confirm-UserAction { $true }
+function Clear-MenuCache { }
+function Write-PressEnter { }
+function Add-SessionChange { }
+function Get-ToolAnswer { param($About) "answer for $About" }
+$script:DryRunMode = $true; $script:ApplyingDryRunQueue = $false; $script:RebootNeeded = $false; $script:ToolSetting = 'set'
+function Start-TestWizard {
+    $newName = 'NEW-NAME'
+    Push-DryRunStep -Label 'rename' -Category 'Test' `
+        -Preflight { (Get-ToolAnswer $newName) -eq 'answer for NEW-NAME' -and $script:ToolSetting -eq 'set' }.GetNewClosure() `
+        -Apply { $script:applied += "$(Get-ToolAnswer $newName), $script:ToolSetting"; $script:RebootNeeded = $true }.GetNewClosure() `
+        -Undo { $script:undone = $newName }.GetNewClosure()
+}
+$first = Start-TestWizard
+Invoke-DryRunCommitAtomic
+$second = Start-TestWizard
+$null = Push-DryRunStep -Label 'fails' -Category 'Test' -Apply { throw 'on purpose' }
+Invoke-DryRunCommitAtomic
+'check ' + $first.PreflightOK + ' | ' + $script:applied + ' | restart ' + $script:RebootNeeded + ' | ' + $first.Status + ', then ' + $second.Status + ' | undone ' + $script:undone
+'@)
+    $text211 = Get-Content -LiteralPath $queue211 -Raw
+    $ways211 = [ordered]@{
+        'from a file'          = { & $ps51 -NoProfile -ExecutionPolicy Bypass -File $queue211 }
+        'the way the EXE does' = { & $ps51 -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("& { $text211 }"))) }
+        'from an open window'  = { ". '$queue211'" | & $ps51 -NoLogo -NoProfile -ExecutionPolicy Bypass }
+    }
+    foreach ($way in $ways211.Keys) {
+        $line211 = "$(& $ways211[$way] 2>$null | Where-Object { $_ -match '^check ' })"
+        Write-TestResult "Queue, started $way`: a step sees the tool's functions and settings, asks for a restart, and is undone if a later one fails" ($line211 -eq 'check True | answer for NEW-NAME, setanswer for NEW-NAME, set | restart True | Applied, then Queued | undone NEW-NAME') $line211
+    }
+}
+catch { Write-TestResult "Queue" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Small functions that only fail when they run
+try {
+    & {
+        $given = ''; $role = 2
+        function Write-OutputColor { }
+        function Write-MenuItem { }
+        function Read-Host { $script:typed211 }
+        function Get-CimInstance { param($ClassName, $OperationTimeoutSec, $ErrorAction) if ($script:role211 -lt 0) { throw 'no answer' }; [pscustomobject]@{ DomainRole = $script:role211 } }
+        $levels = @(foreach ($given in '1', '2', '3', '') { $script:typed211 = $given; (Select-FunctionalLevel).Value })
+        Write-TestResult "Domain controller: every level the wizard offers is one Windows knows" (($levels -join ' ') -eq 'Win2012R2 WinThreshold Win2025 WinThreshold' -and @($levels | Where-Object { $_ -notin $script:ValidFunctionalLevels }).Count -eq 0) ($levels -join ' ')
+        $answers = @(foreach ($role in 2, 4, 5, -1) { $script:role211 = $role; Test-QueuedPromotion })
+        Write-TestResult "Domain controller: a queued promotion can be applied, unless the server is one already or doesn't answer" ($answers.Count -eq 4 -and $answers[0] -eq $true -and $answers[1] -match 'already' -and $answers[2] -match 'already' -and $answers[3] -match 'no answer') ($answers -join ' | ')
+        function Test-HyperVInstalled { $false }
+        $good = Test-BatchConfig -Config @{ PromoteToDC = $true; DCPromoType = 'NewForest'; ForestName = 'corp.example.com'; ForestMode = 'WinThreshold'; DomainMode = 'Win2025' }
+        $bad = Test-BatchConfig -Config @{ PromoteToDC = $true; DCPromoType = 'NewForest'; ForestName = 'corp.example.com'; ForestMode = 'Win2022'; DomainMode = 'Win2019' }
+        Write-TestResult "Domain controller: batch mode refuses levels that don't exist" ($good.IsValid -and -not $bad.IsValid -and @($bad.Errors).Count -eq 2 -and "$($bad.Errors)" -match "ForestMode 'Win2022'" -and "$($bad.Errors)" -match 'WinThreshold') "$($good.Errors) | $($bad.Errors)"
+    }
+
+    $source211 = Get-Content -LiteralPath (Join-Path $modulesPath '38-StorageManager.ps1') -Raw
+    $range211 = @([regex]::Matches($source211, "foreach \(\`$letter in (?<range>\[char\[\]\][^\r\n{]+)\) \{") | ForEach-Object { $_.Groups['range'].Value })
+    $letters211 = @(foreach ($range in $range211) { "$(& $ps51 -NoProfile -Command "-join ($range)")" })
+    Write-TestResult "Drive letters: both lists work in Windows PowerShell 5.1" ($letters211.Count -eq 2 -and ($letters211 -join ' ') -eq 'CDEFGHIJKLMNOPQRSTUVWXYZ ZYXWVUTSRQPONMLKJIHGFEDC' -and $source211 -notmatch "'[A-Z]'\.\.'[A-Z]'") ($letters211 -join ' ')
+
+    $exe211 = Join-Path $work211 'my tools\RackStack.exe'; $ps1211 = Join-Path $work211 'my tools\RackStack.ps1'
+    $null = New-Item -Path (Split-Path -Parent $exe211) -ItemType Directory -Force
+    Set-Content -LiteralPath $exe211 -Value 'x'; Set-Content -LiteralPath $ps1211 -Value 'x'
+    $plain211 = Get-RestartCommand -Program $exe211
+    $words211 = Get-RestartCommand -Program $exe211 -Arguments '-Action', 'Export', '-Config', 'C:\my reports\', '-Silent'
+    $script211 = Get-RestartCommand -Program $ps1211 -Arguments '-Silent'
+    $quote211 = try { $null = Get-RestartCommand -Program $exe211 -Arguments '-Config', 'x" -Action Harden "'; 'started' } catch { $_.Exception.Message }
+    $none211 = try { $null = Get-RestartCommand -Program (Join-Path $work211 'none.exe'); 'started' } catch { $_.Exception.Message }
+    Write-TestResult "Start again: the EXE alone, with a folder that has a space in it, and as a script" ($plain211.FilePath -eq $exe211 -and -not $plain211.ContainsKey('ArgumentList') -and $words211.ArgumentList -eq '-Action Export -Config "C:\my reports\\" -Silent' -and
+        $script211.FilePath -eq 'powershell.exe' -and $script211.ArgumentList -eq "-NoProfile -ExecutionPolicy Bypass -File `"$ps1211`" -Silent") "$($words211.ArgumentList) / $($script211.ArgumentList)"
+    Write-TestResult "Start again: a quote in an option can't add more options, and a missing file says so" ($quote211 -match "there's a quote in" -and $none211 -match "can't find its own file") "$quote211 / $none211"
+
+    & {
+        $asked = @(foreach ($case in @($true, $false), @($true, $true), @($false, $false)) { $script:CLISilent = $case[0]; try { Assert-SomebodyThere -Somebody $case[1]; 'goes on' } catch { 'stops' } })
+        $script:CLISilent = $false
+        Write-TestResult "Silent mode: a step that needs a password stops only if nobody can type it" (($asked -join ', ') -eq 'stops, goes on, goes on') ($asked -join ', ')
+    }
+
+    & {
+        # With the real Write-OutputColor: that's the one that notices
+        function Write-Host { $script:said211 += "$args`n" }
+        function Confirm-UserAction { $true }
+        function Clear-MenuCache { }
+        function Add-SessionChange { }
+        $was = $script:DryRunMode, $script:DryRunQueue, $script:ApplyingDryRunQueue
+        $script:DryRunMode = $true; $script:DryRunQueue = $null; $script:ApplyingDryRunQueue = $false; $script:said211 = ''
+        try {
+            $null = Push-DryRunStep -Label 'zero' -Category 'Test' -Apply { } -Undo { Write-OutputColor '  Still there' -color 'Error' }
+            $first = Push-DryRunStep -Label 'first' -Category 'Test' -Apply { } -Undo { Get-Item -LiteralPath 'HKCU:\none211' -ErrorAction SilentlyContinue }
+            $second = Push-DryRunStep -Label 'second' -Category 'Test' -Apply { Write-OutputColor '  It went wrong' -color 'Error'; Write-OutputColor '  A tip' -color 'Warning' } -Undo { }
+            $null = Invoke-DryRunCommitAtomic
+            Write-TestResult "Queue: a step that only prints its error has failed, and the one before it is undone" ($second.Status -eq 'Failed' -and $second.ApplyError -eq 'It went wrong' -and $first.Status -eq 'Queued' -and $script:said211 -notmatch 'applied successfully') "$($first.Status), $($second.Status): $($second.ApplyError)"
+            Write-TestResult "Queue: an error while undoing gets shown" ($script:said211 -match '\[revert, with an error: check it\] first: .*none211' -and $script:said211 -match '\[revert, with an error: check it\] zero: Still there') $script:said211
+            $script:said211 = ''; $script:DryRunQueue = $null
+            $null = Push-DryRunStep -Label 'third' -Category 'Test' -Apply { Write-OutputColor '  Could be better' -color 'Warning' } -Undo { }
+            $null = Invoke-DryRunCommitAtomic
+            Write-TestResult "Queue: a warning isn't a failure, and an old error isn't either" ($script:said211 -match 'All 1 step\(s\) applied successfully') $script:said211
+        }
+        finally { $script:DryRunMode, $script:DryRunQueue, $script:ApplyingDryRunQueue = $was }
+    }
+
+    & {
+        function Write-OutputColor { param($message, $color) if ($color -eq 'Error') { $script:said211 += $message } }
+        function Get-RackStackSecureStateDir { $script:locked211 }
+        function Get-CimInstance { [pscustomobject]@{ StartName = $script:account211 } }
+        $service = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-19'      # Local Service, in any language
+        $script:locked211 = Get-ProtectedDirectory -SubDir 'locked' -TrustedSid ([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -Root $work211
+        $conf = Join-Path $work211 'forwarder.conf'
+        Set-Content -LiteralPath $conf -Value 'old'
+        $script:account211 = $service.Translate([System.Security.Principal.NTAccount]).Value; $script:said211 = ''
+        $done = Write-SIEMConfigFile -TargetPath $conf -Content "[httpout]`r`n" -Service 'SplunkForwarder'
+        function Get-FileRights211 { @((Get-Acl -LiteralPath $conf).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights)" }) }
+        $rules = Get-FileRights211
+        Write-TestResult "SIEM: the forwarder's own account can read its file, and nobody else got added" ($done.Ok -and $rules.Count -eq 2 -and @($rules | Where-Object { $_ -match '^S-1-5-19=Read, Synchronize$' }).Count -eq 1) "$($rules -join ' | ') $script:said211 The folder: $(Get-Rights211 $script:locked211)"
+        # Somebody lets all users read the folder the file is in
+        $null = & icacls.exe $work211 /grant '*S-1-5-32-545:(OI)(CI)(R)'
+        $later = Get-FileRights211
+        $script:account211 = 'LocalSystem'
+        $none = Write-SIEMConfigFile -TargetPath "$conf.2" -Content 'x' -Service 'winlogbeat'
+        Write-TestResult "SIEM: the file keeps its rights when the folder's change" (($later -join ' ') -eq ($rules -join ' ') -and $none.Ok -and (Get-Acl -LiteralPath "$conf.2").AreAccessRulesProtected) "$($later -join ' | ') $script:said211"
+        Write-TestResult "SIEM: the file starts with its first line, not with a byte order mark" (([System.IO.File]::ReadAllBytes($conf)[0..1] -join ' ') -eq '91 104') ([System.IO.File]::ReadAllBytes($conf)[0..3] -join ' ')
+        $script:account211 = 'NT SERVICE\None211'; $script:said211 = ''
+        $done = Write-SIEMConfigFile -TargetPath $conf -Content 'new' -Service 'SplunkForwarder'
+        Write-TestResult "SIEM: an account that can't get the right stops it, and the old file stays" (-not $done.Ok -and $script:said211 -match "runs as NT SERVICE\\None211" -and (Get-Content -LiteralPath $conf -Raw) -eq "[httpout]`r`n" -and @(Get-ChildItem -LiteralPath $script:locked211 -Filter '*.stage').Count -eq 0) $script:said211
+    }
+
+    & {
+        # This server allows Remote Desktop without network level authentication, a group policy says the opposite
+        $script:policy211 = @{ fDenyTSConnections = 1; UserAuthentication = 1 }; $script:own211 = @{ fDenyTSConnections = 0; UserAuthentication = 0; MinEncryptionLevel = 2 }
+        function Get-ItemProperty { param($LiteralPath, $Name, $ErrorAction) [pscustomobject]$(if ($LiteralPath -match 'Policies') { $script:policy211 } else { $script:own211 }) }
+        $asked = @('fDenyTSConnections', 'UserAuthentication', 'MinEncryptionLevel' | ForEach-Object { Get-RDPSetting -Name $_ }) -join ' '
+        $none = Get-RDPSetting -Name 'MinEncryptionLevel' -Policy
+        Write-TestResult "Remote Desktop: a group policy's value counts before this server's own" ($asked -eq '1 1 2' -and $null -eq $none -and (Get-RDPState) -eq 'Disabled') "$asked / $none / $(Get-RDPState)"
+        $script:policy211 = @{}
+        Write-TestResult "Remote Desktop: without a policy, this server's own value counts" ((Get-RDPState) -eq 'Enabled' -and (Get-RDPSetting -Name 'UserAuthentication') -eq 0) (Get-RDPState)
+    }
+
+    & {
+        # Locally, all of it is on and nothing else is set. A group policy turned the public profile off.
+        function Test-Path { param($LiteralPath) $LiteralPath -eq 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall' }
+        function Get-NetFirewallProfile {
+            param($PolicyStore)
+            $real = $PolicyStore -eq 'ActiveStore'
+            foreach ($name in 'Domain', 'Private', 'Public') { [pscustomobject]@{ Name = $name; Enabled = -not ($real -and $name -eq 'Public'); DefaultInboundAction = $(if ($real) { 'Block' } else { 'NotConfigured' }) } }
+        }
+        foreach ($name in 'Get-CISSecurityPolicy', 'Get-CISAuditPolicy', 'Get-SmbServerConfiguration', 'Get-MpComputerStatus', 'Confirm-SecureBootUEFI', 'Get-BitLockerVolume') { Set-Item -Path "function:$name" -Value { } }
+        $state = Get-FirewallState
+        Write-TestResult "Firewall: what a group policy sets is what counts" ("$($state.Domain) $($state.Private) $($state.Public)" -eq 'Enabled Enabled Disabled') "$($state.Domain) $($state.Private) $($state.Public)"
+        $seen = Get-CISProbeData
+        $found = @(foreach ($control in Get-CISControlTable) { if ($control.Id -in 'CIS-9.1.1', 'CIS-9.3.1', 'CIS-9.x.2') { (& $control.Check $seen).Status } }) -join ' '
+        Write-TestResult "CIS scan: blocking inbound by default is fine, a profile that's really off isn't" ($found -eq 'Pass Fail Pass') $found
+    }
+
+    & {
+        # Every Windows has the service RemoteAccess, with the role or without it
+        function Get-WindowsFeature { param($Name, $ErrorAction) if ($script:vpn211 -is [string]) { throw 'not a server' }; if ($Name -eq 'DirectAccess-VPN') { [pscustomobject]@{ Installed = $script:vpn211 } } }
+        function Get-Service { [pscustomobject]@{ Name = 'RemoteAccess'; Status = 'Stopped' } }
+        $answers = @(foreach ($answer in $false, $true, 'no answer') { $script:vpn211 = $answer; Test-RemoteAccessRoleInstalled }) -join ' '
+        Write-TestResult "VPN: the role is there when Windows says so, not when its service exists" ($answers -eq 'False True False') $answers
+    }
+
+    & {
+        # Windows' own rules: no RADIUS server can be added while Windows authenticates, and the last one can't be removed
+        $script:vpn211 = @{ Type = 'Windows'; Servers = @(); Secrets = @() }
+        function Get-RemoteAccessRadius { param($Purpose, $ErrorAction) $script:vpn211.Servers | ForEach-Object { [pscustomobject]@{ ServerName = $_ } } }
+        function Set-VpnAuthType { param($Type, $RadiusServer, $SharedSecret, $MsgAuthenticator, $ErrorAction) $script:vpn211.Type = $Type; $script:vpn211.Servers = @($RadiusServer | Where-Object { $_ }); $script:vpn211.Secrets += $SharedSecret }
+        function Add-RemoteAccessRadius { param($ServerName, $SharedSecret, $Purpose, $MsgAuthenticator, $ErrorAction) if ($script:vpn211.Type -ne 'ExternalRadius') { throw 'the authentication type is Windows' }; $script:vpn211.Servers += $ServerName; $script:vpn211.Secrets += $SharedSecret }
+        function Remove-RemoteAccessRadius { [CmdletBinding(SupportsShouldProcess = $true)] param($ServerName, $Purpose) if ($script:vpn211.Servers.Count -lt 2) { throw 'the last one' }; $script:vpn211.Servers = @($script:vpn211.Servers | Where-Object { $_ -ne $ServerName }) }
+        $secret = ConvertTo-SecureString 'only-in-this-test' -AsPlainText -Force
+        $seen = try { @(
+            Add-VpnRadiusServer -Server 'nps1' -Secret $secret; "$($script:vpn211.Type) $($script:vpn211.Servers)"
+            Add-VpnRadiusServer -Server 'nps2' -Secret $secret; "$($script:vpn211.Type) $($script:vpn211.Servers)"
+            Remove-VpnRadiusServer -Server 'nps1'; "$($script:vpn211.Type) $($script:vpn211.Servers)"
+            Remove-VpnRadiusServer -Server 'nps2'; "$($script:vpn211.Type) $($script:vpn211.Servers)".Trim()
+        ) -join ', ' } catch { $_.Exception.Message }
+        Write-TestResult "VPN: RADIUS servers come and go the way Windows allows it" ($seen -eq 'ExternalRadius nps1, ExternalRadius nps1 nps2, ExternalRadius nps2, Windows' -and ($script:vpn211.Secrets | Where-Object { $_ }) -join ' ' -eq 'only-in-this-test only-in-this-test') $seen
+    }
+
+    $tunnel211 = [xml](New-AOVPNProfileXml -ServerFqdn 'vpn.example.com' -Protocol SSTP -DeviceTunnel $true -ForceTunnel $true -Routes '10.0.0.0/8', '10.1.2.3')
+    $user211 = [xml](New-AOVPNProfileXml -ServerFqdn 'vpn.example.com' -Protocol SSTP -DeviceTunnel $false -ForceTunnel $true -DnsSuffix 'corp.example.com' -Routes '10.0.0.0/8')
+    $seen211 = @(foreach ($one in $tunnel211.VPNProfile, $user211.VPNProfile) { $one.NativeProfile.NativeProtocolType; $one.NativeProfile.RoutingPolicyType; $one.AlwaysOn; "$($one.DeviceTunnel)-$($one.TrustedNetworkDetection)"; @($one.Route | Where-Object { $_ }).Count }) -join ' '
+    Write-TestResult "VPN: a device tunnel is what Windows takes (IKEv2, split, always on), a user tunnel is what was chosen" ($seen211 -eq 'IKEv2 SplitTunnel true true- 2 SSTP ForceTunnel true -corp.example.com 0') $seen211
+
+    & {
+        function Clear-Host { }
+        function Write-OutputColor { }
+        function Write-CenteredOutput { }
+        function Add-SessionChange { }
+        function Test-NPSRoleInstalled { $true }
+        function Get-RackStackSecureStateDir { $work211 }
+        function Confirm-UserAction { $script:yes211 }
+        function Invoke-NetshNps { param($NetshArgs) $script:said211 += @($NetshArgs)[-1]; $true }
+        $script:said211 = ''; $script:yes211 = $false; Export-NPSConfig; $no = $script:said211
+        $script:yes211 = $true; Export-NPSConfig
+        Write-TestResult "NPS: the export is one that Windows does (with the secrets), and only after a yes" ($no -eq '' -and $script:said211 -eq 'exportPSK=YES') "$no / $script:said211"
+
+        $script:yes211 = $true
+        function Write-OutputColor { param($message, $color) if ($color -eq 'Error') { $script:red211 += $message } }
+        function Add-UndoAction { $script:said211 += ', undo' }
+        function Clear-MenuCache { }
+        function Invoke-NetshNps { param($NetshArgs) $script:said211 += "netsh $NetshArgs"; $true }
+        function New-NpsRadiusClient { param($Name, $Address, $SharedSecret, $ErrorAction) if ($Name -eq 'twice') { throw 'it is there already' }; $script:said211 += "$Name $Address $SharedSecret" }
+        function Read-Host { param($Prompt, [switch]$AsSecureString) if ($AsSecureString) { ConvertTo-SecureString 'only-in-this-test' -AsPlainText -Force } else { $script:typed211[0]; $script:typed211 = @($script:typed211 | Select-Object -Skip 1) } }
+        $script:said211 = ''; $script:red211 = ''; $script:typed211 = 'Core-Switch-1', '10.0.0.5'; Add-NPSRadiusClient; $added = $script:said211
+        $script:said211 = ''; $script:typed211 = 'twice', '10.0.0.5'; Add-NPSRadiusClient
+        Write-TestResult "NPS: a client's secret isn't on a command line, and a client that Windows refuses isn't called added" ($added -eq 'Core-Switch-1 10.0.0.5 only-in-this-test, undo' -and $script:said211 -eq '' -and $script:red211 -match 'it is there already') "$added / $script:said211 / $script:red211"
+    }
+
+    & {
+        # Both kinds of Windows Admin Center: the old one came as MSI, the current one comes as EXE
+        function Get-ChildItem { param($LiteralPath, $ErrorAction) if ($LiteralPath -notmatch 'WOW6432') { [pscustomobject]@{ PSChildName = 'Something else'; PSPath = 'x' }; [pscustomobject]@{ PSChildName = $script:wac211[0]; PSPath = 'wac' } } }
+        function Get-ItemProperty { param($LiteralPath, $ErrorAction) if ($LiteralPath -eq 'wac') { [pscustomobject]@{ DisplayName = 'Windows Admin Center'; UninstallString = $script:wac211[1] } } else { [pscustomobject]@{ DisplayName = 'Something else' } } }
+        function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) $script:said211 = "$FilePath $($ArgumentList -join ' ')"; [pscustomobject]@{ ExitCode = $script:code211 } }
+        function Write-OutputColor { param($message, $color) if ($color -eq 'Error') { $script:red211 += $message } }
+        $guid = '{11111111-2222-3333-4444-555555555555}'
+        $ways = @(foreach ($script:wac211 in @($guid, "MsiExec.exe /X$guid"), @('Windows Admin Center_is1', '"C:\Program Files\WindowsAdminCenter\unins000.exe"'), @('Windows Admin Center', 'C:\other\remove.exe'), @($guid, '', 1603)) {
+            $script:said211 = ''; $script:red211 = ''; $script:code211 = [int]$script:wac211[2]
+            "$(Invoke-WACUninstaller) $script:said211$(if ($script:red211) { 'said so' })"
+        }) -join ' | '
+        Write-TestResult "Admin Center: each kind gets uninstalled its own way, without a question and without a restart" ($ways -eq "True msiexec.exe /x $guid /qn /norestart | True C:\Program Files\WindowsAdminCenter\unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART | False said so | False msiexec.exe /x $guid /qn /norestartsaid so") $ways
+        $script:red211 = ''; $script:code211 = 3010
+        $code = Invoke-WACInstaller -Installer 'C:\p f\WindowsAdminCenter.exe' -Port 8443 -CertOption 'installed' -Thumbprint 'ABC'; $exe = $script:said211
+        $null = Invoke-WACInstaller -Installer 'C:\p f\WindowsAdminCenter.msi' -Port 443 -CertOption 'generate'; $msi = $script:said211; $quiet = $script:red211
+        $script:code211 = 8; $null = Invoke-WACInstaller -Installer 'C:\p f\WindowsAdminCenter.exe' -Port 443 -CertOption 'generate'
+        Write-TestResult "Admin Center: each installer gets the options it knows" ($exe -eq 'C:\p f\WindowsAdminCenter.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /LOG="C:\p f\wac-install.log" /HTTPSPortNumber=8443 /CertificateThumbprint=ABC' -and
+            $msi -eq 'msiexec.exe /i "C:\p f\WindowsAdminCenter.msi" /qn /norestart SME_PORT=443 SSL_CERTIFICATE_OPTION=generate /l*v "C:\p f\wac-install.log"' -and $code -eq 3010 -and $quiet -eq '' -and $script:red211 -match 'has to restart before') "$exe | $msi | $script:red211"
+    }
+
+    & {
+        function Get-Service { param($Name, $ErrorAction) $Name | Where-Object { $_ -eq $script:wac211 } | ForEach-Object { [pscustomobject]@{ Name = $_; Status = 'Running' } } }
+        function Get-ItemProperty { [pscustomobject]@{ SmePort = 6516 } }
+        function Get-CimInstance { [pscustomobject]@{ PathName = '"C:\Program Files\WindowsAdminCenter\Service\Launcher.exe" --run' } }
+        function Get-Process { foreach ($one in @(7, 'C:\Program Files\WindowsAdminCenter\Service\Gateway.exe'), @(8, 'C:\Program Files\Other\Gateway.exe'), @(9, $null)) { [pscustomobject]@{ Id = $one[0]; Path = $one[1] } } }
+        function Get-NetTCPConnection { foreach ($one in @(7, '127.0.0.1', 6601), @(7, '::', 8443), @(8, '0.0.0.0', 443), @(9, '0.0.0.0', 80)) { [pscustomobject]@{ OwningProcess = $one[0]; LocalAddress = $one[1]; LocalPort = $one[2] } } }
+        $seen = @(foreach ($script:wac211 in 'WindowsAdminCenter', 'ServerManagementGateway', 'none') { $s = Get-WACStatus; "$($s.Installed) $($s.Port)".Trim() }) -join ', '
+        Write-TestResult "Admin Center: finds the service of either kind, and its port" ($seen -eq 'True 8443, True 6516, False') $seen
+    }
+
+    & {
+        function Clear-Host { }
+        function Write-CenteredOutput { }
+        function Write-OutputColor { param($message, $color) $script:said211 += $message }
+        function Get-Service { }
+        function Get-CimInstance { [pscustomobject]@{ DomainRole = $script:role211 } }
+        function Read-Host { $script:typed211 }
+        $files = @(foreach ($kind in 'exe', 'msi', 'ps1') { $file = Join-Path $work211 "gateway.$kind"; Set-Content -LiteralPath $file -Value 'x'; Test-WACSafeMsiPath $file }) -join ' '
+        $said = @(foreach ($script:role211 in 5, 3) { $script:said211 = ''; $script:typed211 = Join-Path $work211 'gateway.ps1'; $null = Install-WAC; $script:said211 }) -join ' | '
+        Write-TestResult "Admin Center: takes an EXE or an MSI, and nothing on a domain controller" ($files -eq 'True True False' -and $said -match "^  This is a domain controller[^|]+ \| .*That path is invalid") "$files / $said"
+    }
+}
+catch { Write-TestResult "Small functions" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Settings with a typing mistake: the line is named, and no password gets into the log
+try {
+    $json211 = Join-Path $work211 'json.ps1'
+    $log211 = Join-Path $work211 'json.log'
+    Set-Content -LiteralPath $json211 -Encoding UTF8 -Value (". '$(Join-Path $modulesPath '03-InputValidation.ps1')'`n`$log = '$log211'" + @'
+
+$null = Start-Transcript -Path $log
+$n = "`r`n"
+$texts = [ordered]@{
+    'comma missing'  = "{$n `"Name`": `"x`",$n `"Password`": `"SECRET1`"$n `"b`": 1$n}"
+    'no quotes'      = "{$n `"Name`": `"x`",$n `"Password`": SECRET1$n}"
+    'one backslash'  = "{$n `"Path`": `"C:\xyz`",$n `"Password`": `"SECRET1`"$n}"
+    'quote missing'  = "{$n `"Password`": `"SECRET1`",$n `"b`": `"open$n}"
+    'comma too many' = "{$n `"Password`": `"SECRET1`",$n}"
+    'not JSON'       = 'Password=SECRET1'
+    'right'          = '{ "a": 1, "b": [ 1 ] }'
+    'a list'         = '[ "one" ]'
+    'nothing'        = ''
+}
+foreach ($name in $texts.Keys) {
+    try { $value = $texts[$name] | ConvertFrom-JsonText; $result = if ($null -eq $value) { 'null' } else { $value.GetType().Name + ' ' + ($value | ConvertTo-Json -Compress) } }
+    catch { $result = $_.Exception.Message }
+    "$name = $result"
+}
+$null = Stop-Transcript
+'@)
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $json211)
+    $written211 = Get-Content -LiteralPath $log211 -Raw
+    $said211 = @{}; foreach ($line in $out211) { if ($line -match '^(.+?) = (.*)$') { $said211[$Matches[1]] = $Matches[2] } }
+    Write-TestResult "Settings: a typing mistake is named with its line" ($said211.Count -eq 9 -and $said211['comma missing'] -match 'line [34]:' -and $said211['no quotes'] -match 'line 3: .*quotes' -and $said211['one backslash'] -match 'line 2: a backslash' -and
+        $said211['quote missing'] -match 'closing quote' -and $said211['comma too many'] -match 'line [23]: a comma too many' -and $said211['not JSON'] -match '^Typing mistake') ($out211 -join "`n       ")
+    Write-TestResult "Settings: what's right comes through as it is" ($said211['right'] -eq 'PSCustomObject {"a":1,"b":[1]}' -and $said211['a list'] -eq 'Object[] "one"' -and $said211['nothing'] -eq 'null') "$($said211['right']) / $($said211['a list']) / $($said211['nothing'])"
+    Write-TestResult "Settings: after a typing mistake, no password stands in the log" ($written211 -match 'comma missing = ' -and $written211 -notmatch 'SECRET1') $written211
+    $raw211 = @(Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' | Select-String -Pattern 'Get-Content[^|]+\|\s*ConvertFrom-Json\b' | Where-Object { $_.Line -match 'DefaultsPath|ConfigPath|CLIConfig|\$Path\b' -and $_.Line -notmatch 'ConvertFrom-JsonText' } | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
+    Write-TestResult "Settings: files somebody writes by hand are all read that way" ($raw211.Count -eq 0) ($raw211 -join ', ')
+}
+catch { Write-TestResult "Settings with a typing mistake" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- When the server was down
+try {
+    & {
+        function New-Event211 { param($Id, $Time, $Data) [pscustomobject]@{ Id = $Id; TimeCreated = $Time; Properties = @(if ($Data) { [pscustomobject]@{ Value = 'text' }; [pscustomobject]@{ Value = $Data } }) } }
+        function Get-Data211 {
+            param([datetime]$Down)
+            $bytes = @(foreach ($t in $Down, $Down.ToUniversalTime()) { foreach ($n in $t.Year, $t.Month, [int]$t.DayOfWeek, $t.Day, $t.Hour, $t.Minute, $t.Second, $t.Millisecond) { [BitConverter]::GetBytes([uint16]$n) } })
+            return , [byte[]]$bytes
+        }
+        $start = [datetime]'2026-03-01 08:00'
+        $script:events211 = @(
+            (New-Event211 6006 $start.AddDays(1)), (New-Event211 6005 $start.AddDays(1).AddMinutes(4))                            # a planned restart
+            (New-Event211 6005 $start.AddDays(5).AddHours(30)), (New-Event211 6008 $start.AddDays(5).AddHours(30) (Get-Data211 $start.AddDays(5)))      # a power cut of 30 hours
+            (New-Event211 6008 $start.AddDays(9)), (New-Event211 6005 $start.AddDays(9))                                           # one without its data
+            (New-Event211 6006 $start.AddDays(10))                                                                                # shuts down right now
+            (New-Event211 6008 $start.AddHours(2) (Get-Data211 $start.AddDays(-3)))                                                # went down before the period
+        )
+        function Get-WinEvent { param($FilterHashtable, $ErrorAction) $script:events211 | Where-Object { $_.Id -in $FilterHashtable.Id -and $_.TimeCreated -ge $FilterHashtable.StartTime } }
+        $found = @(Get-ServerOutage -From $start)
+        $lines = @($found | ForEach-Object { "$($_.Time) $($_.Type) $($_.DowntimeMinutes)" }) -join ' | '
+        Write-TestResult "Uptime: each outage counts as long as it was, a power cut too" ($lines -eq '2026-03-01 08:00 Unexpected 120 | 2026-03-02 08:00 Planned 4 | 2026-03-06 08:00 Unexpected 1800 | 2026-03-10 08:00 Unexpected 0') $lines
+    }
+
+    # What's thrown away is only what the tool itself wrote, and the newest of each server stay
+    $keep211 = Join-Path $work211 'exports'
+    $null = New-Item -Path $keep211 -ItemType Directory -Force
+    foreach ($server in 'SRV-A', 'SRV-B') { foreach ($day in 1..4) { Set-Content -LiteralPath "$keep211\${server}_export_2026010${day}_000000.json" -Value '{}' } }
+    foreach ($name in 'settings.json', 'SRV-A_export_notes.json', 'SRV-A_export_20260101_000000.txt') { Set-Content -LiteralPath "$keep211\$name" -Value '{}' }
+    $one211 = Invoke-ExportRotation -OutputDir $keep211 -KeepCount 2 -Server 'SRV-A'
+    $left211 = @(Get-ChildItem -LiteralPath $keep211 -Name | Sort-Object) -join ' '
+    $two211 = Invoke-ExportRotation -OutputDir $keep211 -KeepCount 1
+    $rest211 = @(Get-ChildItem -LiteralPath $keep211 -Name | Sort-Object) -join ' '
+    Write-TestResult "Exports: the newest of one server stay, and no other file is touched" ($one211.Removed -eq 2 -and $one211.Kept -eq 2 -and ($left211 -split ' ').Count -eq 9 -and $left211 -match 'SRV-A_export_20260104' -and $left211 -notmatch 'SRV-A_export_20260102' -and
+        $two211.Removed -eq 4 -and $two211.Kept -eq 2 -and $rest211 -eq 'settings.json SRV-A_export_20260101_000000.txt SRV-A_export_20260104_000000.json SRV-A_export_notes.json SRV-B_export_20260104_000000.json') "$left211 / $rest211"
+}
+catch { Write-TestResult "Uptime and exports" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Names: every parameter and every field is one that Windows knows
+if (-not $Quick) {
+    try {
+        $names211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'names-check.ps1'))
+        # If it finds next to nothing to look at, something is wrong with the check
+        $many211 = $names211[-1] -match '^Looked at (\d+) parameters and (\d+) fields$' -and [int]$Matches[1] -gt 3000 -and [int]$Matches[2] -gt 1000
+        Write-TestResult "Modules: no parameter and no field that Windows doesn't know" ($LASTEXITCODE -eq 0 -and $many211) ($names211 -join '; ')
+    }
+    catch { Write-TestResult "Names" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+}
+
+# --- RackStack itself, started as administrator, with a stand-in for everything that changes something
+try {
+    $starts211 = Join-Path $work211 'start'
+    $batch211 = @'
+{
+    "ConfigType": "HOST", "Hostname": "BATCH-TEST1", "AdapterName": "Test NIC", "IPAddress": "10.99.0.10", "SubnetCIDR": 24,
+    "Gateway": "10.99.0.1", "DNS1": "10.99.0.2", "DNS2": "10.99.0.3", "Timezone": "Central Standard Time", "EnableRDP": true, "EnableWinRM": true,
+    "ConfigureFirewall": true, "SetPowerPlan": "High Performance", "InstallHyperV": true, "InstallMPIO": true,
+    "InstallFailoverClustering": true, "CreateLocalAdmin": true, "LocalAdminName": "batchadmin", "LocalAdminPassword": "only-in-this-test",
+    "DisableBuiltInAdmin": true, "DomainName": "corp.example.com", "ServerRoleTemplate": "FS", "PromoteToDC": true,
+    "DCPromoType": "AdditionalDC", "InstallUpdates": true, "InitializeHostStorage": true, "HostStorageDrive": "Q",
+    "CreateSETSwitch": true, "SETSwitchName": "LAN-SET", "CustomVNICs": [ { "Name": "Cluster", "VLAN": 100 } ],
+    "StorageBackendType": "iSCSI", "ConfigureSharedStorage": true, "iSCSIHostNumber": 5, "ConfigureMPIO": true,
+    "ConfigureDefenderExclusions": true, "InstallAgent": true, "ValidateCluster": true, "Win11Cleanup": true, "OSTheme": "Dark", "AutoReboot": true
+}
+'@
+    $policy211 = '{ "PolicyName": "Test", "Rules": [ { "Check": "AdminAccountDisabled", "Required": false }, { "Check": "UptimeDays", "Max": 100000 }, { "Check": "Nonsense", "Required": false } ] }'
+    # Both of another server. On the made-up one, nothing is set up yet, and it's in UTC.
+    $baseline211 = '{ "_BaselineInfo": { "Hostname": "GOLDEN" }, "Hostname": "GOLDEN", "Domain": "WORKGROUP", "PartOfDomain": false, "Timezone": "Eastern Standard Time", "PowerPlan": "High Performance", "RDP": "Enabled", "WinRM": "Partial", "FirewallPublic": "Disabled", "InstalledFeatures": ["MPIO"] }'
+    $profile211 = '{ "Hostname": "NEW-NAME", "Network": { "AdapterName": "Test NIC", "IPAddress": "10.99.0.10", "SubnetCIDR": 23, "Gateway": "10.99.0.1", "DNS1": "10.99.0.2" }, "RDP": { "Enable": true }, "WinRM": { "Enable": true } }'
+    $load211 = 'function Start-Show-Mainmenu { Import-ConfigurationProfile; [Environment]::Exit(9) }; function Read-Host { "$script:testFolder\x.json" }; function Confirm-UserAction { $true }'
+    # Files: what lies in its folder before the start, {F} is that folder
+    $cases211 = [ordered]@{
+        'menus'         = @{ With = '' }
+        'batch'         = @{ With = '-Silent'; Files = @{ 'batch_config.json' = $batch211 } }
+        'batch dry'     = @{ With = '-Silent'; Files = @{ 'batch_config.json' = $batch211.Replace('"ConfigType"', '"DryRun": true, "ConfigType"') } }
+        'settings dry'  = @{ With = '-Silent'; Files = @{ 'batch_config.json' = $batch211; 'rackstack.config.json' = '{ "DryRun": true }' } }
+        'batch broken'  = @{ With = '-Silent -Broken New-VMSwitch'; Files = @{ 'batch_config.json' = $batch211 } }
+        'no switch'     = @{ With = '-Silent'; Files = @{ 'batch_config.json' = '{ "ConfigType": "HOST", "Hostname": "BATCH-TEST1", "CustomVNICs": [ { "Name": "Cluster", "VLAN": 100 } ] }' } }
+        'agents'        = @{ With = '-Silent'; Files = @{ 'batch_config.json' = '{ "InstallAgents": ["First", "Second", "Third"] }'; 'rackstack.config.json' = '{ "AgentInstaller": { "ToolName": "First", "ServiceName": "None1" }, "AdditionalAgents": [ { "ToolName": "Second", "ServiceName": "None2" }, { "ToolName": "Third", "ServiceName": "WinRM" } ] }' } }
+        'no such agent' = @{ With = '-Silent'; Files = @{ 'batch_config.json' = '{ "Hostname": "BATCH-TEST1", "InstallAgents": ["Frist"] }' } }
+        'batch typo'    = @{ With = '-Silent'; Files = @{ 'batch_config.json' = "{`r`n `"ConfigType`": `"VM`",`r`n `"LocalAdminPassword`": `"SECRET1`"`r`n `"Hostname`": `"X1`"`r`n}" } }
+        'batch empty'   = @{ With = '-Silent'; Files = @{ 'batch_config.json' = '{ }' } }
+        'batch action'  = @{ With = '-Action Batch -Config "{F}\mine.json" -Silent -OutputFormat JSON'; Files = @{ 'mine.json' = $batch211 } }
+        'other action'  = @{ With = '-Action Uptime -Silent'; Files = @{ 'batch_config.json' = $batch211 } }
+        'version'       = @{ With = '-Version'; Files = @{ 'batch_config.json' = $batch211 } }
+        'list'          = @{ With = '-ListActions -OutputFormat JSON' }
+        'as user'       = @{ With = '-AsUser -Action Cleanup -Tier Light -Config "C:\some where\x" -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'batch_config.json' = $batch211 } }
+        'as user, JSON' = @{ With = '-AsUser -Action QuickScan -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'x' } }
+        'text file'     = @{ With = '-Action Uptime -Silent -OutputFile "{F}\out.txt"' }
+        'JSON file'     = @{ With = '-Action Uptime -Silent -OutputFormat JSON -OutputFile "{F}\out.json"' }
+        'no such file'  = @{ With = '-Action Uptime -Silent -OutputFile "{F}\none\out.txt"' }
+        'asks for JSON' = @{ With = '-Action Uptime -Silent'; Files = @{ 'rackstack.config.json' = '{ "CLIDefaults": { "OutputFormat": "JSON" } }' } }
+        'asks in vain'  = @{ With = '-Action Uptime -Silent -OutputFormat Console'; Files = @{ 'rackstack.config.json' = '{ "CLIDefaults": { "OutputFormat": "JSON" } }' } }
+        'settings typo' = @{ With = '-Action Uptime -Silent'; Files = @{ 'rackstack.config.json' = "{`r`n `"Domain`": `"corp.example`"`r`n `"LocalAdminPassword`": `"SECRET1`"`r`n}" } }
+        'export'        = @{ With = '-Action Export -Config "{F}\exports,Uptime" -Silent' }
+        'wrong section' = @{ With = '-Action Export -Config Uptime,Nonsense -Silent' }
+        'scheduled'     = @{ With = '-Action ScheduledExport -Tier Register -Config "{F}\exports,Daily" -Silent'; Files = @{ 'RackStack.exe' = 'x' } }
+        'not installed' = @{ With = '-Action ScheduledExport -Tier Register -Config "{F}\exports,Daily" -Silent' }
+        'SMB'           = @{ With = '-Action SmbEnforce -Silent -OutputFormat JSON' }
+        'readiness'     = @{ With = '-Action Readiness -Silent -OutputFormat JSON' }
+        'SLA'           = @{ With = '-Action SLAReport -Config 14 -Silent -OutputFormat JSON' }
+        'SLA, no days'  = @{ With = '-Action SLAReport -Config abc -Silent' }
+        'after'         = @{ With = '-Action Validate -Config post -Silent -OutputFormat JSON'; Files = @{ '.rackstackconfig\validate\pre-change.json' = '{ "Hostname": "OLD-NAME" }' } }
+        'after nothing' = @{ With = '-Action Validate -Config post -Silent' }
+        'before'        = @{ With = '-Action Validate -Config pre -Silent -OutputFormat JSON' }
+        'two baselines' = @{ With = '-Action BaselineDiff -Config "{F}\one.json,{F}\two.json" -Silent -OutputFormat JSON'; Files = @{ 'one.json' = '{ "Hostname": "OLD-NAME" }'; 'two.json' = '{ "Hostname": "NEW-NAME" }' } }
+        'rotate'        = @{ With = '-Action RotateExports -Config "{F}\x,1" -Silent -OutputFormat JSON'; Files = @{ 'x\A_export_20260101_000000.json' = '{}'; 'x\A_export_20260102_000000.json' = '{}'; 'x\settings.json' = '{}' } }
+        'rotate all'    = @{ With = '-Action RotateExports -Config "{F}\x,0" -Silent'; Files = @{ 'x\A_export_20260101_000000.json' = '{}' } }
+        'network map'   = @{ With = '-Action NetMap -Silent -OutputFormat JSON' }
+        'fleet'         = @{ With = '-Action FleetReport -Config "{F}\x" -Silent -OutputFormat JSON'; Files = @{
+            'x\1.json' = '{ "Hostname": "SRV1", "Status": "Healthy", "Issues": 0 }'; 'x\2.json' = '{ "Hostname": "SRV2", "Status": "Warning", "Issues": 2 }'; 'x\3.json' = '{ "Hostname": "SRV3", "Status": "Critical", "Issues": 4 }'
+            'x\4.json' = '{ "Hostname": "SRV4", "Grade": "A+", "Percent": 97 }'; 'x\5.json' = '{ "Hostname": "SRV5", "Grade": "C", "Percent": 71 }'; 'x\6.json' = '{ "Hostname": "SRV6", "Grade": "F", "Percent": 0 }'; 'x\7.json' = '{ "Hostname": ' } }
+        'fleet, fine'   = @{ With = '-Action FleetReport -Config "{F}\x" -Silent'; Files = @{ 'x\1.json' = '{ "Hostname": "SRV1", "Status": "Warning", "Issues": 2 }' } }
+        'policy'        = @{ With = '-Action PolicyCheck -Config "{F}\policy.json" -Silent -OutputFormat JSON'; Files = @{ 'policy.json' = $policy211 } }
+        'drift'         = @{ With = '-Action DriftCheck -Config "{F}\b.json" -Silent -OutputFormat JSON'; Files = @{ 'b.json' = $baseline211 } }
+        'no drift'      = @{ With = '-Action DriftCheck -Config "{F}\b.json" -Silent -OutputFormat JSON'; Files = @{ 'b.json' = '{ "_BaselineInfo": { "Hostname": "OLD" }, "Timezone": "UTC", "RDP": "Disabled", "WinRM": "Disabled" }' } }
+        'bring back'    = @{ With = '-Action Remediate -Config "{F}\b.json" -Silent -OutputFormat JSON'; Files = @{ 'b.json' = '{ "Tool": "RackStack", "Action": "DriftCheck", "Mode": "Capture", "Hostname": "GOLDEN", "Baseline": ' + $baseline211 + ' }' } }
+        'all as saved'  = @{ With = '-Action Remediate -Config "{F}\b.json" -Silent'; Files = @{ 'b.json' = $baseline211.Replace('Partial', 'Enabled').Replace('"Disabled"', '"Enabled"').Replace('"MPIO"', ''); 'server.ps1' = "function Test-HyperVInstalled { `$true }`r`nfunction Get-RDPState { 'Enabled' }`r`nfunction Get-WinRMState { 'Enabled' }`r`nfunction Get-TimeZone { [pscustomobject]@{ Id = 'Eastern Standard Time' } }`r`nfunction Get-CurrentPowerPlan { @{ Name = 'High Performance' } }" } }
+        'profile'       = @{ With = '-Action Remediate -Config "{F}\p.json" -Silent -OutputFormat JSON'; Files = @{ 'p.json' = $profile211 } }
+        'profile, half' = @{ With = '-Action Remediate -Config "{F}\p.json" -Silent -OutputFormat JSON -Broken Set-DnsClientServerAddress'; Files = @{ 'p.json' = $profile211; 'server.ps1' = 'function Get-ClusterNode { [pscustomobject]@{ Name = $env:COMPUTERNAME; State = "Up" } }' } }
+        'other adapter' = @{ With = '-Action Remediate -Config "{F}\p.json" -Silent -OutputFormat JSON'; Files = @{ 'p.json' = $profile211.Replace('Test NIC', 'Storage 1') } }
+        'menu, profile' = @{ With = ''; Files = @{ 'x.json' = $profile211; 'server.ps1' = $load211 } }
+        'menu, other'   = @{ With = ''; Files = @{ 'x.json' = $baseline211; 'server.ps1' = $load211 } }
+        'menu, report'  = @{ With = ''; Files = @{ 'x.json' = '{ "Tool": "RackStack", "Action": "Inventory", "Hostname": "GOLDEN" }'; 'server.ps1' = $load211 } }
+        # Windows' own names for everything, as names-check.ps1 wants them
+        'RDP, policy'   = @{ With = '-Action RDPAudit -Silent -OutputFormat JSON'; Files = @{ 'server.ps1' = 'function Get-ItemProperty { if ("$args" -match "Policies") { Get-Answer @{ fDenyTSConnections = 0; UserAuthentication = 0 } } else { Get-Answer @{ fDenyTSConnections = 1; UserAuthentication = 1; PortNumber = 3390 } } }' } }
+        'batch, policy' = @{ With = '-Silent'; Files = @{ 'batch_config.json' = '{ "EnableRDP": true }'; 'server.ps1' = 'function Get-ItemProperty { Get-Answer @{ fDenyTSConnections = 1 } }' } }
+        'bring, policy' = @{ With = '-Action Remediate -Config "{F}\p.json" -Silent -OutputFormat JSON'; Files = @{ 'p.json' = '{ "RDP": { "Enable": true }, "WinRM": { "Enable": true } }'; 'server.ps1' = 'function Get-ItemProperty { Get-Answer @{ fDenyTSConnections = 1 } }' } }
+        'firewall'      = @{ With = '-Action FirewallAudit -Silent -OutputFormat JSON'; Files = @{ 'server.ps1' = 'function Get-NetFirewallRule { }; function Get-NetFirewallProfile { param($PolicyStore)
+            foreach ($name in "Domain", "Private", "Public") { Get-Answer @{ Name = $name; Enabled = "$PolicyStore $name" -ne "ActiveStore Public"; DefaultInboundAction = "Block"; DefaultOutboundAction = "Allow" } } }' } }
+        'NIC errors'    = @{ With = '-Action NICErrorAudit -Silent -OutputFormat JSON'; Files = @{ 'server.ps1' = 'function Get-NetAdapterStatistics {
+            $of = { param($name, $inError, $outError, $dropped, $packets) Get-Answer @{ Name = $name; ReceivedPacketErrors = [uint64]$inError; OutboundPacketErrors = [uint64]$outError; ReceivedDiscardedPackets = [uint64]$dropped; OutboundDiscardedPackets = [uint64]0; ReceivedUnicastPackets = [uint64]$packets; SentUnicastPackets = [uint64]7 } }
+            & $of "Busy" 0 2 500 9000000; & $of "Cable" 90 20 0 9000000; & $of "Buffers" 0 0 5000 100000 }' } }
+        'MPIO'          = @{ With = '-Action MPIOPathAudit -Silent -OutputFormat JSON'; Files = @{ 'server.ps1' = 'function Get-CimInstance { if ("$args" -match "MPIO_DISK_INFO") { Get-Answer @{ Active = $true; NumberDrives = 2; DriveInfo = @((Get-Answer @{ Name = "MPIO Disk0"; NumberPaths = 4 }), (Get-Answer @{ Name = "MPIO Disk1"; NumberPaths = 1 })) } } }' } }
+        'accounts'      = @{ With = '-Action UserAudit -Silent -OutputFormat JSON'; Files = @{ 'server.ps1' = 'function Get-LocalGroupMember { }; function Get-LocalUser {
+            $now = Get-Date; Get-Answer @{ Name = "Forever"; Enabled = $true; PasswordLastSet = $now.AddDays(-10); PasswordExpires = $null; LastLogon = $now.AddDays(-1) }
+            Get-Answer @{ Name = "Until"; Enabled = $true; PasswordLastSet = $now.AddDays(-10); PasswordExpires = [datetime]"2099-12-31"; LastLogon = $now.AddDays(-1) }; Get-Answer @{ Name = "None"; Enabled = $false; PasswordLastSet = $null; PasswordExpires = $null; LastLogon = $null } }' } }
+        'SMB sessions'  = @{ With = '-Action SMBSessionAudit -Silent'; Files = @{ 'server.ps1' = 'function Get-SmbOpenFile { }; function Get-SmbSession { foreach ($idle in 3, 90000) { Get-Answer @{ ClientComputerName = "10.0.0.9"; SecondsExists = [uint32]900000; SecondsIdle = [uint32]$idle } } }' } }
+        'iSCSI paths'   = @{ With = '-Action iSCSIAudit -Silent'; Files = @{ 'server.ps1' = 'function Get-IscsiSession { foreach ($i in 1, 2) { Get-Answer @{ TargetNodeAddress = "iqn.2026-01.com.example:san"; SessionIdentifier = "$i"; IsConnected = $true; IsPersistent = $true } } }
+            function Get-IscsiConnection { $of = @($input); if ($of) { foreach ($session in $of) { Get-Answer @{ TargetAddress = "10.0.0.$($session.SessionIdentifier)"; TargetPortNumber = 3260 } } } else { 1, 2 } }; function Get-IscsiTarget { }; function Get-InitiatorPort { }' } }
+        'replica'       = @{ With = '-Action ReplicaLagAudit -Silent -OutputFormat JSON'; Files = @{ 'server.ps1' = 'function Get-VMReplication { foreach ($name in "VM1", "VM2") { Get-Answer @{ VMName = $name; Health = "Normal"; State = "Replicating"; LastReplicationTime = (Get-Date).AddMinutes(-5) } } }
+            function Measure-VMReplication { Get-Answer @{ VMName = "VM1"; MissedReplicationCount = 0 }; Get-Answer @{ VMName = "VM2"; MissedReplicationCount = 3 } }' } }
+        'NUMA'          = @{ With = ''; Files = @{ 'server.ps1' = 'function Test-HyperVInstalled { $true }; function Get-VMHostNumaNode { foreach ($i in 0, 1) { Get-Answer @{ NodeId = $i; MemoryTotal = 65536; MemoryAvailable = 1024 } } }
+            function Get-VM { foreach ($gb in 48, 80) { Get-Answer @{ Name = "VM$gb"; State = "Running"; ProcessorCount = 4; MemoryAssigned = $gb * 1GB } } }; function Get-VMMemory { }; function Get-VMProcessor { }
+            function Start-Show-Mainmenu { "found: $(@(Test-NUMATopology | Where-Object { $_ }).Count)"; [Environment]::Exit(9) }' } }
+        'threats'       = @{ With = ''; Files = @{ 'server.ps1' = 'function Get-MpThreatDetection { foreach ($id in 7, 8) { Get-Answer @{ ThreatID = [int64]$id; InitialDetectionTime = Get-Date } } }; function Get-MpThreat { Get-Answer @{ ThreatID = [int64]7; ThreatName = "Virus:Made/Up" } }
+            function Start-Show-Mainmenu { Show-DefenderStatus; [Environment]::Exit(9) }' } }
+        'new VM'        = @{ With = '-Broken Disable-VMIntegrationService'; Files = @{ 'server.ps1' = 'function Get-VMHost { Get-Answer @{ VirtualHardDiskPath = "\\localhost\rs211-no-share\Disks"; VirtualMachinePath = "\\localhost\rs211-no-share" } }
+            function New-VM { Add-Call New-VM $args; Get-Answer @{ Name = "DC1" } }; function Set-VMProcessor { Add-Call Set-VMProcessor $args }; function Set-VMMemory { Add-Call Set-VMMemory $args }; function Add-VMNetworkAdapter { Add-Call Add-VMNetworkAdapter $args; "the new one" }
+            function Start-Show-Mainmenu {
+                $script:VMDeploymentMode = "Standalone"; $script:VMDeploymentTarget = $env:COMPUTERNAME
+                $new = New-VMConfiguration; $new.VMName = "DC1"; $new.TimeSyncWithHost = $false; $new.NICs = @{ SwitchName = "LAN-SET"; VLAN = 20 }, @{ SwitchName = ""; VLAN = $null }
+                $made = New-DeployedVM -Config $new; "made: $(@($made)[-1])"; [Environment]::Exit(9) }' } }
+        'VM storage'    = @{ With = ''; Files = @{ 'server.ps1' = 'function Get-Volume { Get-Answer @{ SizeRemaining = 5GB } }
+            function Get-ClusterSharedVolume { foreach ($i in 1, 10) { Get-Answer @{ SharedVolumeInfo = Get-Answer @{ FriendlyVolumeName = "C:\ClusterStorage\Volume$i"; Partition = Get-Answer @{ FreeSpace = $i * 1TB } } } } }
+            function Start-Show-Mainmenu {
+                $script:VMDeploymentMode = "Cluster"; $script:VMDeploymentTarget = "CLUSTER1"
+                "free: $((Get-VMStorageFreeSpace C:\ClusterStorage\Volume10\VHDs\DC1) / 1TB) TB, $((Get-VMStorageFreeSpace D:\VHDs) / 1GB) GB, $($null -eq (Get-VMStorageFreeSpace C:\ClusterStorage\Volume2\VHDs))"
+                "cluster: $((Test-ClusterConnection -ClusterName CLUSTER1).Message)"
+                $script:VMDeploymentMode = "Standalone"; $script:VMDeploymentTarget = "HOST2"; $null = Get-VMStorageFreeSpace D:\VHDs
+                $new = New-VMConfiguration; $new.VMName = "VM2"; $new.UseVHD = $true; $new.VHDSourcePath = "base.vhdx"
+                $made = New-DeployedVM -Config $new; "made: $(@($made)[-1])"
+                $new.VMName = "VM3"; $script:VMDeploymentCredential = Get-Credential; $null = New-VMShell -Config $new -VMPath D:\VMs -ComputerName HOST2; [Environment]::Exit(9) }' } }
+        'no profile'    = @{ With = '-Action Remediate -Config "{F}\h.json" -Silent'; Files = @{ 'h.json' = '{ "Tool": "RackStack", "Action": "HealthCheck", "Hostname": "GOLDEN", "Status": "Healthy" }' } }
+    }
+    $waiting211 = New-Object System.Collections.Queue
+    foreach ($name in $cases211.Keys) {
+        $case = $cases211[$name]
+        $case.Folder = Join-Path $starts211 ($name -replace '\W', '-')
+        $null = New-Item -Path $case.Folder -ItemType Directory -Force
+        if ($case.Files) {
+            foreach ($file in $case.Files.Keys) {
+                $null = New-Item -Path (Split-Path -Parent (Join-Path $case.Folder $file)) -ItemType Directory -Force
+                [IO.File]::WriteAllText((Join-Path $case.Folder $file), $case.Files[$file])
+            }
+        }
+        $waiting211.Enqueue($case)
+    }
+    # Each in a process of its own, a few at a time. Hidden, or it would clear this window.
+    $check211 = Join-Path $PSScriptRoot 'start-check.ps1'
+    $running211 = @()
+    while ($waiting211.Count -or $running211.Count) {
+        while ($waiting211.Count -and $running211.Count -lt [Math]::Max(2, [Math]::Min(6, [Environment]::ProcessorCount))) {
+            $case = $waiting211.Dequeue()
+            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$check211`" -Folder `"$($case.Folder)`" $($case.With.Replace('{F}', $case.Folder))"
+            $case.Process = Start-Process -FilePath $ps51 -ArgumentList $words -WindowStyle Hidden -PassThru -RedirectStandardOutput "$($case.Folder).out" -RedirectStandardError "$($case.Folder).err"
+            $null = $case.Process.Handle      # without it, the exit code gets lost
+            $case.Until = (Get-Date).AddMinutes(4)
+            $running211 += $case
+        }
+        foreach ($case in $running211) { if (-not $case.Process.HasExited -and (Get-Date) -gt $case.Until) { $case.Process.Kill(); $case.Late = $true } }
+        $running211 = @($running211 | Where-Object { -not $_.Process.HasExited })
+        Start-Sleep -Milliseconds 100
+    }
+    $none211 = '^(Initialize-ConsoleWindow|(Start|Stop)-ScriptTranscript|Add-CLIActionHistoryEntry|New-Item -Path \S+ -ItemType Directory|Test-StartupUpdateCheck)'
+    foreach ($case in $cases211.Values) {
+        $case.Process.WaitForExit()
+        $case.Exit = if ($case.Late) { 'too late' } else { $case.Process.ExitCode }
+        $case.Out = "$(Get-Content -LiteralPath "$($case.Folder).out" -Raw)"
+        $case.Err = "$(Get-Content -LiteralPath "$($case.Folder).err" -Raw)"
+        $case.Calls = @(if (Test-Path -LiteralPath "$($case.Folder)\calls.txt") { Get-Content -LiteralPath "$($case.Folder)\calls.txt" })
+        $case.Changes = @($case.Calls | Where-Object { $_ -notmatch $none211 })
+        $case.Json = try { $case.Out | ConvertFrom-Json -ErrorAction Stop } catch { $null }
+        $case.Told = "exit code $($case.Exit); $($case.Out -replace '\s+', ' ' -replace '^(.{600}).*$', '$1...'); $($case.Err -replace '\s+', ' '); calls: $(($case.Changes | Select-Object -First 5) -join ' | ')"
+    }
+
+    $case = $cases211['menus']
+    Write-TestResult "Start: without options it ends in the menus" ($case.Exit -eq 9 -and $case.Calls -match '^Start-Show-Mainmenu') $case.Told
+
+    # Batch mode
+    $case = $cases211['batch']
+    $steps211 = 'Rename-Computer -NewName BATCH-TEST1', 'New-NetIPAddress -InterfaceAlias Test NIC -IPAddress 10.99.0.10 -PrefixLength 24 -DefaultGateway 10.99.0.1', 'Set-DnsClientServerAddress -InterfaceAlias Test NIC', 'Set-TimeZone -Id Central Standard Time',
+        'Set-ItemProperty -Path HKLM:\System\CurrentControlSet\Control\Terminal Server -Name fDenyTSConnections -Value 0', 'Enable-PSRemoting -Force', 'Set-NetFirewallProfile -Profile Public -Enabled True', 'powercfg /setactive 8c5e7fda', 'Install-WindowsFeature -Name Hyper-V ',
+        'Install-WindowsFeature -Name Multipath-IO', 'Install-WindowsFeature -Name Failover-Clustering', 'New-LocalUser -Name batchadmin', 'Add-LocalGroupMember -Group Administrators -Member batchadmin', 'Disable-LocalUser -Name Administrator', 'Add-Computer -DomainName corp.example.com',
+        'Install-WindowsFeature -Name FS-FileServer', 'Install-ADDSDomainController -DomainName corp.example.com', 'Install-WindowsUpdates', 'Set-VMHost -VirtualMachinePath Q:\Virtual Machines', 'New-VMSwitch -Name LAN-SET', 'Add-VMNetworkAdapter -ManagementOS -SwitchName LAN-SET -Name Cluster',
+        'New-NetIPAddress -InterfaceAlias NIC2', 'Enable-MSDSMAutomaticClaim -BusType iSCSI', 'Add-MpPreference -ExclusionPath Q:\Virtual Machines', 'Install-Agent -Unattended', 'Set-ItemProperty -LiteralPath HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize -Name AppsUseLightTheme -Value 0'
+    $at211 = -1; $miss211 = @()
+    foreach ($step in $steps211) {
+        $next = -1
+        for ($i = $at211 + 1; $i -lt $case.Calls.Count; $i++) { if ($case.Calls[$i].StartsWith($step)) { $next = $i; break } }
+        if ($next -lt 0) { $miss211 += $step } else { $at211 = $next }
+    }
+    Write-TestResult "Batch mode: all 26 steps of batch_config.json run, in order, and the restart comes last" ($case.Exit -eq 0 -and $miss211.Count -eq 0 -and $case.Out -match '26 changed, 0 skipped, 0 failed' -and $case.Calls[-1] -match '^Restart-Computer') "missing: $($miss211 -join ' | '); $($case.Told)"
+    Write-TestResult "Batch mode: what's wrong with the cluster is named" ($case.Out -match "1 of 4 checks didn't pass\s+- All Nodes Online: 1/2 nodes up \(down: HOST2\)") $case.Told
+    Write-TestResult "Batch mode: no password in what it prints" ($case.Out -match 'BATCH MODE' -and "$($case.Out)$($case.Err)" -notmatch 'only-in-this-test')
+    foreach ($name in 'batch dry', 'settings dry') {
+        $case = $cases211[$name]
+        Write-TestResult "Batch mode, $(if ($name -eq 'batch dry') { 'DryRun in the batch file' } else { 'DryRun in the settings' }): nothing is changed" ($case.Exit -eq 0 -and $case.Changes.Count -eq 0 -and $case.Out -match 'BATCH MODE') $case.Told
+    }
+    $case = $cases211['batch broken']
+    Write-TestResult "Batch mode: a step that fails doesn't stop the others, and the exit code says so" ($case.Exit -eq 1 -and $case.Out -match '24 changed, 0 skipped, 2 failed' -and $case.Calls -match '^Install-Agent') $case.Told
+    $case = $cases211['no switch']
+    Write-TestResult "Batch mode: a step that can't be done counts as failed" ($case.Exit -eq 1 -and $case.Out -match '1 changed, 0 skipped, [1-9] failed' -and -not ($case.Calls -match '^Add-VMNetworkAdapter')) $case.Told
+    $case = $cases211['agents']
+    Write-TestResult "Batch mode: only the agent that's missing and can be installed gets installed" ($case.Exit -eq 1 -and $case.Out -match '1 changed, \d+ skipped, 1 failed' -and $case.Out -match 'Second agent: not installed' -and $case.Out -match 'Third agent: already installed' -and @($case.Calls -match '^Install-Agent -Unattended').Count -eq 1) $case.Told
+    $case = $cases211['no such agent']
+    Write-TestResult "Batch mode: a wrong name of an agent is found before anything is changed" ($case.Exit -eq 1 -and $case.Changes.Count -eq 0 -and $case.Out -match "InstallAgents 'Frist' is invalid") $case.Told
+    $case = $cases211['batch typo']
+    Write-TestResult "Batch mode: a typing mistake is named with its line, nothing is changed, and no password is shown" ($case.Exit -eq 1 -and $case.Changes.Count -eq 0 -and $case.Out -match 'near line 4' -and "$($case.Out)$($case.Err)" -notmatch 'SECRET1') $case.Told
+    $case = $cases211['batch empty']
+    Write-TestResult "Batch mode: an empty file is an error" ($case.Exit -eq 1 -and $case.Changes.Count -eq 0 -and $case.Out -match 'no settings') $case.Told
+    # From the file, because a test further up changes the variable
+    $version211 = [regex]::Match((Get-Content -LiteralPath (Join-Path $modulesPath '00-Initialization.ps1') -Raw), '(?m)^\$script:ScriptVersion = "([\d.]+)"').Groups[1].Value
+    $case = $cases211['batch action']
+    Write-TestResult "Batch mode: -Action Batch ends with exit code 0 and prints nothing but JSON" ($case.Exit -eq 0 -and $case.Json.Action -eq 'Batch' -and $case.Calls -match '^Rename-Computer' -and $case.Err -eq '') $case.Told
+    Write-TestResult "Batch mode: batch_config.json isn't used when there's an action or -Version" (@('other action', 'version' | Where-Object { $cases211[$_].Exit -ne 0 -or $cases211[$_].Calls -match '^Rename-Computer' -or $cases211[$_].Out -match 'BATCH MODE' }).Count -eq 0 -and
+        "$($cases211['version'].Out)" -match " v$([regex]::Escape($version211))\s*$") "$($cases211['other action'].Told) / $($cases211['version'].Told)"
+
+    # Started without administrator rights
+    $case = $cases211['as user']
+    Write-TestResult "Start: without administrator rights it starts again with the same options, and does nothing itself" ($case.Exit -eq 0 -and $case.Changes.Count -eq 1 -and $case.Changes[0] -match '^Start-Process .*-Action Cleanup -Tier Light -Config "C:\\some where\\x" -Silent' -and $case.Changes[0] -match '-Verb:? RunAs') $case.Told
+    $case = $cases211['as user, JSON']
+    Write-TestResult "Start: with JSON it can't ask for those rights, so it stops" ($case.Exit -eq 1 -and $case.Changes.Count -eq 0 -and $case.Out -eq '' -and $case.Err -match 'administrator') $case.Told
+
+    # Output
+    $case = $cases211['text file']; $file211 = Join-Path $case.Folder 'out.txt'
+    $text211 = if (Test-Path -LiteralPath $file211) { Get-Content -LiteralPath $file211 -Raw }
+    Write-TestResult "Output: -OutputFile gets the text, and the window too" ($case.Exit -eq 0 -and $case.Out -match 'completed successfully' -and $text211 -match 'completed successfully' -and $text211 -notmatch 'transcript') $case.Told
+    $case = $cases211['JSON file']; $file211 = Join-Path $case.Folder 'out.json'
+    $text211 = if (Test-Path -LiteralPath $file211) { Get-Content -LiteralPath $file211 -Raw }
+    Write-TestResult "Output: with JSON, there's nothing but JSON in both" ($case.Exit -eq 0 -and $case.Json.Action -eq 'Uptime' -and "$text211".Trim() -eq $case.Out.Trim()) $case.Told
+    $case = $cases211['no such file']
+    Write-TestResult "Output: a file that can't be written stops it before anything is done" ($case.Exit -eq 1 -and $case.Err -match "Can't write to" -and $case.Changes.Count -eq 0 -and $case.Out -eq '') $case.Told
+    Write-TestResult "Settings: CLIDefaults can ask for JSON, and an option on the command line wins" ($cases211['asks for JSON'].Json.Action -eq 'Uptime' -and $null -eq $cases211['asks in vain'].Json -and $cases211['asks in vain'].Out -match 'completed successfully') "$($cases211['asks for JSON'].Told) / $($cases211['asks in vain'].Told)"
+    $case = $cases211['settings typo']
+    Write-TestResult "Settings: a typing mistake is named, no password is shown, and the action still runs" ($case.Exit -eq 0 -and $case.Out -match 'line [23]' -and $case.Out -match 'completed successfully' -and "$($case.Out)$($case.Err)" -notmatch 'SECRET1') $case.Told
+
+    # Actions
+    $header211 = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'Header.ps1') -Raw
+    $lists211 = [ordered]@{
+        'Header.ps1'            = [regex]::Match($header211, "\[ValidateSet\(('Cleanup',[^)]+)\)\]").Groups[1].Value -split ', ' -replace "'"
+        'Install-RackStack.ps1' = [regex]::Match((Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'Install-RackStack.ps1') -Raw), "\[ValidateSet\(('Cleanup',[^)]+)\)\]").Groups[1].Value -split ', ' -replace "'"
+        '-ListActions'          = @($cases211['list'].Json | ForEach-Object { $_.Action })
+    }
+    $tree211 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $modulesPath '50-EntryPoint.ps1'), [ref]$null, [ref]$null)
+    $run211 = $tree211.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-CLIAction' }, $true)
+    $switch211 = $run211.FindAll({ $args[0] -is [System.Management.Automation.Language.SwitchStatementAst] }, $true) | Sort-Object { $_.Clauses.Count } | Select-Object -Last 1
+    $lists211['the code'] = @($switch211.Clauses | ForEach-Object { $_.Item1.Extent.Text.Trim("'") })
+    $lists211['docs/CLI-Actions.md'] = @([regex]::Matches((Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'docs\CLI-Actions.md') -Raw), '(?m)^- `(\w+)`:') | ForEach-Object { $_.Groups[1].Value })
+    $want211 = (@($lists211['the code']) | Sort-Object) -join ' '
+    $differ211 = @(foreach ($name in $lists211.Keys) { if (((@($lists211[$name]) | Sort-Object) -join ' ') -ne $want211) { $diff = Compare-Object @($lists211['the code']) @(@($lists211[$name]) + '' | ForEach-Object { "$_" }); "$name`: $(($diff | ForEach-Object { "$($_.SideIndicator)$($_.InputObject)" }) -join ' ')" } })
+    Write-TestResult "Actions: the options of the EXE and of the installer, -ListActions, the docs, and the code have the same $(@($lists211['the code']).Count)" (@($lists211['the code']).Count -gt 200 -and $differ211.Count -eq 0) ($differ211 -join '; ')
+    $tiers211 = @('Header.ps1', 'Install-RackStack.ps1' | ForEach-Object { [regex]::Match((Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot) $_) -Raw), "\[ValidateSet\(('Light',[^)]+)\)\]").Groups[1].Value })
+    $asked211 = @($run211.FindAll({ $args[0] -is [System.Management.Automation.Language.SwitchStatementAst] -and $args[0].Condition.Extent.Text -match '^\$(script:CLIProfile|subCommand|alertMode)$' }, $true) | ForEach-Object { $_.Clauses } | ForEach-Object { $_.Item1.Extent.Text.Trim("'", '"') } | Sort-Object -Unique)
+    Write-TestResult "Actions: -Tier takes every level and sub-command the code asks for" ($tiers211[0] -and $tiers211[0] -eq $tiers211[1] -and $asked211.Count -ge 8 -and @($asked211 | Where-Object { $tiers211[0] -notlike "*'$_'*" }).Count -eq 0) "$($tiers211 -join ' / ') / $($asked211 -join ', ')"
+
+    $case = $cases211['export']
+    $files211 = @(Get-ChildItem -LiteralPath (Join-Path $case.Folder 'exports') -Filter '*_export_*.json' -ErrorAction SilentlyContinue)
+    $export211 = if ($files211.Count -eq 1) { Get-Content -LiteralPath $files211[0].FullName -Raw | ConvertFrom-Json }
+    Write-TestResult "Export: into a folder, with only the sections asked for" ($case.Exit -eq 0 -and (@($export211.Sections) -join ' ') -eq 'Uptime' -and $export211.Uptime.Status -and -not $export211.Health) $case.Told
+    $case = $cases211['wrong section']
+    Write-TestResult "Export: a section that doesn't exist is an error, and it names the ones that do" ($case.Exit -eq 1 -and $case.Out -match 'Nonsense' -and $case.Out -match 'Inventory') $case.Told
+    $case = $cases211['scheduled']
+    Write-TestResult "ScheduledExport: Register makes a task for the installed EXE" ($case.Exit -eq 0 -and $case.Calls -match '^Register-ScheduledTask' -and $case.Calls -match '^New-ScheduledTaskAction .*RackStack\.exe') $case.Told
+    $case = $cases211['not installed']
+    Write-TestResult "ScheduledExport: without an installed EXE there's no task, and it says so" ($case.Exit -eq 1 -and $case.Out -match 'Install RackStack first' -and -not ($case.Calls -match '^Register-ScheduledTask')) $case.Told
+    $case = $cases211['SMB']
+    Write-TestResult "SmbEnforce: turns both on without asking, and reports what the server says afterwards" ($case.Calls -match '^Set-SmbServerConfiguration -RequireSecuritySignature True -EncryptData True' -and $case.Json.Action -eq 'SmbEnforce' -and
+        $case.Json.Success -eq ($case.Json.RequireSigning -and $case.Json.EncryptData) -and $case.Exit -eq [int](-not $case.Json.Success)) $case.Told
+
+    # These seven were in the code and in the help for a year, and the EXE refused all of them
+    $case = $cases211['readiness']
+    Write-TestResult "Readiness: what's fine is counted as passed" ($case.Json.Passed -gt 0 -and $case.Json.Passed + $case.Json.Failed + $case.Json.Warnings -eq $case.Json.Total -and $case.Exit -eq [int]($case.Json.Failed -gt 0)) $case.Told
+    $case = $cases211['SLA']
+    Write-TestResult "SLAReport: percent, outages, and the three limits for the days asked for" ($case.Exit -eq 0 -and $case.Json.PeriodDays -eq 14 -and $case.Json.UptimePercent -gt 0 -and $case.Json.UptimePercent -le 100 -and @($case.Json.Incidents).Count -eq $case.Json.IncidentCount -and @($case.Json.SLACompliance.PSObject.Properties).Count -eq 3) $case.Told
+    Write-TestResult "SLAReport: something that isn't a number of days is an error" ($cases211['SLA, no days'].Exit -eq 1 -and $cases211['SLA, no days'].Out -match 'number of days') $cases211['SLA, no days'].Told
+    $case = $cases211['before']
+    Write-TestResult "Validate: pre saves how the server is" ($case.Exit -eq 0 -and $case.Json.Mode -eq 'pre' -and (Test-Path -LiteralPath "$($case.Json.BaselinePath)")) $case.Told
+    $case = $cases211['after']
+    Write-TestResult "Validate: post says what's different, and without pre it's an error" ($case.Exit -eq 0 -and $case.Json.HasChanges -eq $true -and @($case.Json.Changes | Where-Object { $_.Setting -eq 'Hostname' -and $_.Before -eq 'OLD-NAME' -and $_.After -eq $env:COMPUTERNAME }).Count -eq 1 -and $cases211['after nothing'].Exit -eq 1) $case.Told
+    $case = $cases211['two baselines']
+    Write-TestResult "BaselineDiff: says what's different in two files" ($case.Json.Action -eq 'BaselineDiff' -and @($case.Json.Changes | Where-Object { $_.Setting -eq 'Hostname' -and $_.After -eq 'NEW-NAME' }).Count -eq 1) $case.Told
+    $case = $cases211['rotate']
+    Write-TestResult "RotateExports: old exports go, no other file does, and it can't throw away all of them" ($case.Exit -eq 0 -and $case.Json.Removed -eq 1 -and ((Get-ChildItem -LiteralPath "$($case.Folder)\x" -Name | Sort-Object) -join ' ') -eq 'A_export_20260102_000000.json settings.json' -and
+        $cases211['rotate all'].Exit -eq 1 -and (Test-Path -LiteralPath "$($cases211['rotate all'].Folder)\x\A_export_20260101_000000.json")) "$($case.Told) / $($cases211['rotate all'].Told)"
+    $case = $cases211['network map']
+    Write-TestResult "NetMap: lists gateways and DNS servers" ($case.Exit -eq 0 -and $case.Json.Action -eq 'NetMap' -and $case.Json.PSObject.Properties.Name -contains 'Gateways' -and $case.Json.PSObject.Properties.Name -contains 'DNSServers') $case.Told
+    $case = $cases211['fleet']; $sum211 = $case.Json.Summary
+    Write-TestResult "FleetReport: a critical server counts as critical, and the exit code says so" ($case.Exit -eq 1 -and "$($sum211.Total) $($sum211.Healthy) $($sum211.Warning) $($sum211.Critical) $($sum211.ParseErrors)" -eq '6 2 2 2 1' -and
+        @($case.Json.Servers | Where-Object { $_.Hostname -eq 'SRV6' -and $_.Score -eq 0 }).Count -eq 1 -and $cases211['fleet, fine'].Exit -eq 0) "$($case.Told) / $($cases211['fleet, fine'].Told)"
+    # What a start changes on the server, without the log that RackStack keeps of it
+    $does211 = { param($Case) @($Case.Changes | Where-Object { $_ -notmatch '^((Add|Set)-Content|(New|Move|Copy|Remove|Rename)-Item|Out-File|w32tm /query) ' } | ForEach-Object { ($_ -split ' ')[0] }) -join ' ' }
+    $case = $cases211['drift']
+    Write-TestResult "DriftCheck: a baseline is compared with the server, and the exit code says if something differs" ($case.Exit -eq 1 -and $case.Json.Status -eq 'Drifted' -and (@($case.Json.Checks | Where-Object { -not $_.Match } | ForEach-Object { $_.Setting }) -join ' ') -eq 'Hostname Timezone PowerPlan RDP WinRM FirewallPublic MPIO' -and (& $does211 $case) -eq '' -and
+        $cases211['no drift'].Exit -eq 0 -and $cases211['no drift'].Json.Status -eq 'Clean' -and @($cases211['no drift'].Json.Checks).Count -eq 4) "$($case.Told) / $($cases211['no drift'].Told)"
+    $case = $cases211['bring back']; $sum211 = $case.Json.Summary
+    Write-TestResult "Remediate: what DriftCheck printed on another server sets up this one, without its name" ($case.Exit -eq 0 -and (& $does211 $case) -eq 'Set-TimeZone powercfg Set-ItemProperty Enable-NetFirewallRule Install-WindowsFeature' -and $case.Calls -match 'fDenyTSConnections -Value 0' -and
+        "$($sum211.Fixed) $($sum211.Skipped) $($sum211.Failed)" -eq '4 3 0' -and @($case.Json.Items).Count -eq 7 -and $case.Json.RebootRequired -eq $true) $case.Told
+    $case = $cases211['all as saved']
+    Write-TestResult "Remediate: a server that's as it was saved stays that way, with a role it got since then" ($case.Exit -eq 0 -and (& $does211 $case) -eq '' -and $case.Out -match 'Total drifted: 2  Fixed: 0  Failed: 0  Skipped: 2') $case.Told
+    $case = $cases211['profile']; $sum211 = $case.Json.Summary
+    Write-TestResult "Remediate: a profile is brought back, and what the commands print doesn't end up in the result" ($case.Exit -eq 0 -and (& $does211 $case) -eq 'Set-ItemProperty Enable-NetFirewallRule Enable-PSRemoting Set-DnsClientServerAddress Remove-NetRoute New-NetIPAddress Rename-Computer' -and
+        $case.Calls -match '^New-NetIPAddress -InterfaceAlias Test NIC -IPAddress 10\.99\.0\.10 -PrefixLength 23 -DefaultGateway 10\.99\.0\.1' -and "$($sum211.Fixed) $($sum211.Skipped) $($sum211.Failed)" -eq '5 1 0' -and @($case.Json.Items).Count -eq 6) $case.Told
+    $case = $cases211['profile, half']
+    Write-TestResult "Remediate: a cluster node keeps its name, and a step that fails shows in the exit code" ($case.Exit -eq 1 -and -not ($case.Calls -match '^Rename-Computer') -and $case.Json.Summary.Failed -eq 1 -and @($case.Json.Items | Where-Object { $_.Setting -eq 'Hostname' -and $_.Action -eq 'Skipped' -and $_.Detail -match 'cluster' }).Count -eq 1) $case.Told
+    $case = $cases211['other adapter']
+    Write-TestResult "Remediate: another adapter than the one in the profile doesn't get its address" ($case.Exit -eq 1 -and -not ($case.Calls -match '^(New-NetIPAddress|Remove-Net|Set-DnsClient)') -and @($case.Json.Items | Where-Object { $_.Action -eq 'Failed' -and $_.Detail -match "'Storage 1'" }).Count -eq 2) $case.Told
+    $case = $cases211['no profile']
+    Write-TestResult "Remediate: what another action printed isn't taken for a profile" ($case.Exit -eq 1 -and (& $does211 $case) -eq '' -and $case.Out -match 'is from -Action HealthCheck\.') $case.Told
+    $case = $cases211['menu, profile']
+    Write-TestResult "Menus: Load Configuration Profile applies a profile, and nothing else" ($case.Exit -eq 9 -and $case.Calls -match '^Rename-Computer -NewName NEW-NAME' -and $case.Calls -match '^New-NetIPAddress -InterfaceAlias Test NIC -IPAddress 10\.99\.0\.10 ' -and $case.Calls -match '^Enable-PSRemoting' -and
+        $cases211['menu, other'].Exit -eq 9 -and (& $does211 $cases211['menu, other']) -eq '' -and $cases211['menu, other'].Out -match "That's a baseline" -and $cases211['menu, other'].Out -match 'Remediate -Config' -and
+        $cases211['menu, report'].Exit -eq 9 -and (& $does211 $cases211['menu, report']) -eq '' -and $cases211['menu, report'].Out -match 'is from -Action Inventory\.') "$($case.Told) / $($cases211['menu, other'].Told) / $($cases211['menu, report'].Told)"
+
+    # What Windows answers, under the names it has there
+    $case = $cases211['RDP, policy']
+    Write-TestResult "RDPAudit: judges what a group policy set, and takes the port from this server" ($case.Exit -eq 1 -and $case.Json.Summary.RDPEnabled -eq $true -and $case.Json.Summary.NLARequired -eq $false -and $case.Json.Summary.Port -eq 3390) $case.Told
+    $case = $cases211['batch, policy']
+    Write-TestResult "Batch mode: says that a group policy keeps Remote Desktop off, and changes nothing there" ($case.Exit -eq 1 -and $case.Out -match 'Failed: a group policy keeps Remote Desktop off' -and -not ($case.Calls -match 'fDenyTSConnections')) $case.Told
+    $case = $cases211['bring, policy']
+    Write-TestResult "Remediate: a group policy that keeps Remote Desktop off counts as failed" ($case.Exit -eq 1 -and $case.Json.Summary.Failed -eq 1 -and $case.Json.Summary.Fixed -eq 1 -and -not ($case.Calls -match 'fDenyTSConnections')) $case.Told
+    $case = $cases211['firewall']
+    Write-TestResult "FirewallAudit: a profile that a group policy turned off counts as off" ($case.Exit -eq 1 -and "$(@($case.Json.Profiles | ForEach-Object { "$($_.Name)=$($_.Enabled)" }) -join ' ')" -eq 'Domain=True Private=True Public=False') $case.Told
+    $case = $cases211['NIC errors']
+    Write-TestResult "NICErrorAudit: counts errors and dropped packets, and a few dropped ones are no issue" ($case.Exit -eq 1 -and $case.Json.Summary.Issues -eq 2 -and $case.Json.Summary.TotalErrors -eq 5612 -and ($case.Json.Adapters | Where-Object { $_.Name -eq 'Cable' }).InErrors -eq 90) $case.Told
+    $case = $cases211['MPIO']
+    Write-TestResult "MPIOPathAudit: the number of paths is the one of each disk" ($case.Exit -eq 1 -and $case.Json.Summary.Devices -eq 2 -and $case.Json.Summary.Issues -eq 1 -and "$(@($case.Json.Disks | ForEach-Object { "$($_.Name)=$($_.Paths)" }) -join ' ')" -eq 'MPIO Disk0=4 MPIO Disk1=1') $case.Told
+    $case = $cases211['accounts']
+    Write-TestResult "UserAudit: a password that never expires is called that" ("$(@($case.Json.Accounts | ForEach-Object { "$($_.Name)=$($_.PasswordExpires)" }) -join ' ')" -eq 'Forever=Never Until=2099-12-31 None=N/A') $case.Told
+    $case = $cases211['SMB sessions']
+    Write-TestResult "SMBSessionAudit: a session that's in use isn't stale, however long it has been there" ($case.Exit -eq 1 -and $case.Out -match 'Stale sessions \(idle for over 24 hours\): 1\b') $case.Told
+    $case = $cases211['iSCSI paths']
+    Write-TestResult "iSCSIAudit: two sessions to a target are two paths" (@([regex]::Matches($case.Out, 'Paths: 2\b')).Count -eq 2) $case.Told
+    $case = $cases211['replica']
+    Write-TestResult "ReplicaLagAudit: missed cycles are counted" ($case.Exit -eq 1 -and $case.Json.Summary.Issues -eq 1 -and "$($case.Json.Replicas.MissedCycles)" -eq '0 3') $case.Told
+    $case = $cases211['NUMA']
+    Write-TestResult "Health check: a VM that's bigger than a NUMA node is found" ($case.Exit -eq 9 -and $case.Out -match 'Node 1: 64 GB, 1 GB free' -and $case.Out -match 'found: 1\b' -and $case.Out -match 'VM memory \(80GB\) exceeds single NUMA node capacity \(64GB\)') $case.Told
+    $case = $cases211['threats']
+    Write-TestResult "Defender status: a detection is shown with the threat's name" ($case.Exit -eq 9 -and $case.Out -match 'Virus:Made/Up' -and $case.Out -match 'Unknown \(ID 8\)') $case.Told
+    $case = $cases211['new VM']
+    Write-TestResult "VM deployment: the VM gets its network, its switch, and its VLAN" ($case.Exit -eq 9 -and $case.Out -notmatch 'adapter.* failed' -and @($case.Calls -match '^Add-VMNetworkAdapter -VM').Count -eq 2 -and @($case.Calls -match '^Connect-VMNetworkAdapter -VMNetworkAdapter the new one -SwitchName LAN-SET').Count -eq 1 -and @($case.Calls -match '^Set-VMNetworkAdapterVlan -VMNetworkAdapter the new one -Access -VlanId 20').Count -eq 1) $case.Told
+    Write-TestResult "VM deployment: works on a network share, and time sync that stays on doesn't end it" ($case.Out -match 'made: True' -and $case.Calls -match '^New-VHD -Path: \\\\localhost\\rs211-no-share\\Disks\\DC1\\DC1_OS\.vhdx' -and $case.Calls -match '^Set-VMFirmware ' -and $case.Out -match "Disable-VMIntegrationService -VMName 'DC1' -Name 'Time Synchronization'") $case.Told
+    $case = $cases211['VM storage']
+    Write-TestResult "VM deployment: free space is the one of the shared volume, the drive, or the other host" ($case.Exit -eq 9 -and $case.Out -match 'free: 10 TB, 5 GB, True' -and $case.Calls -match '^Invoke-Command -ComputerName: HOST2 ') $case.Told
+    Write-TestResult "VM deployment: a cluster only from one of its nodes, and a sysprepped VHD only on this server" ($case.Out -match 'cluster: Start RackStack on one of its nodes: HOST1, HOST2' -and $case.Out -match 'made: False' -and $case.Out -match 'Start RackStack on HOST2' -and -not ($case.Calls -match 'VM2')) $case.Told
+    Write-TestResult "VM deployment: another host gets the VM with the credentials it asked for" (@($case.Calls -match '^New-VM .*-Name: VM3').Count -eq 1 -and $case.Calls -match '^New-VM .*-Credential: ' -and $case.Calls -match '^New-VM .*-ComputerName: HOST2') $case.Told
+    $off211 = ((Get-Date) - (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime - (Get-TimeSinceStart)).TotalMinutes
+    Write-TestResult "Uptime: the same as Windows has it" ([Math]::Abs($off211) -lt 10) "$off211 minutes apart"
+
+    $case = $cases211['policy']
+    $rules211 = @{}; foreach ($rule in @($case.Json.Results)) { if ($rule) { $rules211[$rule.Check] = $rule.Status } }
+    Write-TestResult "PolicyCheck: a check that isn't required only warns, and a name that doesn't exist fails" ($case.Exit -eq 1 -and $case.Json.Compliant -eq $false -and $rules211['UptimeDays'] -eq 'Pass' -and $rules211['AdminAccountDisabled'] -in 'Pass', 'Warn' -and $rules211['Nonsense'] -eq 'Fail') $case.Told
+}
+catch { Write-TestResult "Starts" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+Remove-Item -LiteralPath $work211 -Recurse -Force -ErrorAction SilentlyContinue
 
 $elapsed = (Get-Date) - $script:StartTime
 

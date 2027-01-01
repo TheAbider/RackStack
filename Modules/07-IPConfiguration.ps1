@@ -368,6 +368,8 @@ function Set-VMDNSAddress {
         [string]$selectedAdapterName
     )
 
+    if (Test-DryRunStop 'changing the DNS servers') { return }
+
     # Helper function to set DNS from preset
     function Set-DNSFromPreset {
         param (
@@ -515,6 +517,8 @@ function Disable-AllIPv6 {
     Clear-Host
     Write-CenteredOutput "Disable IPv6 on All Adapters" -color "Info"
 
+    if (Test-DryRunStop 'turning IPv6 off') { return }
+
     $adapters = @(Get-NetAdapter -ErrorAction SilentlyContinue)
     if ($adapters.Count -eq 0) {
         Write-OutputColor "  No network adapters found." -color "Error"
@@ -615,6 +619,8 @@ function Show-IPConfigSummary {
 function Rename-NetworkAdapter {
     Clear-Host
     Write-CenteredOutput "Rename Network Adapter" -color "Info"
+
+    if (Test-DryRunStop 'renaming a network adapter') { return }
 
     # Get all adapters
     $adapters = Get-NetAdapter -ErrorAction SilentlyContinue | Sort-Object Name

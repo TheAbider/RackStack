@@ -13,6 +13,8 @@ function Export-VMWizard {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'exporting a VM') { return }
+
     # Get list of VMs
     $vmParams = @{}
     if ($ComputerName) { $vmParams['ComputerName'] = $ComputerName }
@@ -82,7 +84,7 @@ function Export-VMWizard {
     if (-not (Test-Path -LiteralPath $exportPath)) {
         Write-OutputColor "  Creating export directory: $exportPath" -color "Info"
         try {
-            $null = New-Item -LiteralPath $exportPath -ItemType Directory -Force -ErrorAction Stop
+            $null = New-Item -Path $exportPath -ItemType Directory -Force -ErrorAction Stop
         }
         catch {
             Write-OutputColor "  Failed to create export directory: $_" -color "Error"
@@ -327,6 +329,8 @@ function Import-VMWizard {
         [System.Management.Automation.PSCredential]$Credential = $null
     )
 
+    if (Test-DryRunStop 'importing a VM') { return }
+
     # Note: ComputerName/Credential reserved for future remote import support
     $null = $ComputerName
     $null = $Credential
@@ -427,7 +431,7 @@ function Import-VMWizard {
         }
         if (-not (Test-Path -LiteralPath $destPath)) {
             try {
-                $null = New-Item -LiteralPath $destPath -ItemType Directory -Force -ErrorAction Stop
+                $null = New-Item -Path $destPath -ItemType Directory -Force -ErrorAction Stop
                 Write-OutputColor "  Created destination: $destPath" -color "Info"
             } catch {
                 Write-OutputColor "  Cannot create destination '$destPath': $($_.Exception.Message)" -color "Error"

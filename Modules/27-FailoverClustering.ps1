@@ -198,6 +198,8 @@ function New-ClusterWizard {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'creating a cluster') { return }
+
     # Check if already in a cluster
     $clusterCheck = Invoke-WithTimeout -ScriptBlock { Get-Cluster } -TimeoutSeconds 15 -Activity "Checking cluster membership"
     $existingCluster = if ($clusterCheck.TimedOut) { $null } else { $clusterCheck.Result }
@@ -343,6 +345,8 @@ function Add-NodeToCluster {
     Write-OutputColor "  ║$(("                     JOIN EXISTING CLUSTER").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'joining a cluster') { return }
 
     # Check if already in a cluster
     $clusterCheck = Invoke-WithTimeout -ScriptBlock { Get-Cluster } -TimeoutSeconds 15 -Activity "Checking cluster membership"
@@ -520,6 +524,7 @@ function Edit-ClusterSharedVolume {
     $choice = Read-Host "  Select"
     $navResult = Test-NavigationCommand -UserInput $choice
     if ($navResult.ShouldReturn) { return }
+    if ($choice -in '1', '2' -and (Test-DryRunStop 'changing the cluster shared volumes')) { return }
 
     switch ($choice) {
         "1" {
@@ -744,6 +749,7 @@ function Set-LiveMigrationSettings {
         $choice = Read-Host "  Select"
         $navResult = Test-NavigationCommand -UserInput $choice
         if ($navResult.ShouldReturn) { return }
+        if ($choice -in '1', '2', '3', '4', '5' -and (Test-DryRunStop 'changing the live migration settings' -Pause)) { continue }
 
         switch ($choice) {
             "1" {
@@ -857,13 +863,15 @@ function Set-LiveMigrationSettings {
             "5" {
                 Write-OutputColor "" -color "Info"
                 Write-OutputColor "  Current allowed networks for Live Migration:" -color "Info"
-                $networks = $vmHost.VirtualMachineMigrationNetworks
-                if ($networks) {
-                    foreach ($net in $networks) {
-                        Write-OutputColor "    $net" -color "Info"
-                    }
-                } else {
+                $networks = @(Get-VMMigrationNetwork -ErrorAction SilentlyContinue | ForEach-Object { $_.Subnet })
+                $anyNetwork = $vmHost.UseAnyNetworkForMigration
+                if ($anyNetwork) {
                     Write-OutputColor "    Any network (not restricted)" -color "Warning"
+                } elseif ($networks.Count -eq 0) {
+                    Write-OutputColor "    None" -color "Warning"
+                }
+                foreach ($net in $networks) {
+                    Write-OutputColor "    $net$(if ($anyNetwork) { '  (has no effect as long as any network is allowed)' })" -color "Info"
                 }
                 Write-OutputColor "" -color "Info"
                 Write-OutputColor "  Enter subnet to add (e.g., 192.168.1.0/24) or leave blank:" -color "Info"
@@ -879,6 +887,10 @@ function Set-LiveMigrationSettings {
                     try {
                         Add-VMMigrationNetwork -Subnet $newNet -ErrorAction Stop
                         Write-OutputColor "  Added $newNet to allowed networks." -color "Success"
+                        if ($anyNetwork) {
+                            Write-OutputColor "  Hyper-V still uses any network. To use only the listed ones:" -color "Warning"
+                            Write-OutputColor "    Set-VMHost -UseAnyNetworkForMigration `$false" -color "Warning"
+                        }
                         Add-SessionChange -Category "Cluster" -Description "Added Live Migration network: $newNet"
                         Clear-MenuCache
                     }
@@ -949,6 +961,7 @@ function Set-ClusterQuorumConfig {
     $choice = Read-Host "  Select"
     $navResult = Test-NavigationCommand -UserInput $choice
     if ($navResult.ShouldReturn) { return }
+    if ($choice -in '1', '2', '3', '4' -and (Test-DryRunStop 'changing the quorum')) { return }
 
     switch ($choice) {
         "1" {
@@ -1179,6 +1192,8 @@ function Suspend-ClusterNodeForMaintenance {
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
 
+    if (Test-DryRunStop 'draining a cluster node') { return }
+
     # Get cluster nodes
     $nodes = @(Get-ClusterNode -ErrorAction SilentlyContinue)
     if ($nodes.Count -eq 0) {
@@ -1293,6 +1308,8 @@ function Resume-ClusterNodeFromMaintenance {
     Write-OutputColor "  ║$(("                       RESUME CLUSTER NODE").PadRight(72))║" -color "Info"
     Write-OutputColor "  ╚════════════════════════════════════════════════════════════════════════╝" -color "Info"
     Write-OutputColor "" -color "Info"
+
+    if (Test-DryRunStop 'resuming a cluster node') { return }
 
     $nodes = @(Get-ClusterNode -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Paused' })
     if ($nodes.Count -eq 0) {
@@ -1422,10 +1439,11 @@ function Start-ClusterValidationReport {
     }
     catch { }
 
-    $secureDir = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secureDir)) { $secureDir = $script:TempPath }
-    $reportDir = Join-Path $secureDir "ClusterValidation"
-    if (-not (Test-Path -LiteralPath $reportDir)) { $null = New-Item -LiteralPath $reportDir -ItemType Directory -Force -ErrorAction SilentlyContinue }
+    $reportDir = Get-RackStackSecureStateDir -Sub 'ClusterValidation'
+    if (-not $reportDir) {
+        if ($jsonOut) { Write-Output (@{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ClusterValidationReport'; Hostname = $env:COMPUTERNAME; Available = $true; OverallResult = 'Error' } | ConvertTo-Json) }
+        return $false
+    }
     $base = Join-Path $reportDir "ClusterValidation_$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 
     if (-not $jsonOut) {

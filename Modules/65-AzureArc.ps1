@@ -105,6 +105,8 @@ function Install-AzureArcAgent {
         return $true
     }
 
+    if (Test-DryRunStop 'installing the Azure Arc agent') { return $false }
+
     $url = if ($null -ne $script:AzureArc -and -not [string]::IsNullOrWhiteSpace($script:AzureArc.AgentInstallerUrl)) {
         $script:AzureArc.AgentInstallerUrl
     } else {
@@ -119,7 +121,11 @@ function Install-AzureArcAgent {
         return $false
     }
 
-    $msiPath = Join-Path $script:TempPath "AzureConnectedMachineAgent.msi"
+    # Only administrators can open this folder, so nobody can swap the file between the signature
+    # check and msiexec.
+    $msiPath = New-ProtectedFilePath -SubDir 'download' -FileName 'AzureConnectedMachineAgent.msi'
+    if (-not $msiPath) { return $false }
+    $msiLog = Join-Path (Split-Path -Parent $msiPath) 'arc-agent-install.log'
     Write-OutputColor "  Downloading Azure Connected Machine Agent..." -color "Info"
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -158,10 +164,10 @@ function Install-AzureArcAgent {
     Write-OutputColor "  Installing agent (msiexec /qn)..." -color "Info"
     try {
         $proc = Start-Process -FilePath 'msiexec.exe' `
-            -ArgumentList @('/i', $msiPath, '/qn', '/l*v', (Join-Path $script:TempPath 'arc-agent-install.log')) `
+            -ArgumentList @('/i', "`"$msiPath`"", '/qn', '/l*v', "`"$msiLog`"") `
             -Wait -PassThru -ErrorAction Stop
         if ($proc.ExitCode -ne 0) {
-            Write-OutputColor "  msiexec returned exit code $($proc.ExitCode). See arc-agent-install.log." -color "Error"
+            Write-OutputColor "  msiexec returned exit code $($proc.ExitCode). See $msiLog" -color "Error"
             return $false
         }
     }
@@ -337,6 +343,7 @@ function Invoke-AzureArcDisconnect {
         return $false
     }
 
+    if (Test-DryRunStop 'disconnecting from Azure Arc') { return $false }
     if (-not (Confirm-UserAction -Message "  Disconnect '$($status.ResourceName)' from Azure Arc?")) {
         Write-OutputColor "  Cancelled." -color "Info"
         return $false

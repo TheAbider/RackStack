@@ -1,10 +1,9 @@
 ﻿#region ===== CIS BENCHMARK COMPLIANCE SCANNER (READ-ONLY) =====
 # Score this server against a subset of the CIS Microsoft Windows Server
-# Level 1 benchmark and emit a graded HTML + JSON report. This module is
+# Level 1 benchmark and emit a graded HTML report. This module is
 # strictly READ-ONLY: it probes current state (registry, secedit, auditpol,
 # firewall, SMB, BitLocker, Defender, Secure Boot) and scores it — it never
-# changes a setting. Remediation stays in the existing Harden / Remediate
-# path; each failing control names the setting that fixes it.
+# changes a setting. Each failing control names the setting that fixes it.
 #
 # The control set is DATA-DRIVEN: Get-CISControlTable returns one row per
 # control (Id, Title, Section, Severity, Expected, RemediationHint, and a
@@ -99,7 +98,7 @@ function Get-CISProbeData {
     $p.Audit = Get-CISAuditPolicy
     try {
         $p.Firewall = @{}
-        foreach ($f in (Get-NetFirewallProfile -ErrorAction Stop)) { $p.Firewall["$($f.Name)"] = $f }
+        foreach ($f in (Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)) { $p.Firewall["$($f.Name)"] = $f }
     }
     catch { $p.Firewall = $null }
     try { $p.Smb = Get-SmbServerConfiguration -ErrorAction Stop } catch { $p.Smb = $null }
@@ -243,12 +242,12 @@ function Get-CISControlTable {
         }
         # ---- RDP ----
         [ordered]@{ Id = "CIS-RDP.1"; Title = "RDP Network Level Authentication required"; Section = "Remote Desktop"; Severity = "High"
-            Expected = "UserAuthentication = 1"; RemediationHint = "Enable NLA (Harden / RDP menu sets UserAuthentication=1)"
-            Check = { param($p) $v = Get-CISRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'UserAuthentication'; New-CISResult $v ($v -eq 1) }
+            Expected = "UserAuthentication = 1"; RemediationHint = "Security & Access > Enable Remote Desktop sets it, or UserAuthentication = 1 on RDP-Tcp"
+            Check = { param($p) $v = Get-RDPSetting -Name 'UserAuthentication'; New-CISResult $v ($v -eq 1) }
         }
         [ordered]@{ Id = "CIS-RDP.2"; Title = "RDP minimum encryption level high (>= 3)"; Section = "Remote Desktop"; Severity = "Medium"
             Expected = ">= 3"; RemediationHint = "Set MinEncryptionLevel = 3 on RDP-Tcp"
-            Check = { param($p) $v = Get-CISRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'MinEncryptionLevel'; New-CISResult $v ($null -ne $v -and [int]$v -ge 3) }
+            Check = { param($p) $v = Get-RDPSetting -Name 'MinEncryptionLevel'; New-CISResult $v ($null -ne $v -and [int]$v -ge 3) }
         }
         # ---- 17.x Audit Policy ----
         [ordered]@{ Id = "CIS-17.5.x"; Title = "Audit Logon = Success and Failure"; Section = "17 Audit Policy"; Severity = "Medium"
@@ -355,24 +354,12 @@ function Invoke-CISComplianceScan {
     }
 }
 
-# Resolve the hardened directory for compliance report output.
-function Get-CISReportDir {
-    $secure = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secure)) {
-        Write-OutputColor "  Warning: could not use the protected state directory; the report will go to" -color "Warning"
-        Write-OutputColor "  a non-hardened path. A compliance report enumerates this host's security gaps —" -color "Warning"
-        Write-OutputColor "  restrict its ACL before sharing it." -color "Warning"
-        $secure = $script:TempPath
-    }
-    $dir = Join-Path $secure "compliance"
-    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -LiteralPath $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
-    return $dir
-}
-
 # Write the scored result to an HTML report (atomic: build -> .tmp -> Move).
 function Export-CISComplianceHTML {
     param([Parameter(Mandatory = $true)]$Result)
-    $dir = Get-CISReportDir
+    # The report lists this server's weak spots, so only administrators may read it.
+    $dir = Get-RackStackSecureStateDir -Sub 'compliance'
+    if (-not $dir) { return $null }
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $file = Join-Path $dir "CIS_Compliance_$($env:COMPUTERNAME)_$stamp.html"
 
@@ -404,7 +391,7 @@ function Export-CISComplianceHTML {
         $cls = switch ($c.Status) { "Pass" { "status-good" } "Fail" { "status-bad" } default { "status-warn" } }
         [void]$sb.AppendLine("<tr><td>$(ConvertTo-HtmlSafe $c.Id)</td><td>$(ConvertTo-HtmlSafe $c.Title)</td><td>$(ConvertTo-HtmlSafe $c.Severity)</td><td class='$cls'>$(ConvertTo-HtmlSafe $c.Status)</td><td>$(ConvertTo-HtmlSafe ([string]$c.Current))</td><td>$(ConvertTo-HtmlSafe ([string]$c.Expected))</td><td class='muted'>$(ConvertTo-HtmlSafe $c.RemediationHint)</td></tr>")
     }
-    [void]$sb.AppendLine("</table><p class='muted'>CIS L1 subset ($($Result.Counts.Total) controls) — not full benchmark coverage. Remediation stays in the Harden / Remediate workflow.</p></body></html>")
+    [void]$sb.AppendLine("</table><p class='muted'>CIS L1 subset ($($Result.Counts.Total) controls), not the whole benchmark.</p></body></html>")
 
     $tmp = "$file.tmp"
     try {
@@ -444,7 +431,7 @@ function Show-CISComplianceReport {
         }
     }
     Write-OutputColor "" -color "Info"
-    Write-OutputColor "  CIS L1 subset ($($Result.Counts.Total) controls) — not full benchmark coverage." -color "Debug"
+    Write-OutputColor "  CIS L1 subset ($($Result.Counts.Total) controls), not the whole benchmark." -color "Debug"
 }
 
 # CLI entry: CISScan — run the scan, render/emit, write reports. Returns the

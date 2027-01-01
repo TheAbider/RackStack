@@ -108,13 +108,14 @@ function Invoke-RackStackAction {
     .PARAMETER Name
     The name of the action. Get-RackStackActionList has all of them.
     .PARAMETER Tier
-    Light, Standard, or Aggressive, for actions that have levels, such as Cleanup.
+    Light, Standard, or Aggressive for Cleanup and Debloat. Register, Unregister, or Status for ScheduledExport,
+    Save or Status for Baseline, and Watch, Diff, or Test for Alert.
     .PARAMETER Config
     The action's own setting, such as a path, a port, or a number.
     .PARAMETER OutputFormat
     Console for text, or JSON for objects.
     .PARAMETER Silent
-    Answers yes to every question, for scripts that nobody watches.
+    Asks nothing, for scripts that nobody watches. Every question gets its default answer, which is often no.
     .PARAMETER Quiet
     Leaves out the banner and the boxes.
     .PARAMETER Stream
@@ -133,7 +134,7 @@ function Invoke-RackStackAction {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, Position = 0)][string]$Name,
-        [ValidateSet('Light', 'Standard', 'Aggressive')][string]$Tier,
+        [ValidateSet('Light', 'Standard', 'Aggressive', 'Register', 'Unregister', 'Status', 'Save', 'Watch', 'Diff', 'Test')][string]$Tier,
         [string]$Config,
         [ValidateSet('Console', 'JSON')][string]$OutputFormat = 'Console',
         [switch]$Silent,

@@ -33,6 +33,12 @@
 #   }
 #   # ...real apply code...
 
+# An action that can't be queued calls Test-DryRunStop before it changes anything:
+#
+#   if (Test-DryRunStop 'deleting a partition') { return }
+#
+# A test reads all modules and fails if a menu can reach a change that has neither.
+
 # Returns the current queue as an array (safe to iterate, doesn't expose
 # the backing list directly).
 function Get-DryRunQueue {
@@ -89,7 +95,7 @@ function Push-DryRunStep {
             # filtered array — which silently turned a red verdict GREEN
             # (fail-open). Last-object-wins matches the "return your verdict
             # last" convention the call sites already follow.
-            $result = @(& $Preflight) | Select-Object -Last 1
+            $result = @(Invoke-CapturedBlock $Preflight) | Select-Object -Last 1
             # Preflight conventions:
             #   * No return / $null / $true   => OK
             #   * $false                       => fail with no message
@@ -139,6 +145,24 @@ function Push-DryRunStep {
     return $step
 }
 
+# For an action that can't be queued. In dry-run mode it says so and returns $true, and the caller
+# returns without changing anything. -Pause is for callers that go straight back to a menu.
+function Test-DryRunStop {
+    param (
+        [Parameter(Mandatory=$true)]
+        [string]$Action,
+        [switch]$Pause
+    )
+
+    if (-not $script:DryRunMode -or $script:ApplyingDryRunQueue) { return $false }
+
+    Write-OutputColor "" -color "Info"
+    Write-OutputColor "  Dry-run mode: $Action can't be queued, so nothing was changed." -color "Warning"
+    Write-OutputColor "  To do it, turn the mode off first: [D] in the main menu." -color "Info"
+    if ($Pause) { Write-PressEnter }
+    return $true
+}
+
 # Re-run the preflight for a single step (used by Apply All before
 # committing). Returns the updated step.
 function Update-DryRunStepPreflight {
@@ -155,7 +179,7 @@ function Update-DryRunStepPreflight {
         # Last-object-wins (see Push-DryRunStep) — this is the safety-critical
         # commit-time re-check, so it must not fail open on a multi-output
         # preflight.
-        $result = @(& $Step.Preflight) | Select-Object -Last 1
+        $result = @(Invoke-CapturedBlock $Step.Preflight) | Select-Object -Last 1
         if ($null -eq $result -or $result -eq $true) {
             $Step.PreflightOK = $true
             $Step.PreflightMsg = ""
@@ -296,6 +320,15 @@ function Show-DryRunQueue {
     Write-OutputColor "" -color "Info"
 }
 
+# Runs a queued step. Most of the tool's functions don't throw when something goes wrong, they print it
+# in red and return. That's a failed step too.
+function Invoke-DryRunStep {
+    param([Parameter(Mandatory = $true)]$Step)
+    $script:StepError = $null
+    Invoke-CapturedBlock $Step.Apply
+    if ($script:StepError) { throw $script:StepError }
+}
+
 # Atomic Commit: rerun every preflight, fail fast if any are red, then
 # execute every Apply sequentially. On any Apply failure, walk the
 # already-applied steps in reverse and invoke their Undo (skipping
@@ -356,7 +389,7 @@ function Invoke-DryRunCommitAtomic {
             Write-OutputColor "  [$i/$($pending.Count)] $($step.Label)" -color "Info"
             $step.Status = "Applying"
             try {
-                & $step.Apply
+                Invoke-DryRunStep $step
                 $step.Status = "Applied"
                 $step.AppliedAt = Get-Date -Format "HH:mm:ss"
                 $applied.Add($step) | Out-Null
@@ -390,7 +423,11 @@ function Invoke-DryRunCommitAtomic {
                 continue
             }
             try {
-                & $s.Undo
+                $lastError = if ($Error.Count) { $Error[0] }
+                $script:StepError = $null
+                Invoke-CapturedBlock $s.Undo
+                # An undo goes on after an error, to put back as much as it can. Some only print it.
+                $undoError = if ($script:StepError) { $script:StepError } elseif ($Error.Count -and -not [object]::ReferenceEquals($Error[0], $lastError)) { "$($Error[0])" }
                 # Reset to Queued so a later retry RE-APPLIES this reverted step. Leaving it
                 # "Applied" would make the pending filter (Status -ne "Applied", line ~314) skip
                 # it on the next commit AND render it as [A] Applied in the queue view — silently
@@ -399,7 +436,8 @@ function Invoke-DryRunCommitAtomic {
                 # steps keep "Applied" because their change may still be live on the box.
                 $s.Status = "Queued"
                 $s.AppliedAt = $null
-                Write-OutputColor "    [revert] $($s.Label)" -color "Success"
+                if ($undoError) { Write-OutputColor "    [revert, with an error: check it] $($s.Label): $undoError" -color "Warning" }
+                else { Write-OutputColor "    [revert] $($s.Label)" -color "Success" }
             }
             catch {
                 Write-OutputColor "    [revert FAILED] $($s.Label): $($_.Exception.Message)" -color "Error"
@@ -463,7 +501,7 @@ function Invoke-DryRunCommitStepByStep {
                 '^(y|Y|yes)$' {
                     $step.Status = "Applying"
                     try {
-                        & $step.Apply
+                        Invoke-DryRunStep $step
                         $step.Status = "Applied"
                         $step.AppliedAt = Get-Date -Format "HH:mm:ss"
                         $appliedCount++

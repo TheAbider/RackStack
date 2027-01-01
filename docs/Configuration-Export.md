@@ -32,6 +32,7 @@ The export captures the following sections:
 - **Format:** Plain text file (UTF-8)
 - **Default path:** `%USERPROFILE%\Desktop\{HOSTNAME}_Config_{timestamp}.txt`
 - **Custom path:** Enter any path when prompted
+- **Never half a file:** It's written under another name first and renamed at the end
 
 ---
 
@@ -123,24 +124,24 @@ After all steps, a summary shows how many succeeded and failed. If Windows Updat
 
 ## Configuration Drift Detection
 
-Drift detection compares the current server's live state against a saved configuration profile and highlights any settings that have changed since the profile was created.
+Drift detection compares the server with a saved configuration profile and shows what has changed since then. It also takes a [baseline](https://github.com/TheAbider/RackStack/wiki/Drift-Detection#whats-in-a-baseline), which holds more.
 
 ### What's Checked
+
+Only what the profile has a value for:
 
 | Setting | Comparison |
 |---------|------------|
 | **Hostname** | `$env:COMPUTERNAME` vs saved hostname |
-| **IP Address** | Primary adapter IPv4 vs saved IP |
+| **IP Address** | IPv4 addresses of the adapter in the profile (or the first one that's up, if none has that name) vs saved IP |
 | **Gateway** | Default route next-hop vs saved gateway |
-| **DNS** | DNS server addresses vs saved DNS1/DNS2 |
-| **Domain** | Current domain membership and name vs saved domain |
+| **DNS** | The first two DNS servers vs saved DNS1/DNS2 |
+| **Domain** | Current domain, or none, vs saved domain |
 | **Timezone** | Current timezone ID vs saved timezone |
-| **RDP** | Current RDP state (Enabled/Disabled) vs saved value |
-| **WinRM** | Current WinRM state (Enabled/Disabled) vs saved value |
+| **RDP** | Enabled or not vs saved value |
+| **WinRM** | Completely set up or not vs saved value |
 | **Power Plan** | Active power plan name vs saved plan |
-| **Hyper-V** | Installation status vs saved value |
-| **MPIO** | Installation status vs saved value |
-| **Failover Clustering** | Installation status vs saved value |
+| **Hyper-V, MPIO, Failover Clustering** | Installed, if the profile asks for it |
 
 ### Drift Report
 
@@ -165,11 +166,11 @@ The drift report is displayed as a formatted table:
 
 ### Using Drift Detection
 
-1. Navigate to **Settings > Configuration Drift Check**
-2. Enter the path to a previously saved profile JSON file
+1. Go to **Operations > [12] Drift Detection > [1] Check drift against profile**
+2. Enter the path to a saved profile or baseline
 3. RackStack gathers the current live state and compares each setting
 4. The drift report shows which settings match and which have drifted
-5. If drift is detected, you can fix it by re-applying the profile using **Load Configuration Profile**
+5. If drift is detected, you can fix it by re-applying the profile using **Load Configuration Profile**, or with [`-Action Remediate`](https://github.com/TheAbider/RackStack/wiki/CLI-Automation#remediate), which also takes a baseline
 
 ### When to Use Drift Detection
 
@@ -184,7 +185,7 @@ The drift report is displayed as a formatted table:
 
 Both profiles and batch configs are JSON files that configure servers, but they serve different purposes:
 
-| Feature | Configuration Profile | Batch Config |
+| Feature | Profile | Batch config |
 |---------|----------------------|--------------|
 | **Format** | Nested JSON with sections | Flat JSON with help text |
 | **Generation** | From live server state | Template or live state |

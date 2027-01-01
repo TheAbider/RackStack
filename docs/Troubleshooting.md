@@ -18,6 +18,9 @@ Common issues encountered during server configuration with RackStack, organized 
 - [Common Errors](#common-errors)
 - [Network Diagnostics Walkthrough](#network-diagnostics-walkthrough)
 - [Antivirus Blocked or Quarantined RackStack](#antivirus-blocked-or-quarantined-rackstack)
+- [CIM and WMI timeouts](#cim-and-wmi-timeouts)
+
+If the message has a code such as `[RS-2001]`, look it up under [Error Codes](https://github.com/TheAbider/RackStack/wiki/Error-Codes).
 
 ---
 
@@ -30,7 +33,6 @@ Common issues encountered during server configuration with RackStack, organized 
 **Causes:**
 - Insufficient disk space on the target volume.
 - Sysprepped base VHD was not downloaded or is corrupted.
-- Network interruption when copying to a remote host.
 
 **Resolution:**
 1. Check disk space via **Deploy Virtual Machines > [7] Host Storage Setup**.
@@ -47,7 +49,7 @@ Common issues encountered during server configuration with RackStack, organized 
 - VM name already exists on the host or cluster.
 
 **Resolution:**
-1. Verify Hyper-V is installed: **Server Config > Hyper-V Installation**.
+1. Verify Hyper-V is installed: **Configure Server > Roles & Features > [1] Install Hyper-V**.
 2. Run **Host Storage Setup** to initialize folder structure on your data drive.
 3. RackStack checks for duplicate VM names and DNS conflicts before deployment. If a duplicate is found, choose a different name or remove the conflicting VM.
 
@@ -56,6 +58,7 @@ Common issues encountered during server configuration with RackStack, organized 
 **Symptom:** VM is created but network connectivity is missing. NIC shows "(Not Connected)".
 
 **Causes:**
+- The VM was made with RackStack 1.123.1 or older. Those versions never connected a VM to its switch and never set its VLAN.
 - No virtual switch exists on the host.
 - The specified virtual switch name does not match an existing switch.
 - VLAN configuration mismatch.
@@ -64,6 +67,12 @@ Common issues encountered during server configuration with RackStack, organized 
 1. During NIC configuration, RackStack lists available virtual switches. If none exist, it offers to create a SET (Switch Embedded Teaming) switch.
 2. If a switch was recently created, a reboot may be required before it becomes functional.
 3. Check VLAN IDs match your physical switch port configuration.
+4. Connect an older VM yourself, with your own names and VLAN:
+
+   ```powershell
+   Connect-VMNetworkAdapter -VMName "123456-FS1" -SwitchName "LAN-SET"
+   Set-VMNetworkAdapterVlan -VMName "123456-FS1" -Access -VlanId 20
+   ```
 
 ### Insufficient Storage ("INSUFFICIENT DISK SPACE")
 
@@ -233,7 +242,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 1. Verify HBA hardware is installed and seated properly.
 2. Install the vendor's HBA driver package (e.g., Emulex, QLogic/Marvell).
 3. Check Device Manager for unknown or error-state FC devices.
-4. After driver installation, use **Storage & SAN > FC > `[2]` Rescan FC Storage**.
+4. After driver installation, use **Storage & SAN > Fibre Channel Management > `[2]` Rescan FC Storage**.
 
 ### S2D Enable Fails
 
@@ -247,7 +256,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 **Resolution:**
 1. Create a Failover Cluster first via **Cluster Management > `[1]` Create New Cluster**.
 2. Ensure each node has local disks available for the S2D pool (not already partitioned or in use).
-3. Check S2D status via **Storage & SAN > S2D > `[3]` Show S2D Status**.
+3. Check S2D status via **Storage & SAN > Storage Spaces Direct > `[3]` Show S2D Status**.
 
 ### SMB3 Share Access Denied
 
@@ -397,7 +406,7 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 
 **Resolution:**
 1. Configure a static IP before running the promotion wizard.
-2. In RackStack: **Server Config > Network Configuration** or batch mode with `IPAddress` and `Gateway`.
+2. In RackStack: **Configure Server > Network Configuration** or batch mode with `IPAddress` and `Gateway`.
 3. After setting a static IP, re-run the promotion wizard.
 
 ### Server Is Already a DC
@@ -417,11 +426,12 @@ Hosts 5-24 cycle through the same pattern (host 5 = same as host 1, etc.).
 **Symptom:** DSRM password entry fails validation or the passwords do not match.
 
 **Causes:**
-- Password is shorter than 8 characters.
+- Password is shorter than 14 characters.
+- It has fewer than three of these: lowercase letters, uppercase letters, digits, symbols.
 - The confirmation entry does not match the first entry.
 
 **Resolution:**
-1. Enter a password with at least 8 characters.
+1. Enter a password with at least 14 characters and at least three of those.
 2. Carefully re-enter the same password when prompted for confirmation.
 3. DSRM passwords are entered as secure/masked input, so make sure Caps Lock is off.
 
@@ -511,7 +521,7 @@ When setting up a Hyper-V host, you typically have 4+ physical NICs: some connec
 
 ### How Auto-Detect Works
 
-**Menu path:** Server Config > NIC Configuration > Switch Embedded Teaming > Auto-detect (Recommended)
+**Menu path:** Configure Server > Network Configuration > Virtualization Host Networking > Virtual Switch Management > [1] Create Switch Embedded Team (SET) > [A] Auto-detect
 
 1. RackStack enumerates all physical NICs that are link-UP (excludes virtual adapters).
 2. For each NIC, it checks whether the adapter has an IP address (from DHCP) and can ping an external target (8.8.8.8 by default).
@@ -610,9 +620,9 @@ After SET is created, navigate to **iSCSI & SAN Management > [1] Configure iSCSI
 
 ## Network Diagnostics Walkthrough
 
-RackStack includes a built-in network diagnostics suite accessible from the main menu. These tools help troubleshoot connectivity issues without leaving the RackStack interface.
+RackStack has its own tools for finding out why something can't be reached.
 
-**Menu path:** Server Config > Network Diagnostics
+**Menu path:** Configure Server > Tools & Utilities > [6] Network Diagnostics
 
 ### Available Tools
 
@@ -620,30 +630,37 @@ RackStack includes a built-in network diagnostics suite accessible from the main
 |------|-------------|----------|
 | **Ping Host** | `[1]` | Basic connectivity test (4 pings with latency stats) |
 | **Port Test (TCP)** | `[2]` | Verify a specific TCP port is open (e.g., 3389 for RDP, 3260 for iSCSI, 5985 for WinRM) |
-| **Trace Route** | `[3]` | Map the network path to a destination with DNS resolution at each hop |
-| **Subnet Ping Sweep** | `[4]` | Discover all live hosts on a subnet (parallel ping jobs for speed) |
-| **DNS Lookup** | `[5]` | Resolve hostnames to IPs or reverse-lookup IPs to hostnames (A, AAAA, CNAME, MX, PTR records) |
-| **Active Connections** | `[6]` | Show established TCP connections with remote addresses and owning processes (top 40) |
-| **ARP Table** | `[7]` | View the local ARP cache with MAC addresses, state, and interface mapping |
+| **Port Test (UDP)** | `[3]` | Send something to a UDP port (e.g., 53 for DNS, 123 for NTP). No answer can mean open or filtered: UDP doesn't tell |
+| **Trace Route** | `[4]` | Map the network path to a destination with DNS resolution at each hop |
+| **Subnet Ping Sweep** | `[5]` | Discover all live hosts on a subnet (parallel ping jobs for speed) |
+| **DNS Lookup** | `[6]` | Resolve hostnames to IPs or reverse-lookup IPs to hostnames (A, AAAA, CNAME, MX, PTR records) |
+| **Flush DNS Cache** | `[7]` | Forget old answers, for example after a DNS record was changed |
+| **Active Connections** | `[8]` | Show established TCP connections with remote addresses and owning processes (top 40) |
+| **ARP Table** | `[9]` | View the local ARP cache with MAC addresses, state, and interface mapping |
+| **Quick Port Scan** | `[10]` | Try the usual ports of a server, a Hyper-V host, or a domain controller in one go |
+| **Path MTU Discovery** | `[11]` | Find the largest packet (up to 1,500 bytes) that gets through in one piece, for example over a VPN |
+| **Gateway Connectivity Test** | `[12]` | Ping the default gateway of each adapter |
+| **Reset Network Stack** | `[13]` | Reset Winsock, TCP/IP, or both. Needs a restart, and fixed IP addresses are gone afterwards |
+| **Network Throughput Benchmark** | `[14]` | Copy a test file to a share and back, and measure the speed |
 
 ### Common Diagnostic Scenarios
 
 **"Can I reach the SAN?"**
 1. Use **[1] Ping Host** to test each SAN target IP (e.g., `{subnet}.10`, `{subnet}.11` where subnet defaults to `172.16.1`).
 2. Use **[2] Port Test** on port 3260 (iSCSI) to verify the iSCSI service is responding.
-3. Use **[4] Subnet Ping Sweep** on your iSCSI subnet to find all reachable devices.
+3. Use **[5] Subnet Ping Sweep** on your iSCSI subnet to find all reachable devices.
 
 **"Is my VM reachable?"**
-1. Use **[5] DNS Lookup** to verify the VM name resolves to the expected IP.
+1. Use **[6] DNS Lookup** to verify the VM name resolves to the expected IP.
 2. Use **[1] Ping Host** to test connectivity.
 3. Use **[2] Port Test** on the relevant service port (e.g., 445 for file shares, 3389 for RDP).
 
 **"What's connected to this server?"**
-1. Use **[6] Active Connections** to see all established TCP connections.
-2. Use **[7] ARP Table** to see devices that have recently communicated on the local network.
+1. Use **[8] Active Connections** to see all established TCP connections.
+2. Use **[9] ARP Table** to see devices that have recently communicated on the local network.
 
 **"Where is the network bottleneck?"**
-1. Use **[3] Trace Route** to map the path. High latency at a specific hop indicates where the bottleneck is.
+1. Use **[4] Trace Route** to map the path. High latency at a specific hop indicates where the bottleneck is.
 
 ### Subnet Ping Sweep Details
 
@@ -653,6 +670,19 @@ The sweep tool uses parallel background jobs for speed:
 - Custom start/end octets can be specified.
 - Results show IP, reverse DNS hostname (if available), and total hosts alive.
 - 30-second timeout for the entire sweep.
+
+---
+
+## CIM and WMI timeouts
+
+**Symptom:** "timed out" instead of a value, or a report with gaps in it.
+
+RackStack gives Windows about 8 seconds for most questions, so that a slow answer can't stop it. It happens most on Server 2025, where the first questions after a start take long. So run it again first. If it stays:
+
+1. Ask Windows yourself: `Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 15`. If that hangs, too, it isn't RackStack.
+2. Check the store: `winmgmt /verifyrepository`
+3. If it's damaged: `winmgmt /salvagerepository`
+4. Look for a provider that hangs: `tasklist /svc | findstr WmiPrvSE`. If several run and use a lot of memory, restart the service.
 
 ---
 

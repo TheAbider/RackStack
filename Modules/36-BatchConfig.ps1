@@ -174,7 +174,7 @@ function New-BatchConfigTemplate {
     "_ForestName_Help": "Domain name for new forest (e.g., 'corp.contoso.com'). Only used with DCPromoType=NewForest.",
 
     "ForestMode": "WinThreshold",
-    "_ForestMode_Help": "Forest functional level: 'Win2012R2', 'WinThreshold' (2016, default), 'Win2019', 'Win2022', 'Win2025'.",
+    "_ForestMode_Help": "Forest functional level: 'WinThreshold' (Server 2016, 2019, and 2022, default), 'Win2025' (only on Server 2025), 'Win2012R2' (not on Server 2025).",
 
     "DomainMode": "WinThreshold",
     "_DomainMode_Help": "Domain functional level (same options as ForestMode). Usually matches ForestMode.",

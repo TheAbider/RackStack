@@ -202,9 +202,8 @@ function Test-NUMATopology {
     }
 
     try {
-        # Get NUMA node info
-        $numaNodes = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_HyperVHypervisorLogicalProcessor -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^NUMA Node \d+ Total$' })
+        # Hyper-V knows its nodes, and their memory in MB
+        $numaNodes = @(Get-VMHostNumaNode -ErrorAction SilentlyContinue)
 
         if ($numaNodes.Count -eq 0) {
             # Fall back to processor NUMA info
@@ -219,14 +218,8 @@ function Test-NUMATopology {
             Write-OutputColor "  NUMA Nodes: $numaCount" -color "Info"
         }
 
-        # Get per-node memory from CIM
-        $numaNodeMemory = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_HyperVHypervisorNUMANode -ErrorAction SilentlyContinue)
-        if ($numaNodeMemory.Count -gt 0) {
-            foreach ($node in $numaNodeMemory) {
-                $nodeName = if ($node.Name) { $node.Name } else { "Node" }
-                $totalPagesMB = if ($null -ne $node.TotalPagesMByte) { $node.TotalPagesMByte } else { 0 }
-                Write-OutputColor "  $nodeName`: ${totalPagesMB} MB" -color "Info"
-            }
+        foreach ($node in $numaNodes) {
+            Write-OutputColor "  Node $($node.NodeId): $([math]::Round($node.MemoryTotal / 1KB, 1)) GB, $([math]::Round($node.MemoryAvailable / 1KB, 1)) GB free" -color "Info"
         }
 
         # Check running VMs for cross-NUMA allocation
@@ -234,16 +227,20 @@ function Test-NUMATopology {
         if ($runningVMs.Count -eq 0) {
             Write-OutputColor "  No running VMs to check." -color "Info"
         } else {
-            # Determine per-node memory capacity (approximate from total/nodes)
-            $osResult = Invoke-WithTimeout -ScriptBlock {
-                Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
-            } -TimeoutSeconds 10 -Activity "Querying memory for NUMA"
-            $osInfo = if ($osResult.TimedOut) { $null } else { $osResult.Result }
-            $totalMemGB = if ($null -ne $osInfo) { [math]::Round($osInfo.TotalVisibleMemorySize / 1MB, 1) } else { 0 }
-            $perNodeGB = if ($numaCount -gt 0 -and $totalMemGB -gt 0) { [math]::Round($totalMemGB / $numaCount, 1) } else { 0 }
-
-            if ($perNodeGB -gt 0) {
-                Write-OutputColor "  Estimated per-node memory: ${perNodeGB} GB" -color "Info"
+            if ($numaNodes.Count -gt 0) {
+                # The biggest node decides whether a VM fits into one
+                $perNodeGB = [math]::Round(($numaNodes | Measure-Object -Property MemoryTotal -Maximum).Maximum / 1KB, 1)
+            } else {
+                # Approximate from total/nodes
+                $osResult = Invoke-WithTimeout -ScriptBlock {
+                    Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction SilentlyContinue
+                } -TimeoutSeconds 10 -Activity "Querying memory for NUMA"
+                $osInfo = if ($osResult.TimedOut) { $null } else { $osResult.Result }
+                $totalMemGB = if ($null -ne $osInfo) { [math]::Round($osInfo.TotalVisibleMemorySize / 1MB, 1) } else { 0 }
+                $perNodeGB = if ($numaCount -gt 0 -and $totalMemGB -gt 0) { [math]::Round($totalMemGB / $numaCount, 1) } else { 0 }
+                if ($perNodeGB -gt 0) {
+                    Write-OutputColor "  Estimated per-node memory: ${perNodeGB} GB" -color "Info"
+                }
             }
 
             foreach ($vm in $runningVMs) {
@@ -443,7 +440,8 @@ function Get-SecurityHardeningChecks {
 
     # RDP NLA Required
     try {
-        $nla = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'UserAuthentication' -ErrorAction Stop).UserAuthentication
+        $nla = Get-RDPSetting -Name 'UserAuthentication'
+        if ($null -eq $nla) { throw 'no value' }
         if ($nla -eq 1) {
             $checks.Add(@{ Category = "Remote Access"; Name = "RDP NLA"; Value = "Required"; Status = "Pass" })
         } else {
@@ -846,16 +844,11 @@ function Show-SystemHealthCheck {
     }
 
     # Check for adapter errors on up adapters
-    $adapterStats = Get-NetAdapterStatistics -ErrorAction SilentlyContinue
-    if ($null -ne $adapterStats) {
-        foreach ($stat in $adapterStats) {
-            $totalErrors = 0
-            if ($null -ne $stat.InErrors) { $totalErrors += $stat.InErrors }
-            if ($null -ne $stat.OutErrors) { $totalErrors += $stat.OutErrors }
-            if ($totalErrors -gt 0) {
-                Write-OutputColor "  $($stat.Name): $totalErrors packet errors detected" -color "Warning"
-                $report.Issues += "Adapter '$($stat.Name)' has $totalErrors packet errors"
-            }
+    foreach ($count in Get-AdapterErrorCount -ErrorAction SilentlyContinue) {
+        $totalErrors = $count.InErrors + $count.OutErrors
+        if ($totalErrors -gt 0) {
+            Write-OutputColor "  $($count.Name): $totalErrors packet errors detected" -color "Warning"
+            $report.Issues += "Adapter '$($count.Name)' has $totalErrors packet errors"
         }
     }
 
@@ -1054,14 +1047,9 @@ function Show-SystemHealthCheck {
     # NIC Error Counters (v1.7.0)
     Write-OutputColor "=== NIC ERROR COUNTERS ===" -color "Success"
     try {
-        $nicStats = Get-NetAdapterStatistics -ErrorAction SilentlyContinue
-        foreach ($nic in $nicStats) {
-            $inErrors = $nic.InErrors
-            $outErrors = $nic.OutErrors
-            $inDiscards = $nic.InDiscards
-            $totalErrors = $inErrors + $outErrors + $inDiscards
-            $nicColor = if ($totalErrors -gt 0) { "Warning" } else { "Success" }
-            Write-OutputColor "  $($nic.Name): InErrors=$inErrors OutErrors=$outErrors InDiscards=$inDiscards" -color $nicColor
+        foreach ($nic in Get-AdapterErrorCount -ErrorAction Stop) {
+            $nicColor = if ($nic.InErrors -gt 0 -or $nic.OutErrors -gt 0 -or $nic.TooMany) { "Warning" } else { "Success" }
+            Write-OutputColor "  $($nic.Name): InErrors=$($nic.InErrors) OutErrors=$($nic.OutErrors) InDiscards=$($nic.InDiscards) OutDiscards=$($nic.OutDiscards)" -color $nicColor
         }
     }
     catch {
@@ -1936,7 +1924,7 @@ function Show-QuickSetupWizard {
     if ($script:RebootNeeded) {
         Write-OutputColor "  A reboot is required to finalize changes." -color "Warning"
         Write-OutputColor "" -color "Info"
-        if (Confirm-UserAction -Message "Reboot now?") {
+        if (-not (Test-DryRunStop 'a restart') -and (Confirm-UserAction -Message "Reboot now?")) {
             Add-SessionChange -Category "System" -Description "Quick Setup Wizard rebooting ($completed completed, $skipped skipped)"
             Restart-Computer -Force
         }

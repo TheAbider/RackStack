@@ -63,7 +63,7 @@ function Join-Domain {
 
     # Check if agent is installed (required before domain join) — skip if agent not configured
     $agentStatus = Test-AgentInstalled
-    if (Test-AgentInstallerConfigured -and -not $agentStatus.Installed) {
+    if ((Test-AgentInstallerConfigured) -and -not $agentStatus.Installed) {
         $agentToolName = $script:AgentInstaller.ToolName
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"

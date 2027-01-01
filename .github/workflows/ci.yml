@@ -24,7 +24,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     permissions:
       contents: write          # needed for the auto-release step (gh release create)
-      id-token: write          # needed for actions/attest-* (SLSA L3 provenance + SBOM)
+      id-token: write          # needed for actions/attest-* (build provenance + SBOM)
       attestations: write      # needed for actions/attest-* (persist the attestation)
       artifact-metadata: write # needed by actions/attest v4 (create the artifact storage record)
       actions: read            # explicit; needed for run metadata in attestations
@@ -215,7 +215,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($vi.CompanyName)) { throw 'CompanyName is empty in the compiled EXE' }
 
       # Release integrity is provided by SHA-256 hashes, Sigstore cosign
-      # keyless signatures, and SLSA Level 3 build provenance (all below).
+      # keyless signatures, and build provenance (all below).
       # The EXE is not Authenticode-signed — Windows SmartScreen may show an
       # "Unknown publisher" prompt on first run until the project builds
       # enough download reputation.
@@ -238,12 +238,12 @@ jobs:
           Get-Content 'release-hashes.txt'
 
       # ─────────────────────────────────────────────────────────────────────────
-      # Supply-chain attestations: SLSA Level 3 build provenance + SBOM.
+      # Supply-chain attestations: build provenance (SLSA Build Level 2) + SBOM.
       # The provenance attestation cryptographically links the EXE to this exact
       # GitHub Actions workflow run on this exact commit — consumers can verify
       # via `gh attestation verify RackStack.exe --owner TheAbider`.
       # ─────────────────────────────────────────────────────────────────────────
-      - name: Attest build provenance (SLSA Level 3)
+      - name: Attest build provenance
         if: steps.vercheck.outputs.bumped == 'true' && steps.releasecheck.outputs.exists == 'false'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -356,7 +356,7 @@ jobs:
 
           ``(Get-FileHash RackStack.exe -Algorithm SHA256).Hash.ToLower()`` has to print the hash of ``RackStack.exe`` above.
 
-          Build provenance (SLSA Level 3) shows that the EXE came from this repository's workflow:
+          Build provenance (SLSA Build Level 2) shows that the EXE came from this repository's workflow:
 
           ``````
           gh attestation verify RackStack.exe --owner TheAbider
