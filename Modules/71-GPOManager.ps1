@@ -48,12 +48,14 @@ function Get-NormalizedGPOXml {
     return $n.Trim()
 }
 
-# Resolve (and create) a backup root folder. Returns the path or $null.
+# Resolve (and create) a backup root folder. Returns the path or $null. The default is a folder only
+# administrators can open, because a restore applies to the domain whatever is in the backup.
 function Resolve-GPOBackupRoot {
     param([string]$Requested = "")
     $root = $Requested
     if ([string]::IsNullOrWhiteSpace($root)) {
-        $default = Join-Path $script:TempPath "GPOBackups"
+        $default = Get-RackStackSecureStateDir -Sub 'GPOBackups'
+        if (-not $default) { return $null }
         Write-OutputColor "  Backup root folder (Enter for default: $default):" -color "Info"
         $root = Read-Host "  "
         $navResult = Test-NavigationCommand -UserInput $root
@@ -62,7 +64,7 @@ function Resolve-GPOBackupRoot {
     }
     $root = $root.Trim('"')
     if (-not (Test-Path -LiteralPath $root)) {
-        try { $null = New-Item -LiteralPath $root -ItemType Directory -Force -ErrorAction Stop }
+        try { $null = New-Item -Path $root -ItemType Directory -Force -ErrorAction Stop }
         catch { Write-OutputColor "  Could not create '$root': $($_.Exception.Message)" -color "Error"; return $null }
     }
     return $root
@@ -78,7 +80,7 @@ function Invoke-GPOBackupAll {
 
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $folder = Join-Path $Root "GPOBackup-$stamp"
-    try { $null = New-Item -LiteralPath $folder -ItemType Directory -Force -ErrorAction Stop }
+    try { $null = New-Item -Path $folder -ItemType Directory -Force -ErrorAction Stop }
     catch { Write-OutputColor "  Could not create backup folder: $($_.Exception.Message)" -color "Error"; return $null }
 
     $allGpos = @()
@@ -93,7 +95,7 @@ function Invoke-GPOBackupAll {
     Write-OutputColor "    $folder" -color "Info"
 
     $reportDir = Join-Path $folder "Reports"
-    $null = New-Item -LiteralPath $reportDir -ItemType Directory -Force -ErrorAction SilentlyContinue
+    $null = New-Item -Path $reportDir -ItemType Directory -Force -ErrorAction SilentlyContinue
 
     $manifest = [System.Collections.Generic.List[object]]::new()
     $ok = 0; $fail = 0
@@ -165,9 +167,10 @@ function Backup-AllGPOs {
 # CLI entry: GPOBackup. -Config (if provided) is the backup root folder.
 function Start-GPOBackup {
     param([string]$ConfigPath = "")
-    $root = if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath.Trim('"') } else { Join-Path $script:TempPath "GPOBackups" }
+    $root = if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath.Trim('"') } else { Get-RackStackSecureStateDir -Sub 'GPOBackups' }
+    if (-not $root) { return $false }
     if (-not (Test-Path -LiteralPath $root)) {
-        try { $null = New-Item -LiteralPath $root -ItemType Directory -Force -ErrorAction Stop }
+        try { $null = New-Item -Path $root -ItemType Directory -Force -ErrorAction Stop }
         catch { Write-OutputColor "  Could not create backup root '$root': $($_.Exception.Message)" -color "Error"; return $false }
     }
     $folder = Invoke-GPOBackupAll -Root $root
@@ -324,16 +327,13 @@ function Restore-GPOInteractive {
     }
 
     $names = @()
-    try { $names = @(Get-GPOBackup -Path $folder -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DisplayName -Unique) } catch { }
-    if ($names.Count -eq 0) {
-        $manifestPath = Join-Path $folder "manifest.json"
-        if (Test-Path -LiteralPath $manifestPath) {
-            try {
-                $m = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-                $names = @($m.Gpos | Select-Object -ExpandProperty DisplayName -Unique)
-            }
-            catch { }
+    $manifestPath = Join-Path $folder "manifest.json"
+    if (Test-Path -LiteralPath $manifestPath) {
+        try {
+            $m = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            $names = @($m.Gpos | Select-Object -ExpandProperty DisplayName -Unique)
         }
+        catch { }
     }
     if ($names.Count -eq 0) {
         Write-OutputColor "  No GPO backups found in that folder." -color "Error"; return
@@ -361,7 +361,7 @@ function Restore-GPOInteractive {
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
         $capName = $target
         $capFolder = $folder
-        $capPre = Join-Path $script:TempPath "GPO-PreRestore-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        $capSub = "GPO-PreRestore-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
         Push-DryRunStep -Label "Restore GPO '$capName' from backup" -Category "GroupPolicy" -OneWay $false `
             -Params @{ GPO = $capName; Backup = $capFolder } `
             -Preflight {
@@ -369,22 +369,22 @@ function Restore-GPOInteractive {
                 else { $true }
             }.GetNewClosure() `
             -Apply {
-                # Snapshot the current GPO first so Undo can put it back.
+                # Snapshot the current GPO first so Undo can put it back. It goes where only
+                # administrators can write: Undo applies whatever is in it to the domain.
                 $existing = Get-GPO -Name $capName -ErrorAction SilentlyContinue
-                if ($existing) {
-                    $null = New-Item -LiteralPath $capPre -ItemType Directory -Force -ErrorAction SilentlyContinue
-                    Backup-GPO -Guid $existing.Id -Path $capPre -Comment "RackStack pre-restore" -ErrorAction SilentlyContinue | Out-Null
-                }
+                $pre = if ($existing) { Get-RackStackSecureStateDir -Sub $capSub } else { $null }
+                if ($pre) { Backup-GPO -Guid $existing.Id -Path $pre -Comment "RackStack pre-restore" -ErrorAction SilentlyContinue | Out-Null }
                 Restore-GPO -Name $capName -Path $capFolder -ErrorAction Stop | Out-Null
             }.GetNewClosure() `
             -Undo {
                 # Only restore if the pre-restore snapshot actually produced a backup. Backup-GPO
-                # writes a {GUID} subfolder on success; an empty $capPre means the Apply-time
+                # writes a {GUID} subfolder on success; an empty folder means the Apply-time
                 # snapshot silently failed, and Restore-GPO from it would be a no-op that falsely
                 # presents as a successful revert.
-                $snapDirs = @(Get-ChildItem -LiteralPath $capPre -Directory -ErrorAction SilentlyContinue)
-                if ($snapDirs.Count -gt 0) {
-                    Restore-GPO -Name $capName -Path $capPre -ErrorAction SilentlyContinue | Out-Null
+                $pre = Get-RackStackSecureStateDir -Sub $capSub
+                $snapDirs = if ($pre) { @(Get-ChildItem -LiteralPath $pre -Directory -ErrorAction SilentlyContinue) } else { @() }
+                if (@($snapDirs).Count -gt 0) {
+                    Restore-GPO -Name $capName -Path $pre -ErrorAction SilentlyContinue | Out-Null
                 } else {
                     Write-OutputColor "  Undo unavailable: no pre-restore snapshot was captured for '$capName'." -color "Warning"
                 }
@@ -394,17 +394,21 @@ function Restore-GPOInteractive {
         return
     }
 
-    $preFolder = Join-Path $script:TempPath "GPO-PreRestore-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    $preFolder = $null
     try {
         $existing = Get-GPO -Name $target -ErrorAction SilentlyContinue
         $preSnapshotOk = $false
         if ($existing) {
-            $null = New-Item -LiteralPath $preFolder -ItemType Directory -Force -ErrorAction SilentlyContinue
+            # Where only administrators can write: the undo applies whatever is in it to the domain.
+            $preFolder = Get-RackStackSecureStateDir -Sub "GPO-PreRestore-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
             # Capture the pre-restore snapshot result. The undo restores from $preFolder, so if
             # this snapshot silently fails the folder is created-but-empty and the undo no-ops in
             # silence — the operator thinks the restore is reversible when it isn't.
             $snap = $null
-            try { $snap = Backup-GPO -Guid $existing.Id -Path $preFolder -Comment "RackStack pre-restore" -ErrorAction Stop }
+            try {
+                if (-not $preFolder) { throw "no protected folder for it" }
+                $snap = Backup-GPO -Guid $existing.Id -Path $preFolder -Comment "RackStack pre-restore" -ErrorAction Stop
+            }
             catch { Write-OutputColor "  Warning: could not snapshot '$target' before restore — this restore will NOT be undoable: $($_.Exception.Message)" -color "Warning" }
             $preSnapshotOk = ($null -ne $snap)
         }

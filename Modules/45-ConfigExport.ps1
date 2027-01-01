@@ -1799,7 +1799,9 @@ function Start-DriftCheck {
 # Save current server state as a drift baseline JSOn file
 function Save-DriftBaseline {
     param(
-        [string]$Description = ""
+        [string]$Description = "",
+        # Where to save it. Left empty, it gets a name with the time in the baselines folder.
+        [string]$BaselinePath = ""
     )
 
     $baselineDir = "$script:AppConfigDir\baselines"
@@ -1809,7 +1811,7 @@ function Save-DriftBaseline {
 
     $hostname = $env:COMPUTERnAME
     $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-    $baselinePath = Join-Path $baselineDir "${hostname}_${timestamp}.json"
+    if (-not $BaselinePath) { $BaselinePath = Join-Path $baselineDir "${hostname}_${timestamp}.json" }
 
     try {
         $cs = Get-CimInstance -Classname Win32_ComputerSystem -ErrorAction SilentlyContinue

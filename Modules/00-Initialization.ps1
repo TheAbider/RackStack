@@ -36,22 +36,18 @@ $script:MaxDownloadRetries = 3                      # Max retry attempts for lar
 # Centralized timeout configuration (seconds)
 # These can be overridden via rackstack.config.json "Timeouts" section
 $script:Timeouts = @{
-    CIMQuery            = 10      # Standard CIM/WMI queries
-    CIMQuerySlow        = 15      # CIM queries on older/slower systems
-    WMIQuery            = 15      # Legacy WMI queries
-    iSCSIConnection     = 25      # iSCSI target connection
-    SubnetSweep         = 30      # Per-batch network sweep
-    DomainJoin          = 120     # Domain join operation
-    WindowsUpdate       = 300     # Windows Update cycle
-    FeatureInstall      = 1800    # Windows feature installation
-    LargeFileDownload   = 3600    # Large file download
-    VMCreation          = 60      # VM creation
-    ClusterOperation    = 300     # Cluster formation/validation
-    DCPromotion         = 600     # Domain controller promotion
-    CredentialExpiry    = 1800    # Cached credential expiry (30 min)
-    MenuCache           = 60      # Menu dashboard cache TTL
-    HealthCheckCache    = 30      # Health check result cache TTL
+    CIMQuery            = 10                                        # CIM/WMI queries of the health checks
+    WindowsUpdate       = $script:UpdateTimeoutSeconds
+    FeatureInstall      = $script:FeatureInstallTimeoutSeconds
+    LargeFileDownload   = $script:LargeFileDownloadTimeoutSeconds
 }
+
+# "DryRun": true in rackstack.config.json: batch mode only shows what it would change
+$script:BatchDryRun = $false
+
+# What the network test looks up and opens (rackstack.config.json keys of the same names)
+$script:NetworkTestDnsTarget = "google.com"
+$script:NetworkTestHttpsTarget = "https://www.microsoft.com"
 
 # Configurable MSP agent installer (override via rackstack.config.json AgentInstaller)
 $script:AgentInstaller = @{
@@ -233,7 +229,7 @@ if (-not $PSCommandPath -and $script:ScriptPath) {
 if (-not $script:ModuleRoot -and $script:ScriptPath) {
     $script:ModuleRoot = [System.IO.Path]::GetDirectoryName($script:ScriptPath)
 }
-$script:ScriptVersion = "1.123.1"
+$script:ScriptVersion = "1.123.2"
 $script:ScriptStartTime = Get-Date
 
 # Post-update cleanup: UpdateSelf / Rollback leave a `.pending-delete` sibling next to RackStack.exe.

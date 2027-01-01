@@ -437,7 +437,7 @@ function Test-AllConnectivity {
     # (rackstack.config.json key NetworkTestDnsTarget) so air-gapped / restricted environments that
     # block public hostnames but allow internal DNS aren't forced into a false-negative.
     # Default falls back to a public name for the common case.
-    $dnsTarget = if ($script:NetworkTestDnsTarget) { $script:NetworkTestDnsTarget } else { "google.com" }
+    $dnsTarget = $script:NetworkTestDnsTarget
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Testing DNS resolution ($dnsTarget)..." -color "Info"
     $dnsResult = Invoke-WithTimeout -ScriptBlock {
@@ -455,7 +455,7 @@ function Test-AllConnectivity {
 
     # HTTPS connectivity test (catches firewalls that block ICMP but allow HTTPS).
     # Same configurability rationale as the DNS test above.
-    $httpsTarget = if ($script:NetworkTestHttpsTarget) { $script:NetworkTestHttpsTarget } else { "https://www.microsoft.com" }
+    $httpsTarget = $script:NetworkTestHttpsTarget
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Testing HTTPS connectivity ($httpsTarget)..." -color "Info"
     try {

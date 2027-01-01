@@ -344,7 +344,7 @@ function Enable-ReplicaServer {
     if (-not ($script:DryRunMode -and -not $script:ApplyingDryRunQueue)) {
         if (-not (Test-Path -LiteralPath $storagePath)) {
             try {
-                New-Item -LiteralPath $storagePath -ItemType Directory -Force | Out-Null
+                New-Item -Path $storagePath -ItemType Directory -Force | Out-Null
                 Write-OutputColor "  Created directory: $storagePath" -color "Info"
             }
             catch {
@@ -1072,7 +1072,8 @@ function Start-TestFailover {
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  Checking recovery points for '$vmName'..." -color "Info"
     try {
-        $recoveryPoints = Get-VMReplicationCheckpoint -VMName $vmName -ErrorAction SilentlyContinue
+        # A replica's recovery points are its checkpoints of the kinds Replica and AppConsistentReplica.
+        $recoveryPoints = @(Get-VMSnapshot -VMName $vmName -ErrorAction Stop | Where-Object { "$($_.SnapshotType)" -like '*Replica' } | Sort-Object CreationTime)
         if ($null -ne $recoveryPoints -and @($recoveryPoints).Count -gt 0) {
             Write-OutputColor "  Available recovery points:" -color "Info"
             foreach ($rp in $recoveryPoints) {

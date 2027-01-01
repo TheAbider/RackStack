@@ -1,41 +1,29 @@
 ﻿#region ===== SCRIPT ENTRY POINT =====
-# Returns a path under %ProgramData%\<ToolName>\state, creating it with an
-# Administrators+SYSTEM-only DACL on first call. Use this for any persisted
-# state file whose contents will later influence elevated execution (batch
-# undo, CLI action history, replay payloads). The default $script:TempPath
-# (C:\Temp) inherits Users:CreateFiles from C:\ on a fresh Windows install,
-# which lets a non-admin pre-plant attacker-controlled state that the next
-# admin run will trust.
+# Returns %ProgramData%\<ToolName>\state, or the folder -Sub in it, which only Administrators and
+# SYSTEM can open; $null if that can't be had. It's for every file that later has a say in what
+# runs as administrator (batch undo, CLI action history, replay payloads) and for exports that
+# hold secrets. Callers stop on $null: the default $script:TempPath (C:\Temp) is no place for those, it inherits
+# Users:CreateFiles from C:\, so anyone who is signed in could put a file there first.
+# Get-ProtectedDirectory in 35-Utilities has the details.
 function Get-RackStackSecureStateDir {
-    $stateDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath 'state'
-    if (-not (Test-Path -LiteralPath $stateDir)) {
-        try {
-            $null = New-Item -Path $stateDir -ItemType Directory -Force -ErrorAction Stop
-            # Lock down ACL: Administrators + SYSTEM full control, inherit; no Users.
-            $acl = Get-Acl -LiteralPath $stateDir
-            $acl.SetAccessRuleProtection($true, $false)
-            $acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
-            $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-            $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            Set-Acl -LiteralPath $stateDir -AclObject $acl -ErrorAction SilentlyContinue
-        } catch {
-            # Best effort — if ProgramData write fails, return $null so callers can fall back.
-            return $null
-        }
-    }
-    return $stateDir
+    param([string]$Sub = '')
+    $subDir = if ($Sub) { "state\$Sub" } else { 'state' }
+    $dir = Get-ProtectedDirectory -SubDir $subDir
+    if (-not $dir -and $Sub) { Write-OutputColor "  Stopped: couldn't prepare the folder '$Sub' so that only administrators can open it." -color "Error" }
+    return $dir
 }
 
 # Defense-in-depth: refuse to load a state file whose ACL grants write to a
-# non-admin principal. Returns $true if the file is safe to load, $false if a
-# non-admin can write to it.
+# non-admin principal, or that belongs to one: an owner can change the rights
+# at any time. Returns $true if the file is safe to load.
 function Test-RackStackStateFileAcl {
     param([Parameter(Mandatory=$true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $true }
     try {
         $fileAcl = Get-Acl -LiteralPath $Path
+        # Administrators, SYSTEM, or the administrator who is running this.
+        $owner = $fileAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        if ($owner -notin @('S-1-5-32-544', 'S-1-5-18', [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) { return $false }
         foreach ($ace in $fileAcl.Access) {
             if ($ace.AccessControlType -ne 'Allow') { continue }
             $sid = $null
@@ -413,7 +401,7 @@ function Assert-Elevation {
                 @{ Action = 'WSUSSetup';        Description = 'Install + post-install + default-configure the WSUS update server (config from rackstack.config.json WSUS)' }
                 @{ Action = 'ADCSSetup';        Description = 'Install the AD CS role (CA configuration is interactive-only — it needs a typed confirmation)' }
                 @{ Action = 'StorageMigrationSetup'; Description = 'Install the Storage Migration Service orchestrator role (+proxy if StorageMigration.InstallProxy is set)' }
-                @{ Action = 'GPOBackup';        Description = 'Back up all GPOs (+reports +manifest) to -Config <folder> (default: <TempPath>\GPOBackups)' }
+                @{ Action = 'GPOBackup';        Description = 'Back up all GPOs (+reports +manifest) to -Config <folder> (default: %ProgramData%\RackStack\state\GPOBackups)' }
                 @{ Action = 'GPODrift';         Description = 'Compare live GPOs against a baseline backup folder given in -Config <folder>' }
                 @{ Action = 'JEAList';          Description = 'List the registered JEA (Just Enough Administration) constrained endpoints on this host' }
                 @{ Action = 'NPSSetup';         Description = 'Install the Network Policy Server (NPAS / RADIUS) role' }
@@ -856,7 +844,7 @@ function Invoke-CLIAction {
                 'pre' {
                     Write-OutputColor "  Capturing pre-change baseline..." -color "Info"
                     try {
-                        Save-DriftBaseline -BaselinePath $preFile -Description "Pre-change validation snapshot"
+                        if (-not (Save-DriftBaseline -BaselinePath $preFile -Description "Pre-change validation snapshot")) { throw "the baseline could not be written" }
                         Write-OutputColor "  Pre-change baseline saved." -color "Success"
                         Write-OutputColor "  Now make your changes, then run: -Action Validate -Config post" -color "Info"
                     } catch {
@@ -871,20 +859,21 @@ function Invoke-CLIAction {
                     }
                     Write-OutputColor "  Capturing post-change baseline..." -color "Info"
                     try {
-                        Save-DriftBaseline -BaselinePath $postFile -Description "Post-change validation snapshot"
+                        if (-not (Save-DriftBaseline -BaselinePath $postFile -Description "Post-change validation snapshot")) { throw "the baseline could not be written" }
                         Write-OutputColor "  Post-change baseline saved. Comparing..." -color "Info"
                         Write-OutputColor "" -color "Info"
 
                         $diffResult = Compare-DriftHistory -Baseline1Path $preFile -Baseline2Path $postFile
+                        if ($null -eq $diffResult) { throw "the two baselines could not be compared" }
                         if ($diffResult.HasChanges) {
                             Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
                             Write-OutputColor "  │$("  CHANGE VALIDATION: $(@($diffResult.Changes).Count) change(s) detected".PadRight(72))│" -color "Warning"
                             Write-OutputColor "  ├────────────────────────────────────────────────────────────────────────┤" -color "Info"
                             foreach ($change in $diffResult.Changes) {
-                                $chgLine = "  [$($change.Category)] $($change.Setting)"
+                                $chgLine = "  $($change.Setting)"
                                 if ($chgLine.Length -gt 72) { $chgLine = $chgLine.Substring(0, 69) + "..." }
                                 Write-OutputColor "  │$($chgLine.PadRight(72))│" -color "Warning"
-                                $valLine = "    $($change.OldValue) -> $($change.NewValue)"
+                                $valLine = "    $($change.Before) -> $($change.After)"
                                 if ($valLine.Length -gt 72) { $valLine = $valLine.Substring(0, 69) + "..." }
                                 Write-OutputColor "  │$($valLine.PadRight(72))│" -color "Info"
                             }
@@ -962,10 +951,11 @@ function Invoke-CLIAction {
             if (-not (Test-Path -LiteralPath $path2)) { Write-OutputColor "  ERROR: File not found: $path2" -color "Error"; [Environment]::Exit(1) }
             try {
                 $diffResult = Compare-DriftHistory -Baseline1Path $path1 -Baseline2Path $path2
+                if ($null -eq $diffResult) { throw "the two files could not be compared" }
                 if ($diffResult.HasChanges) {
                     Write-OutputColor "  Changes detected between baselines:" -color "Warning"
                     foreach ($change in $diffResult.Changes) {
-                        Write-OutputColor "  [$($change.Category)] $($change.Setting): $($change.OldValue) -> $($change.NewValue)" -color "Warning"
+                        Write-OutputColor "  $($change.Setting): $($change.Before) -> $($change.After)" -color "Warning"
                     }
                 } else {
                     Write-OutputColor "  No differences found between baselines." -color "Success"
@@ -1029,7 +1019,7 @@ function Invoke-CLIAction {
             $installedRegKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'
             if (-not (Test-Path -LiteralPath $installedRegKey)) {
                 Write-OutputColor "  UpdateSelf requires a prior -Install. Current version is not registered under Programs and Features." -color "Error"
-                Write-OutputColor "  Install with:  irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1 | iex" -color "Info"
+                Write-OutputColor "  Install with:  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/TheAbider/RackStack/master/Install-RackStack.ps1) -replace '^\uFEFF')) -Install" -color "Info"
                 [Environment]::Exit(1)
             }
             $installProps = Get-ItemProperty -Path $installedRegKey -ErrorAction SilentlyContinue
@@ -1077,16 +1067,16 @@ function Invoke-CLIAction {
                     if ($m.Success) { $expectedHash = $m.Groups[1].Value.ToLower() }
                 }
 
-                $stageDir = Join-Path $env:TEMP "RackStackUpdate_$([guid]::NewGuid().ToString('N').Substring(0,8))"
-                New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
-                $stageExe = Join-Path $stageDir 'RackStack.exe'
+                # Downloaded and checked where only administrators can write, so nobody can swap it in between.
+                $stageExe = New-ProtectedFilePath -SubDir 'update' -FileName 'RackStack.exe'
+                if (-not $stageExe) { [Environment]::Exit(1) }
                 Write-OutputColor "  Downloading $latestTag ($([math]::Round($exeAsset.size / 1MB, 1)) MB)..." -color "Info"
                 Invoke-WebRequest -Uri $exeAsset.browser_download_url -OutFile $stageExe -UseBasicParsing -TimeoutSec 300 -ErrorAction Stop
 
                 if ($expectedHash) {
                     $actual = (Get-FileHash -LiteralPath $stageExe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
                     if ($actual -ne $expectedHash) {
-                        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                        Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
                         Write-OutputColor "  SHA256 mismatch — aborting update (expected $expectedHash, got $actual)" -color "Error"
                         [Environment]::Exit(1)
                     }
@@ -1097,7 +1087,7 @@ function Invoke-CLIAction {
                     # This replaces the running EXE, so an update whose integrity cannot be
                     # established must not be installed. (The interactive updater in 35-Utilities
                     # had the same fail-open shape and was fixed in v1.122.1.)
-                    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
                     Write-OutputColor "  No SHA256 for RackStack.exe in the release body — refusing to install an unverified update." -color "Error"
                     Write-OutputColor "  Download and verify manually from: https://github.com/TheAbider/RackStack/releases/tag/$latestTag" -color "Info"
                     [Environment]::Exit(1)
@@ -1113,7 +1103,7 @@ function Invoke-CLIAction {
                 Rename-Item -LiteralPath $targetExe -NewName 'RackStack.exe.old' -Force -ErrorAction Stop
                 # Copy new EXE into place
                 Copy-Item -LiteralPath $stageExe -Destination $targetExe -Force -ErrorAction Stop
-                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $stageExe -Force -ErrorAction SilentlyContinue
 
                 # Update registry DisplayVersion + EstimatedSize so Programs and Features reflects the new state
                 try {
@@ -2023,7 +2013,7 @@ footer{text-align:center;color:#999;font-size:12px;padding:16px}
         }
         'GPOBackup' {
             # Back up all GPOs (+per-GPO reports +manifest) to -Config <folder>,
-            # or <TempPath>\GPOBackups when -Config is omitted. Exit 0 on success.
+            # or %ProgramData%\RackStack\state\GPOBackups when -Config is omitted. Exit 0 on success.
             $gpoOk = Start-GPOBackup -ConfigPath $script:CLIConfig
             [Environment]::Exit([int](-not $gpoOk))
         }
@@ -13176,8 +13166,8 @@ function Start-BatchMode {
 
     $configType = if ($Config.ConfigType) { $Config.ConfigType.ToUpper() } else { "VM" }
 
-    # Dry-run mode detection
-    if ($Config.DryRun -eq $true) {
+    # Dry-run mode detection: either file can ask for it
+    if ($Config.DryRun -eq $true -or $script:BatchDryRun) {
         $script:DryRunMode = $true
         Write-OutputColor "`n  *** DRY RUN MODE ***" -color "Warning"
         Write-OutputColor "  No changes will be made. Actions will be logged only.`n" -color "Warning"
@@ -13276,61 +13266,24 @@ function Start-BatchMode {
     $errors = 0
     $script:BatchUndoStack = [System.Collections.Generic.List[object]]::new()
 
-    # Persist batch-undo state under ProgramData with admin-only ACLs. The prior location
-    # ($script:TempPath, default C:\Temp) is world-writable on default ACL inheritance from C:\.
-    # A non-admin local user could pre-plant a malicious batch-undo.json with an UndoScript
-    # containing `Add-LocalGroupMember Administrators attacker` — when the admin operator next
-    # answered Y to "Attempt rollback of previous session?", that script would execute elevated.
-    # Moving to %ProgramData%\<Tool>\state with explicit DACL of Administrators+SYSTEM only
-    # blocks the pre-plant entirely. Also verify the ACL at load time as defense-in-depth.
-    $stateDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath 'state'
-    if (-not (Test-Path -LiteralPath $stateDir)) {
-        try {
-            $null = New-Item -Path $stateDir -ItemType Directory -Force -ErrorAction Stop
-            # Lock down ACL: Administrators + SYSTEM full control, inherit; no Users/Authenticated Users.
-            $acl = Get-Acl -LiteralPath $stateDir
-            $acl.SetAccessRuleProtection($true, $false)  # disable inheritance, remove inherited ACEs
-            $acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
-            $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-            $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            Set-Acl -LiteralPath $stateDir -AclObject $acl -ErrorAction SilentlyContinue
-        } catch {
-            Write-OutputColor "  Warning: could not create or lock down state directory: $($_.Exception.Message)" -color "Warning"
-        }
-    }
-    $batchUndoPath = Join-Path $stateDir "batch-undo.json"
-
-    # Defense-in-depth: refuse to load if the file or directory's ACL grants write to a
-    # non-admin principal. Detect any ACE for a SID outside {Administrators, SYSTEM} with
-    # WriteData/Modify/FullControl.
+    # What undoes this batch is kept on disk, so a batch that was cut short can still be taken back.
+    # That file holds PowerShell code and runs as administrator, so only administrators may be able
+    # to write it. Without such a folder the batch runs without the file.
+    $stateDir = Get-RackStackSecureStateDir
+    $batchUndoPath = if ($stateDir) { Join-Path $stateDir "batch-undo.json" } else { $null }
+    $hasUndoFile = $batchUndoPath -and (Test-Path -LiteralPath $batchUndoPath)
     $aclSafe = $true
-    if (Test-Path -LiteralPath $batchUndoPath) {
-        try {
-            $fileAcl = Get-Acl -LiteralPath $batchUndoPath
-            foreach ($ace in $fileAcl.Access) {
-                if ($ace.AccessControlType -ne 'Allow') { continue }
-                $sid = $null
-                try { $sid = (New-Object System.Security.Principal.NTAccount($ace.IdentityReference.Value)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { }
-                if ($sid -in @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-32-549')) { continue }  # Admins/SYSTEM/Server Operators
-                if ($ace.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]::WriteData -bor
-                                                 [System.Security.AccessControl.FileSystemRights]::Modify -bor
-                                                 [System.Security.AccessControl.FileSystemRights]::FullControl)) {
-                    $aclSafe = $false
-                    Write-OutputColor "  REFUSING to load batch-undo state: $($ace.IdentityReference.Value) has write access to $batchUndoPath." -color "Error"
-                    Write-OutputColor "  This is a privilege-escalation guard. Delete the file manually if you trust its origin." -color "Warning"
-                    break
-                }
-            }
-        } catch {
-            $aclSafe = $false
-            Write-OutputColor "  Refusing to load batch-undo state: could not verify ACL ($($_.Exception.Message))." -color "Warning"
-        }
+    if (-not $batchUndoPath) {
+        Write-OutputColor "  Warning: no protected folder for the undo list. If this batch is cut short, it can't be rolled back later." -color "Warning"
+    }
+    elseif ($hasUndoFile -and -not (Test-RackStackStateFileAcl -Path $batchUndoPath)) {
+        $aclSafe = $false
+        Write-OutputColor "  REFUSING to load the undo list of an earlier batch: someone who isn't an administrator can change $batchUndoPath." -color "Error"
+        Write-OutputColor "  Delete that file after a look at it." -color "Warning"
     }
 
     # Check for previous batch session recovery data (skip in dry-run mode)
-    if (-not $script:DryRunMode -and $aclSafe -and (Test-Path -LiteralPath $batchUndoPath)) {
+    if (-not $script:DryRunMode -and $aclSafe -and $hasUndoFile) {
         Write-OutputColor "  Previous batch session recovery data found at: $batchUndoPath" -color "Warning"
         Write-OutputColor "  Attempt rollback of previous session? [y/N]: " -color "Warning"
         $recoveryChoice = Read-Host
@@ -13364,6 +13317,8 @@ function Start-BatchMode {
 
     # Helper: persist undo stack to disk for crash recovery
     function Save-BatchUndoState {
+        # Nowhere safe to put it, or a file there that isn't ours: leave it alone.
+        if (-not $batchUndoPath -or -not $aclSafe) { return }
         try {
             $serializableStack = @($script:BatchUndoStack | ForEach-Object {
                 @{
@@ -14774,7 +14729,7 @@ function Start-BatchMode {
     }
 
     # Clean up batch undo persistence file (clean exit)
-    if (Test-Path -LiteralPath $batchUndoPath) {
+    if ($batchUndoPath -and $aclSafe -and (Test-Path -LiteralPath $batchUndoPath)) {
         try {
             Remove-Item -LiteralPath $batchUndoPath -Force -ErrorAction Stop
         }

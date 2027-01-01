@@ -20,24 +20,23 @@ committee, no rotation schedule, and no voting mechanism. The maintainer
 also acts as release manager, security responder, infrastructure
 operator, and primary code reviewer.
 
-This model is appropriate for the project's current size (single
-contributor, ~70K LOC, ~1 active user beyond the maintainer). If the
-project grows past a few external contributors or beyond a single
-operational user, the maintainer commits to revisiting this document
-and transitioning to a multi-maintainer model with documented decision
-rights.
+This model fits a project with one contributor. If a few more join, the
+maintainer commits to revisiting this document and to a model with
+several maintainers and documented decision rights.
 
 ## Decision process
 
-| Decision class                          | Who decides    | How it's communicated                                       |
-| --------------------------------------- | -------------- | ----------------------------------------------------------- |
-| New feature scope                       | Maintainer     | Issue or PR discussion; merged commit                       |
-| Breaking change to public CLI surface   | Maintainer     | Changelog "BREAKING" entry + major version bump (when applicable) |
-| Release timing                          | Maintainer     | Version bump in `Header.ps1`; CI auto-releases              |
-| Security fix prioritization             | Maintainer     | Per [SECURITY.md](SECURITY.md) Tier 1 / 2 / 3 classification |
-| Dependency updates                      | Dependabot + maintainer | Auto-PR + maintainer merge                       |
-| Code-quality rules (PSSA, formatting)   | Maintainer     | `PSScriptAnalyzerSettings.psd1` + `CONTRIBUTING.md`         |
-| Project governance changes              | Maintainer     | This file; PR-tracked                                       |
+The maintainer makes all of these decisions:
+
+| Decision | Where you see it |
+| --- | --- |
+| New features | Issue or pull request |
+| Breaking changes to the command line | "BREAKING" in the changelog, and a new major version |
+| When to release | A new version in `Header.ps1`; CI releases it |
+| Order of security fixes | [SECURITY.md](SECURITY.md), tiers 1 to 3 |
+| Dependency updates | Pull request from Dependabot |
+| Rules for the code | `PSScriptAnalyzerSettings.psd1` and [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Changes to this page | Pull request |
 
 Anyone is welcome to open an issue or PR. Discussions are public.
 External contributions are accepted at the maintainer's discretion;
@@ -46,17 +45,22 @@ PRs within 10 business days.
 
 ## Roles and responsibilities
 
-| Role               | Holder                                        | Responsibilities                                                                                          |
-| ------------------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Maintainer         | [@TheAbider](https://github.com/TheAbider)    | All decision rights above; merges PRs; bumps versions; responds to issues and disclosures.                |
-| Release manager    | [@TheAbider](https://github.com/TheAbider)    | Bumps `Header.ps1` `.VERSION`; CI auto-builds, signs, and publishes to GitHub Releases + PowerShell Gallery. |
-| Security responder | [@TheAbider](https://github.com/TheAbider)    | Receives GHSA reports; triages per SECURITY.md timeline; coordinates fixes and public advisories.         |
-| Infra operator     | [@TheAbider](https://github.com/TheAbider)    | Manages GitHub repository settings, secrets, and rulesets; rotates `PSGALLERY_API_KEY` and `CODECOV_TOKEN`. |
-| Code reviewer      | [@TheAbider](https://github.com/TheAbider)    | Reviews all non-Dependabot PRs; verifies CI is green before merge.                                        |
+[@TheAbider](https://github.com/TheAbider) holds every role:
 
-When this model transitions to multi-maintainer, this table will gain
-additional rows naming the second maintainer and their explicit role
-overlap.
+- **Maintainer**: has all decision rights above, merges pull requests,
+  bumps versions, and answers issues and disclosures.
+- **Release manager**: bumps `.VERSION` in `Header.ps1`. CI then builds,
+  signs, and publishes to GitHub Releases and the PowerShell Gallery.
+- **Security responder**: receives the private reports, triages them by
+  the timeline in [SECURITY.md](SECURITY.md), and coordinates fixes and
+  public advisories.
+- **Infrastructure operator**: manages the repository's settings,
+  secrets, and rulesets, and renews `PSGALLERY_API_KEY` and
+  `CODECOV_TOKEN`.
+- **Code reviewer**: reviews every pull request that isn't from
+  Dependabot, and merges only when CI is green.
+
+With a second maintainer, this list will name who holds which role.
 
 ## Continuity (bus-factor mitigation)
 
@@ -68,8 +72,8 @@ limit the impact if the maintainer becomes unavailable:
   under the MIT License. Any forker can pick up development immediately.
 - **Full release history is reproducible** from any tagged commit via
   `.\sync-to-monolithic.ps1` + the `ci.yml` compile step (in-box `csc.exe`, see
-  `dist/launcher/`). The same source produces byte-identical output up to
-  the PE timestamp.
+  `dist/launcher/`). The same source produces the same script, and the same
+  EXE apart from the build time and a random ID.
 - **CI is fully automated and GitHub-hosted.** No self-hosted
   infrastructure is on the critical path; GitHub-hosted `windows-2025`
   runners are free for public repos.
@@ -80,10 +84,9 @@ limit the impact if the maintainer becomes unavailable:
   signatures with the same cryptographic strength immediately, signed
   by that fork's OIDC identity. Verifiers update the
   `--certificate-identity-regexp` to match the new fork's workflow URL.
-- **SLSA Level 3 provenance** is produced by GitHub's
-  `actions/attest-build-provenance@v2` and recorded in the GitHub
-  attestation API; verifiable per-commit by any consumer with
-  `gh attestation verify`.
+- **Build provenance** (SLSA Build Level 2) is produced by GitHub's
+  `actions/attest-build-provenance` and kept by GitHub. Anyone can check
+  it with `gh attestation verify`.
 
 ### Repository access
 - `master` branch is protected by the `master-protection` ruleset.

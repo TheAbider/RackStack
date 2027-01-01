@@ -1,5 +1,38 @@
 # Changelog
 
+## v1.123.2
+
+A security fix, and a lot of things that work again. Update soon if people without administrator rights can sign in to your servers.
+
+**Security**
+
+- **Installers and updates are in a folder that only administrators can open.** Until now they were in `C:\Temp` or `%TEMP%` between the check and the start. Somebody else who was signed in to the same server could have swapped a file in between. Now they're in `%ProgramData%\RackStack`, and RackStack looks at that folder again each time: who owns it, who has rights to it, and whether it's a link. If there's no safe folder, it stops. This covers Azure Arc, Windows Admin Center, your agents, both ways RackStack updates itself, and `Install-RackStack.ps1`.
+- **The script that removes RackStack after a restart is in there, too.** If it can't be scheduled, nothing is removed and the server doesn't restart.
+- **Exports with secrets don't end up in `C:\Temp` any more.** NPS, VPN, CIS, SIEM, and cluster exports stop if there's no safe folder.
+- **The one-line installer starts a `RackStack.exe` that's already there only if its hash is right.** It used to trust the version number.
+
+**Changed folders**
+
+- `Install-RackStack.ps1` downloads to `C:\ProgramData\RackStack\program` instead of `C:\Temp\RackStack`. If your `rackstack.config.json` is still in the old folder, it tells you.
+- Group policy backups go to `%ProgramData%\RackStack\state\GPOBackups` unless you name another folder.
+
+**Works again**
+
+- **The one-line installer.** It stopped at an invisible character at the start of the file, and after that at the version number. Please use the [new line](https://github.com/TheAbider/RackStack/wiki/CLI-Automation#bootstrap-installer). It also leaves your window open now.
+- **Nine features that never made their folder:** group policy backup, VM deployment, VM export, replica, copying VHDs, JEA, WSUS, NPS, and the Defender test.
+- **Clearing a disk with partitions on it.** It was always refused. A disk in a storage pool or with a cluster volume still is.
+- **Setting up a certificate authority.** It called itself until it failed.
+- **`-Action Validate` and `-Action BaselineDiff`.** The first one never found a baseline if there was only one, and both printed empty values.
+- **Saving settings.** It dropped ten sections and every note, also in the shared company file. Now all of it stays, and a file that can't be read isn't overwritten.
+- **Notes in the settings.** A `_comment` in the DNS presets or license keys was loaded as a preset or a Windows version.
+- **`"DryRun": true` in `rackstack.config.json`.** It was ignored.
+- **`NetworkTestDnsTarget`, `NetworkTestHttpsTarget`, `SuffixesToStrip`, and the timeouts `WindowsUpdate`, `FeatureInstall`, and `LargeFileDownload`.** They had no effect. Eleven other timeouts never had any, so they're gone from the example.
+- Smaller ones: the domain join no longer warns about a missing agent that's there, questions show the name they're about, and the log of Windows Admin Center's installer is beside the installer.
+
+The new `Tests/command-check.ps1` finds calls that can't work, and the tests for all of this run the code instead of reading it.
+
+No module or CLI action changes (81 modules, 201 actions).
+
 ## v1.123.1
 
 Build fix for the v1.123.0 release.

@@ -240,7 +240,7 @@ function Test-DefenderEndpointSensor {
     $testDir = $null
     try {
         $testDir = Join-Path $env:TEMP ("mde-test-" + [guid]::NewGuid().ToString('N'))
-        $null = New-Item -LiteralPath $testDir -ItemType Directory -Force -ErrorAction Stop
+        $null = New-Item -Path $testDir -ItemType Directory -Force -ErrorAction Stop
         $testFile = Join-Path $testDir 'mde-detection-test.txt'
         # A powershell.exe child process the sensor observes. No payload, no
         # real malware. The test-file path is GUID-based under %TEMP%, but

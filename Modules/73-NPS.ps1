@@ -174,26 +174,6 @@ function Show-NPSConfig {
     foreach ($line in $out) { Write-OutputColor "  $line" -color "Info" }
 }
 
-# Resolve an admin-only directory for NPS config backups. NPS exports can
-# contain RADIUS shared secrets in clear text (exportPSK=YES), so the backup
-# dir MUST be locked to Administrators + SYSTEM. We nest it under the shared
-# hardened state dir (Get-RackStackSecureStateDir applies SetAccessRuleProtection
-# + Admins/SYSTEM-only ACEs that the child inherits), rather than a bare
-# %ProgramData% path which inherits BUILTIN\Users:Read.
-function Get-NPSBackupDir {
-    $secure = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secure)) {
-        # Hardened state dir unavailable — fall back to a temp dir but warn the
-        # operator that the backup is NOT admin-locked.
-        Write-OutputColor "  Warning: could not use the protected state directory; NPS backups will" -color "Warning"
-        Write-OutputColor "  go to a non-hardened path — treat any PSK-included export as sensitive." -color "Warning"
-        $secure = $script:TempPath
-    }
-    $dir = Join-Path $secure "NPSBackups"
-    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -LiteralPath $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
-    return $dir
-}
-
 # Interactive: export the NPS configuration to an XML backup.
 function Export-NPSConfig {
     Clear-Host
@@ -201,7 +181,9 @@ function Export-NPSConfig {
     if (-not (Test-NPSRoleInstalled)) {
         Write-OutputColor "  Install the NPS role first." -color "Error"; return
     }
-    $dir = Get-NPSBackupDir
+    # An export can hold the RADIUS clients' secrets, so it goes where only administrators can read.
+    $dir = Get-RackStackSecureStateDir -Sub 'NPSBackups'
+    if (-not $dir) { return }
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $file = Join-Path $dir "nps-config-$stamp.xml"
 
@@ -238,10 +220,14 @@ function Import-NPSConfig {
         Write-OutputColor "  Cancelled." -color "Info"; return
     }
 
+    # The current configuration goes there first, with its secrets, and Undo takes it from there.
+    $dir = Get-RackStackSecureStateDir -Sub 'NPSBackups'
+    if (-not $dir) { return }
+
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
         $capFile = $file
         # Snapshot the current config first so the import can be rolled back.
-        $capPre = Join-Path (Get-NPSBackupDir) "nps-preimport-$(Get-Date -Format 'yyyyMMdd-HHmmss').xml"
+        $capPre = Join-Path $dir "nps-preimport-$(Get-Date -Format 'yyyyMMdd-HHmmss').xml"
         Push-DryRunStep -Label "Import NPS config from '$([System.IO.Path]::GetFileName($capFile))'" -Category "Network" -OneWay $false `
             -Params @{ File = $capFile } `
             -Preflight {
@@ -264,7 +250,7 @@ function Import-NPSConfig {
     # — the export result was previously discarded and the "Pre-import backup: ..." line + the
     # undo were emitted unconditionally, so a failed export left the operator believing a rollback
     # existed while the undo silently no-op'd and the overwrite was permanent.
-    $preFile = Join-Path (Get-NPSBackupDir) "nps-preimport-$(Get-Date -Format 'yyyyMMdd-HHmmss').xml"
+    $preFile = Join-Path $dir "nps-preimport-$(Get-Date -Format 'yyyyMMdd-HHmmss').xml"
     [void](Invoke-NetshNps -NetshArgs @("export", "filename=$preFile", "exportPSK=YES"))
     $preBackupOk = Test-Path -LiteralPath $preFile
     if (Invoke-NetshNps -NetshArgs @("import", "filename=$file")) {

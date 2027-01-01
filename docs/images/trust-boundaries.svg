@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="369" viewBox="0 0 720 369" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" role="img"><title>RackStack.exe runs as administrator and has seven boundaries. It reads (1) its settings in rackstack.config.json, (2) its entry in the registry, (3) state files in %ProgramData%, for admins and SYSTEM only, and (4) temporary files in %TEMP%. It starts (5) child processes such as schtasks.exe, and talks to (6) the file server over HTTPS and (7) the iSCSI and SAN network, which is unencrypted and belongs on a VLAN of its own.</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="369" viewBox="0 0 720 369" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" role="img"><title>RackStack.exe runs as administrator and has seven boundaries. It reads (1) its settings in rackstack.config.json, (2) its entry in the registry, (3) state files in %ProgramData%, for admins and SYSTEM only, and (4) downloaded updates and installers next to them, with the same rights. It starts (5) tools of Windows such as msiexec.exe, and talks to (6) the file server, over HTTPS or, inside your own network, HTTP, and (7) the iSCSI and SAN network, which is unencrypted and belongs on a VLAN of its own.</title>
 <path d="M242.5 66L295 66" fill="none" stroke="#818b98" stroke-width="1.5"/>
 <path d="M242.5 154L295 154" fill="none" stroke="#818b98" stroke-width="1.5"/>
 <path d="M242.5 242L295 242" fill="none" stroke="#818b98" stroke-width="1.5"/>
@@ -32,22 +32,23 @@
 <circle cx="267" cy="242" r="11" fill="#fff8c5" stroke="#d4a72c"/>
 <text x="267" y="246.5" font-size="13" font-weight="600" text-anchor="middle" fill="#1f2328">3</text>
 <rect x="0.5" y="292" width="242" height="76" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
-<text x="121.5" y="317" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Temporary files</text>
-<text x="121.5" y="335" font-size="13" text-anchor="middle" fill="#59636e">in %TEMP%, another</text>
-<text x="121.5" y="353" font-size="13" text-anchor="middle" fill="#59636e">name for each run</text>
+<text x="121.5" y="317" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Downloads</text>
+<text x="121.5" y="335" font-size="13" text-anchor="middle" fill="#59636e">updates and installers,</text>
+<text x="121.5" y="353" font-size="13" text-anchor="middle" fill="#59636e">next to the state files</text>
 <path d="M300 330L292 334.2L292 325.8Z" fill="#818b98"/>
 <circle cx="267" cy="330" r="11" fill="#fff8c5" stroke="#d4a72c"/>
 <text x="267" y="334.5" font-size="13" font-weight="600" text-anchor="middle" fill="#1f2328">4</text>
 <rect x="477.5" y="28" width="242" height="105.333" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
-<text x="598.5" y="76.6667" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Child processes</text>
-<text x="598.5" y="94.6667" font-size="13" text-anchor="middle" fill="#59636e">schtasks.exe, slmgr.vbs, a restart</text>
+<text x="598.5" y="67.6667" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">Other programs</text>
+<text x="598.5" y="85.6667" font-size="13" text-anchor="middle" fill="#59636e">tools of Windows,</text>
+<text x="598.5" y="103.667" font-size="13" text-anchor="middle" fill="#59636e">such as msiexec.exe</text>
 <path d="M477.5 80.7L469.5 84.9L469.5 76.5Z" fill="#818b98"/>
 <circle cx="445" cy="80.6667" r="11" fill="#fff8c5" stroke="#d4a72c"/>
 <text x="445" y="85.1667" font-size="13" font-weight="600" text-anchor="middle" fill="#1f2328">5</text>
 <rect x="477.5" y="145.333" width="242" height="105.333" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
 <text x="598.5" y="185" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2328">File server</text>
-<text x="598.5" y="203" font-size="13" text-anchor="middle" fill="#59636e">over HTTPS, the</text>
-<text x="598.5" y="221" font-size="13" text-anchor="middle" fill="#59636e">certificate is checked</text>
+<text x="598.5" y="203" font-size="13" text-anchor="middle" fill="#59636e">over HTTPS, or HTTP</text>
+<text x="598.5" y="221" font-size="13" text-anchor="middle" fill="#59636e">in your own network</text>
 <path d="M477.5 198L469.5 202.2L469.5 193.8Z" fill="#818b98"/>
 <circle cx="445" cy="198" r="11" fill="#fff8c5" stroke="#d4a72c"/>
 <text x="445" y="202.5" font-size="13" font-weight="600" text-anchor="middle" fill="#1f2328">6</text>

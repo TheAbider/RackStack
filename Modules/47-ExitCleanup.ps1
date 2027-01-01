@@ -255,31 +255,10 @@ function Exit-Script {
             $cleanupCommands += "Unregister-ScheduledTask -TaskName '$($toolNameEsc)_UpdateCheck' -Confirm:`$false -ErrorAction SilentlyContinue`n"
             $cleanupCommands += "Unregister-ScheduledTask -TaskName '$($toolNameEsc)Cleanup' -Confirm:`$false -ErrorAction SilentlyContinue`n"
 
-            # The script runs as SYSTEM at boot, so it must live where only SYSTEM and
-            # Administrators can write. %ProgramData% lets any user create subfolders, and a
-            # pre-planted folder would leave its creator as owner with implicit WRITE_DAC —
-            # so any existing folder is removed, a fresh one is created, inheritance is cut,
-            # the DACL is reduced to SYSTEM + Administrators, and the owner is verified before
-            # a SYSTEM task is ever pointed at it.
-            $cleanupDir = Join-Path $env:ProgramData "$($script:ToolName)-cleanup"
-            if (Test-Path -LiteralPath $cleanupDir) { Remove-Item -LiteralPath $cleanupDir -Recurse -Force -ErrorAction Stop }
-            New-Item -Path $cleanupDir -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            $adminsSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
-            $systemSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
-            $dirAcl = New-Object System.Security.AccessControl.DirectorySecurity
-            $dirAcl.SetAccessRuleProtection($true, $false)
-            foreach ($sid in @($systemSid, $adminsSid)) {
-                $dirAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            }
-            $dirAcl.SetOwner($adminsSid)
-            Set-Acl -LiteralPath $cleanupDir -AclObject $dirAcl -ErrorAction Stop
-            $ownerSid = (Get-Acl -LiteralPath $cleanupDir).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-            if ($ownerSid -ne $adminsSid.Value -and $ownerSid -ne $systemSid.Value) {
-                throw "cleanup directory owner is $ownerSid; refusing to schedule a SYSTEM task against it"
-            }
-
-            $cleanupScript = Join-Path $cleanupDir 'cleanup.ps1'
-            $cleanupDirEsc = $cleanupDir -replace "'", "''"
+            # The script runs as SYSTEM at boot, so it lies where only administrators can write.
+            $cleanupScript = New-ProtectedFilePath -SubDir 'cleanup' -FileName 'cleanup.ps1'
+            if (-not $cleanupScript) { throw "there's no safe place for the clean-up script" }
+            $cleanupDirEsc = (Split-Path -Parent $cleanupScript) -replace "'", "''"
             $cleanupCommands += "Remove-Item -LiteralPath '$cleanupDirEsc' -Recurse -Force -ErrorAction SilentlyContinue"
             [System.IO.File]::WriteAllText($cleanupScript, $cleanupCommands, (New-Object System.Text.UTF8Encoding $true))
 
@@ -290,6 +269,9 @@ function Exit-Script {
         }
         catch {
             Write-OutputColor "  Could not schedule cleanup: $_" -color "Error"
+            Write-OutputColor "  Nothing was removed, and the server isn't restarted." -color "Warning"
+            Write-PressEnter
+            return
         }
 
         # Everything is staged — run the dramatic countdown, then reboot immediately (no more

@@ -201,7 +201,8 @@ function ConvertFrom-AgentFilename {
     # before the .exe extension so the site-number regex below sees the canonical filename.
     # The accepted suffixes can be overridden via rackstack.config.json AgentInstaller.SuffixesToStrip;
     # if unset, fall back to the two generic tokens. Site-specific suffixes do not belong here.
-    $stripSuffixes = if ($script:AgentInstallerSuffixesToStrip) { $script:AgentInstallerSuffixesToStrip } else { @('staging', 'workstations') }
+    $stripSuffixes = @($script:AgentInstaller['SuffixesToStrip'] | Where-Object { $_ })
+    if ($stripSuffixes.Count -eq 0) { $stripSuffixes = @('staging', 'workstations') }
     $suffixPattern = '\.(' + (($stripSuffixes | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\.exe$'
     $cleanName = $FileName -replace $suffixPattern, '.exe'
 
@@ -458,7 +459,7 @@ function Install-SelectedAgent {
     $toolName = $script:AgentInstaller.ToolName
 
     # Path-traversal guard on FileName from FileServer listing — defense-in-depth
-    # against a tampered listing that tries to escape $env:TEMP via ../ or absolute path.
+    # against a tampered listing that tries to escape its folder via ../ or absolute path.
     $fn = [string]$Agent.FileName
     if ([string]::IsNullOrWhiteSpace($fn) -or
         $fn.Contains('..') -or
@@ -470,7 +471,6 @@ function Install-SelectedAgent {
         Write-OutputColor "  Rejected unsafe agent filename: '$fn'" -color "Error"
         return
     }
-    $tempPath = Join-Path $env:TEMP $fn
 
     Write-OutputColor "" -color "Info"
     Write-OutputColor "  ┌────────────────────────────────────────────────────────────────────────┐" -color "Info"
@@ -534,7 +534,12 @@ function Install-SelectedAgent {
     # ExpectedHash per agent entry for full cryptographic verification.
     $requireHash = if ($script:AgentInstaller.ContainsKey('RequireHash')) { [bool]$script:AgentInstaller.RequireHash } else { $true }
 
-    $dlResult = Get-FileServerFile -FilePath $Agent.FilePath -DestinationPath $env:TEMP -FileName $Agent.FileName -ExpectedHash $expectedHash -StrictVerify:$requireHash
+    # It's downloaded, checked and started in a folder only administrators can open. In a temp
+    # folder somebody else could swap it after the check. No such folder: no install.
+    $tempPath = New-ProtectedFilePath -SubDir 'download' -FileName $fn
+    if (-not $tempPath) { return }
+
+    $dlResult = Get-FileServerFile -FilePath $Agent.FilePath -DestinationPath (Split-Path -Parent $tempPath) -FileName $fn -ExpectedHash $expectedHash -StrictVerify:$requireHash
 
     # Trust-on-first-use: strict verification failed ONLY because the FileServer has no
     # published .sha256 sidecar — NOT a hash mismatch, which always fails closed above.
@@ -568,15 +573,6 @@ function Install-SelectedAgent {
         Write-OutputColor "  Failed to download installer. $($dlResult.Error)" -color "Error"
         return
     }
-
-    # Protected staging: move the just-verified installer out of $env:TEMP into an
-    # Administrators+SYSTEM-only directory BEFORE running it as SYSTEM. This closes the TOCTOU
-    # window where a lower-privileged process watching $env:TEMP could swap the EXE between the
-    # SHA256 verification above and the Start-Process below. Mirrors the self-update path's
-    # staging. Best-effort — if staging can't be set up we fall back to the $env:TEMP path
-    # (which for an elevated run is already per-user ACL'd) rather than blocking the install.
-    $stagedPath = Move-ToProtectedStaging -SourcePath $tempPath -Leaf $fn -SubDir 'agentstage'
-    if ($stagedPath) { $tempPath = $stagedPath }
 
     # Run installer
     Write-OutputColor "" -color "Info"

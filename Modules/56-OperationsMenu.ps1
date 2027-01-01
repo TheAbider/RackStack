@@ -490,7 +490,7 @@ function Invoke-RemoteServiceManager {
         if (-not $actionName) {
             Write-OutputColor "  Invalid action." -color "Error"
         }
-        elseif (Confirm-UserAction -Message "$($actionName.Substring(0,1).ToUpper() + $actionName.Substring(1)) service '$svcAction' on $target?") {
+        elseif (Confirm-UserAction -Message "$($actionName.Substring(0,1).ToUpper() + $actionName.Substring(1)) service '$svcAction' on ${target}?") {
             switch ($action) {
                 { $_ -eq 'S' -or $_ -eq 's' } {
                     try {
@@ -826,6 +826,7 @@ function Import-Defaults {
                     if ($prop.Value -is [PSCustomObject] -and $merged.ContainsKey($prop.Name) -and $null -ne $merged[$prop.Name]) {
                         $existing = $merged[$prop.Name]
                         foreach ($subProp in $prop.Value.PSObject.Properties) {
+                            if ($subProp.Name -like '_*') { continue }
                             if ($null -ne $subProp.Value -and -not ($subProp.Value -is [string] -and [string]::IsNullOrEmpty($subProp.Value))) {
                                 if ($existing -is [hashtable]) {
                                     $existing[$subProp.Name] = $subProp.Value
@@ -908,6 +909,13 @@ function Import-Defaults {
     if ($merged.TempPath) {
         $script:TempPath = $merged.TempPath
     }
+
+    # What the network test looks up and opens, for networks that only know internal names
+    if ($merged.NetworkTestDnsTarget) { $script:NetworkTestDnsTarget = [string]$merged.NetworkTestDnsTarget }
+    if ($merged.NetworkTestHttpsTarget) { $script:NetworkTestHttpsTarget = [string]$merged.NetworkTestHttpsTarget }
+
+    # Batch mode only shows what it would change
+    $script:BatchDryRun = ($merged.DryRun -eq $true)
 
     # Override dashboard color thresholds (CPU/memory/disk — used by the main menu dashboard in 48-MenuDisplay.ps1)
     if ($null -ne $merged.DashboardWarningPercent) {
@@ -1061,6 +1069,7 @@ function Import-Defaults {
     if ($customDNS) {
         if ($customDNS -is [PSCustomObject]) {
             foreach ($prop in $customDNS.PSObject.Properties) {
+                if ($prop.Name -like '_*') { continue }
                 $script:DNSPresets[$prop.Name] = @($prop.Value)
             }
         }
@@ -1172,6 +1181,7 @@ function Import-Defaults {
     $mergedKMS = $merged["CustomKMSKeys"]
     if ($mergedKMS -and $mergedKMS -is [PSCustomObject]) {
         foreach ($verProp in $mergedKMS.PSObject.Properties) {
+            if ($verProp.Name -like '_*') { continue }
             $editionHash = @{}
             foreach ($edProp in $verProp.Value.PSObject.Properties) {
                 $editionHash[$edProp.Name] = $edProp.Value
@@ -1182,6 +1192,7 @@ function Import-Defaults {
     $mergedAVMA = $merged["CustomAVMAKeys"]
     if ($mergedAVMA -and $mergedAVMA -is [PSCustomObject]) {
         foreach ($verProp in $mergedAVMA.PSObject.Properties) {
+            if ($verProp.Name -like '_*') { continue }
             $editionHash = @{}
             foreach ($edProp in $verProp.Value.PSObject.Properties) {
                 $editionHash[$edProp.Name] = $edProp.Value
@@ -1344,6 +1355,9 @@ function Import-Defaults {
                 }
             }
         }
+        $script:UpdateTimeoutSeconds = $script:Timeouts.WindowsUpdate
+        $script:FeatureInstallTimeoutSeconds = $script:Timeouts.FeatureInstall
+        $script:LargeFileDownloadTimeoutSeconds = $script:Timeouts.LargeFileDownload
     }
 
     # Apply CLI defaults (only when CLI flags weren't explicitly provided)
@@ -1364,9 +1378,29 @@ function Import-Defaults {
     Initialize-SANTargetPairs
 }
 
+# A section's values together with the notes (names that begin with "_") it has in the file.
+# It's a copy, because a note in the values themselves would turn up in the menus.
+function Join-SettingsNotes {
+    param($InFile, $Values)
+
+    $all = [ordered]@{}
+    foreach ($note in $InFile.PSObject.Properties | Where-Object { $_.Name -like '_*' }) { $all[$note.Name] = $note.Value }
+    $isTable = $Values -is [System.Collections.IDictionary]
+    foreach ($name in $(if ($isTable) { @($Values.Keys) } else { @($Values.PSObject.Properties.Name) })) {
+        # Two plain assignments: "$value = if ..." would turn a list with one entry into that entry.
+        if ($isTable) { $value = $Values[$name] } else { $value = $Values.$name }
+        if ($InFile.$name -is [PSCustomObject] -and ($value -is [System.Collections.IDictionary] -or $value -is [PSCustomObject])) {
+            $value = Join-SettingsNotes -InFile $InFile.$name -Values $value
+        }
+        $all[$name] = $value
+    }
+    return $all
+}
+
 # Export current defaults to a defaults file (includes custom license keys).
 # TargetPath defaults to the personal base config file; pass $script:CompanyDefaultsPath
-# to update the shared company baseline instead.
+# to update the shared company baseline instead. Everything in that file that isn't listed
+# below stays as it is: Azure Arc, WSUS, AD CS, SAN target pairs, more agents, notes, and so on.
 function Export-Defaults {
     param(
         [string]$TargetPath = $script:DefaultsPath
@@ -1419,14 +1453,28 @@ function Export-Defaults {
         TimeZoneRegion       = $script:TimeZoneRegion
     }
 
-    # Include SANTargetPairings only if custom pairings are configured
-    if ($script:SANTargetPairings) {
-        $defaults["SANTargetPairings"] = $script:SANTargetPairings
+    if (Test-Path -LiteralPath $TargetPath) {
+        try {
+            $before = Get-Content -LiteralPath $TargetPath -Raw -ErrorAction Stop
+            if (-not [string]::IsNullOrWhiteSpace($before)) {
+                foreach ($prop in (ConvertFrom-Json -InputObject $before -ErrorAction Stop).PSObject.Properties) {
+                    if (-not $defaults.Contains($prop.Name)) { $defaults[$prop.Name] = $prop.Value }
+                    elseif ($prop.Value -is [PSCustomObject] -and $defaults[$prop.Name] -is [System.Collections.IDictionary]) {
+                        $defaults[$prop.Name] = Join-SettingsNotes -InFile $prop.Value -Values $defaults[$prop.Name]
+                    }
+                }
+            }
+        }
+        catch {
+            # Writing now would throw away whatever somebody typed in there.
+            Write-OutputColor "  Not saved: $(Split-Path -Leaf $TargetPath) can't be read, so it was left alone. $($_.Exception.Message)" -color "Error"
+            return $false
+        }
     }
 
     try {
         $tempPath = "$($TargetPath).tmp"
-        $defaults | ConvertTo-Json -Depth 5 | Out-File -LiteralPath $tempPath -Encoding UTF8 -Force -ErrorAction Stop
+        $defaults | ConvertTo-Json -Depth 10 | Out-File -LiteralPath $tempPath -Encoding UTF8 -Force -ErrorAction Stop
         Move-Item -LiteralPath $tempPath -Destination $TargetPath -Force -ErrorAction Stop
         return $true
     }

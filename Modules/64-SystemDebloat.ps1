@@ -530,7 +530,7 @@ function Invoke-WorkstationDebloat {
         }
 
         if ($needsConfirm) {
-            if (-not (Confirm-UserAction -Message "  Remove $pkgName?")) {
+            if (-not (Confirm-UserAction -Message "  Remove ${pkgName}?")) {
                 Write-OutputColor "  [SKIP] $pkgName — user declined" -color "Info"
                 $skippedCount++
                 continue

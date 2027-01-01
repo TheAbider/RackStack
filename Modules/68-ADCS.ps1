@@ -252,7 +252,8 @@ function Install-ADCSCertificationAuthority {
             ValidityPeriodUnits = $validity
             Force               = $true
         }
-        $result = Install-AdcsCertificationAuthority @caParams -ErrorAction Stop
+        # With the module's name in front: without it, PowerShell calls this function again.
+        $result = ADCSDeployment\Install-AdcsCertificationAuthority @caParams -ErrorAction Stop
         # ErrorId 0 = success; 398 = "already installed" (handled above).
         if ($result -and $result.ErrorId -ne 0) {
             Write-OutputColor "  CA configuration returned error $($result.ErrorId): $($result.ErrorString)" -color "Error"

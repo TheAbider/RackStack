@@ -225,52 +225,96 @@ function Test-ScriptUpdate {
     Write-PressEnter
 }
 
-# Move a just-verified file out of a world-/user-writable temp location into an
-# Administrators+SYSTEM-only staging directory BEFORE it is executed, closing the TOCTOU
-# window where a lower-privileged process watching the temp path could swap the file between
-# the hash verification and the execution/use. Returns the new (protected) path, or $null if
-# staging could not be established — in which case the caller keeps using the original path.
+# Returns %ProgramData%\<ToolName>\<SubDir>, a folder only Administrators and SYSTEM can open,
+# or $null if it can't be made safe. Callers treat $null as "stop".
 #
-# The restrictive DACL is (re-)asserted on EVERY call, not just at creation: %ProgramData% lets
-# authenticated users create subdirectories, so a lower-privileged actor could pre-create the
-# stage dir with weak permissions; re-applying Administrators+SYSTEM-only (no inheritance) each
-# time prevents that from defeating the staging. Same SID/DACL pattern as the self-update stage.
-function Move-ToProtectedStaging {
+# Every signed-in user may create folders in %ProgramData%. Whoever creates one owns it, and an
+# owner can give themselves any right again later. So every level is looked at on every call:
+#   - A link, a file, or a folder that belongs to somebody else isn't used. It's renamed, with
+#     everything in it, and a new folder takes its place.
+#   - The rights are set again each time, on the outer folder too: whoever controls that one
+#     could rename the inner one.
+function Get-ProtectedDirectory {
     param(
         [Parameter(Mandatory = $true)]
         [ValidateNotNullOrEmpty()]
-        [string]$SourcePath,
+        [string]$SubDir,
 
-        [Parameter(Mandatory = $true)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Leaf,
-
-        [string]$SubDir = 'stage'
+        # Administrators and SYSTEM. Only the tests pass these two.
+        [string[]]$TrustedSid = @('S-1-5-32-544', 'S-1-5-18'),
+        [string]$Root = [Environment]::GetFolderPath('CommonApplicationData')
     )
-    try {
-        if (-not (Test-Path -LiteralPath $SourcePath)) { return $null }
-        $stageDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath $SubDir
-        if (-not (Test-Path -LiteralPath $stageDir)) {
-            $null = New-Item -Path $stageDir -ItemType Directory -Force -ErrorAction Stop
-        }
-        # Re-assert Administrators + SYSTEM only, no inheritance (idempotent hardening).
-        $stageAcl = Get-Acl -LiteralPath $stageDir
-        $stageAcl.SetAccessRuleProtection($true, $false)
-        $stageAcl.Access | ForEach-Object { [void]$stageAcl.RemoveAccessRule($_) }
-        $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-        $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-        $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-        $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-        Set-Acl -LiteralPath $stageDir -AclObject $stageAcl -ErrorAction Stop
 
-        $destPath = Join-Path $stageDir $Leaf
-        if (Test-Path -LiteralPath $destPath) { Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue }
-        Move-Item -LiteralPath $SourcePath -Destination $destPath -Force -ErrorAction Stop
-        return $destPath
+    try {
+        $desktop = $PSVersionTable.PSVersion.Major -lt 6
+
+        $path = $Root
+        foreach ($name in @($script:ToolName) + @($SubDir -split '\\')) {
+            $path = Join-Path $path $name
+            # A new one for each level: Windows writes the same rights object only once.
+            $acl = New-Object System.Security.AccessControl.DirectorySecurity
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $TrustedSid[0]))
+            foreach ($sid in $TrustedSid) {
+                $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+            }
+            $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            if ($item) {
+                $isLink = [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+                $owner = if ($isLink -or -not $item.PSIsContainer) { '' } else { (Get-Acl -LiteralPath $path -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+                if ($owner -notin $TrustedSid) {
+                    $aside = "$name.not-ours-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+                    Rename-Item -LiteralPath $path -NewName $aside -Force -ErrorAction Stop
+                    Write-OutputColor "  $path belongs to somebody else, so it isn't used. It's called $aside now." -color "Warning"
+                    $item = $null
+                }
+            }
+            if ($item) {
+                if ($desktop) { $item.SetAccessControl($acl) } else { [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl) }
+            }
+            else {
+                # Created with its rights in one step, so there's no moment in which others can add a file.
+                if ($desktop) { $null = [System.IO.Directory]::CreateDirectory($path, $acl) } else { $null = [System.IO.FileSystemAclExtensions]::CreateDirectory($acl, $path) }
+            }
+
+            # Believe what the disk says, not that the calls above worked.
+            $now = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            $set = Get-Acl -LiteralPath $path -ErrorAction Stop
+            $others = @($set.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { "$($_.AccessControlType)" -eq 'Allow' -and $_.IdentityReference.Value -notin $TrustedSid })
+            if (($now.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not $set.AreAccessRulesProtected -or $others.Count -gt 0 -or
+                $set.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -notin $TrustedSid) { return $null }
+        }
+        return $path
     }
     catch {
         return $null
     }
+}
+
+# Where to put a file that will run as administrator: a path in such a folder at which there's no
+# file yet. A file that's already there is removed first, because one that's written over keeps its
+# old owner. Returns $null, after saying so, if there's no safe place. Callers stop then.
+function New-ProtectedFilePath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$SubDir,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FileName
+    )
+
+    if ($FileName -eq [System.IO.Path]::GetFileName($FileName)) {
+        $dir = Get-ProtectedDirectory -SubDir $SubDir
+        if ($dir) {
+            $path = Join-Path $dir $FileName
+            try { [System.IO.File]::Delete($path) } catch { $null = $_ }
+            if (-not (Test-Path -LiteralPath $path)) { return $path }
+        }
+    }
+    Write-OutputColor "  Stopped: couldn't prepare a folder for this file that only administrators can open." -color "Error"
+    return $null
 }
 
 # Resolve the published SHA-256 for a release asset from the hash manifest in the release body.
@@ -352,7 +396,7 @@ function Install-ScriptUpdate {
 
     # Sanitize the asset name before composing the temp file path. Even though GitHub
     # asset names go through the release UI, a forged response or a name containing
-    # `..\` / `/` / null byte could write outside $env:TEMP. Strip path separators
+    # `..\` / `/` / null byte could write outside its folder. Strip path separators
     # and reject obviously malformed names.
     $safeAssetName = [string]$asset.name
     if ($safeAssetName -match '[\\/]|\.\.|`0' -or [string]::IsNullOrWhiteSpace($safeAssetName)) {
@@ -360,7 +404,9 @@ function Install-ScriptUpdate {
         return
     }
     $safeAssetName = $safeAssetName -replace '[^\w\.\-]', '_'
-    $tempPath = Join-Path $env:TEMP "RackStack_update_$safeAssetName"
+    # It replaces the running program, so it's downloaded, checked and kept where only administrators can write.
+    $tempPath = New-ProtectedFilePath -SubDir 'update' -FileName "RackStack_update_$safeAssetName"
+    if (-not $tempPath) { return }
 
     try {
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tempPath -UseBasicParsing -ErrorAction Stop
@@ -444,34 +490,7 @@ function Install-ScriptUpdate {
 
     if ($isExe) {
         # EXE self-update: write a helper batch script that replaces the exe after we exit.
-        # Move the verified temp file into an admin-only-writable staging dir BEFORE building
-        # the batch — this closes a TOCTOU window where a parallel process watching $env:TEMP
-        # could swap the file between the SHA256 verification above and the `move /y` below.
-        # Stage location: %ProgramData%\<Tool>\update\ with DACL = Administrators+SYSTEM only.
         $targetPath = $script:ScriptPath
-        $stageDir = Join-Path $env:ProgramData $script:ToolName | Join-Path -ChildPath 'update'
-        try {
-            if (-not (Test-Path -LiteralPath $stageDir)) {
-                $null = New-Item -Path $stageDir -ItemType Directory -Force -ErrorAction Stop
-                # Lock down DACL — Administrators + SYSTEM only, no inheritance. Same pattern as
-                # v1.98.24's batch-undo state-dir fix in 50-EntryPoint.
-                $stageAcl = Get-Acl -LiteralPath $stageDir
-                $stageAcl.SetAccessRuleProtection($true, $false)
-                $stageAcl.Access | ForEach-Object { [void]$stageAcl.RemoveAccessRule($_) }
-                $adminsSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-                $systemSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
-                $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-                $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-                Set-Acl -LiteralPath $stageDir -AclObject $stageAcl -ErrorAction SilentlyContinue
-            }
-            $stagedPath = Join-Path $stageDir ([System.IO.Path]::GetFileName($tempPath))
-            if (Test-Path -LiteralPath $stagedPath) { Remove-Item -LiteralPath $stagedPath -Force -ErrorAction SilentlyContinue }
-            Move-Item -LiteralPath $tempPath -Destination $stagedPath -Force -ErrorAction Stop
-            $tempPath = $stagedPath
-        } catch {
-            Write-OutputColor "  Warning: could not move verified binary to admin-only staging dir: $($_.Exception.Message)" -color "Warning"
-            Write-OutputColor "  Continuing with TEMP path; a parallel process could theoretically swap the file." -color "Warning"
-        }
 
         # Sanitize paths for batch file injection prevention:
         # Remove characters that could escape quoting in cmd.exe (& | < > ^ " %)
@@ -485,9 +504,10 @@ function Install-ScriptUpdate {
             return
         }
         # Embed the expected hash in the batch so the post-sleep move only proceeds if the
-        # file STILL matches — closes the verify→move TOCTOU even if the staging dir DACL
-        # somehow fails to apply. Uses certutil which ships on every supported Windows.
-        $batchPath = Join-Path $env:TEMP "RackStack_update_$([System.IO.Path]::GetRandomFileName()).cmd"
+        # file STILL matches, as a second safeguard beside the protected folder. Uses certutil,
+        # which ships on every supported Windows. The batch runs as administrator too, so it's
+        # kept in the same folder.
+        $batchPath = Join-Path (Split-Path -Parent $tempPath) "RackStack_update_$([System.IO.Path]::GetRandomFileName()).cmd"
         $batchContent = @"
 @echo off
 echo Updating $($script:ToolName)...

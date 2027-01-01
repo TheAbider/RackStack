@@ -1422,10 +1422,11 @@ function Start-ClusterValidationReport {
     }
     catch { }
 
-    $secureDir = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secureDir)) { $secureDir = $script:TempPath }
-    $reportDir = Join-Path $secureDir "ClusterValidation"
-    if (-not (Test-Path -LiteralPath $reportDir)) { $null = New-Item -LiteralPath $reportDir -ItemType Directory -Force -ErrorAction SilentlyContinue }
+    $reportDir = Get-RackStackSecureStateDir -Sub 'ClusterValidation'
+    if (-not $reportDir) {
+        if ($jsonOut) { Write-Output (@{ Tool = $script:ToolFullName; Version = $script:ScriptVersion; Action = 'ClusterValidationReport'; Hostname = $env:COMPUTERNAME; Available = $true; OverallResult = 'Error' } | ConvertTo-Json) }
+        return $false
+    }
     $base = Join-Path $reportDir "ClusterValidation_$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 
     if (-not $jsonOut) {

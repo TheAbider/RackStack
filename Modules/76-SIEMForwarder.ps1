@@ -49,21 +49,6 @@ function Test-SIEMSafeDir {
     return $true
 }
 
-# Hardened directory for token-bearing config staging + backups of replaced
-# config (Admins/SYSTEM-only DACL via Get-RackStackSecureStateDir).
-function Get-SIEMSecureDir {
-    $secure = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secure)) {
-        Write-OutputColor "  Warning: could not use the protected state directory; SIEM config" -color "Warning"
-        Write-OutputColor "  backups will go to a non-hardened path — they may embed a token, treat" -color "Warning"
-        Write-OutputColor "  as sensitive and restrict the ACL." -color "Warning"
-        $secure = $script:TempPath
-    }
-    $dir = Join-Path $secure "SIEMConfig"
-    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -LiteralPath $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
-    return $dir
-}
-
 # --- Read-only status probes -------------------------------------------------
 
 # Is WEF source forwarding configured (SubscriptionManager value present)?
@@ -318,7 +303,9 @@ function Remove-WEFCollector {
 # Admins/SYSTEM-only state dir, so a restore path carries no secret in undo state.
 function Write-SIEMConfigFile {
     param([string]$TargetPath, [string]$Content)
-    $secureDir = Get-SIEMSecureDir
+    # Both the new file and the backup of the old one can hold a token.
+    $secureDir = Get-RackStackSecureStateDir -Sub 'SIEMConfig'
+    if (-not $secureDir) { return @{ Ok = $false; Backup = $null; Target = $TargetPath } }
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
     $leaf = [System.IO.Path]::GetFileName($TargetPath)
     $backup = $null

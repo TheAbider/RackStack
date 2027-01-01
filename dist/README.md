@@ -42,8 +42,8 @@ version, so it shows up there later than in the other channels. See
 
 ## Verification (every channel)
 
-After install, the binary should be Sigstore-cosign-signed and
-SLSA Level 3 provenance-attested. Verify with:
+The EXE is signed with Sigstore, and GitHub certifies which workflow
+built it (SLSA Build Level 2). Verify both with:
 
 ```powershell
 # Cosign keyless signature

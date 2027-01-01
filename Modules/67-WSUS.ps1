@@ -179,7 +179,7 @@ function Invoke-WSUSPostInstall {
 
     if (-not (Test-Path -LiteralPath $contentPath)) {
         try {
-            $null = New-Item -LiteralPath $contentPath -ItemType Directory -Force -ErrorAction Stop
+            $null = New-Item -Path $contentPath -ItemType Directory -Force -ErrorAction Stop
         }
         catch {
             Write-OutputColor "  Could not create content directory '$contentPath': $($_.Exception.Message)" -color "Error"

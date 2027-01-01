@@ -108,9 +108,10 @@ function Test-WACMsiSignature {
 }
 
 # Download the WAC MSI from Microsoft's official URL (opt-in, confirmed by caller).
-# Returns the local temp path, or $null on failure (temp file deleted on failure).
+# Returns the path of the file, in a folder only administrators can open, or $null on failure.
 function Get-WACMsiDownload {
-    $dest = Join-Path $script:TempPath ("WindowsAdminCenter-" + [System.Guid]::NewGuid().ToString("N") + ".msi")
+    $dest = New-ProtectedFilePath -SubDir 'download' -FileName 'WindowsAdminCenter.msi'
+    if (-not $dest) { return $null }
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Write-OutputColor "  Downloading the WAC MSI from $($script:WACDownloadUrl) ..." -color "Info"
@@ -173,12 +174,12 @@ function Enable-WACFirewallRule {
 # Run msiexec to install the (already-verified) WAC MSI. Returns the exit code.
 function Invoke-WACInstaller {
     param([string]$Msi, [int]$Port, [string]$CertOption, [string]$Thumbprint)
-    $log = Join-Path $script:TempPath ("wac-install-" + (Get-Date -Format 'yyyyMMddHHmmss') + ".log")
-    $msiArgs = @('/i', $Msi, '/qn', '/norestart', "SME_PORT=$Port", "SSL_CERTIFICATE_OPTION=$CertOption")
+    $log = Join-Path (Split-Path -Parent $Msi) 'wac-install.log'
+    $msiArgs = @('/i', "`"$Msi`"", '/qn', '/norestart', "SME_PORT=$Port", "SSL_CERTIFICATE_OPTION=$CertOption")
     if ($CertOption -eq 'installed' -and -not [string]::IsNullOrWhiteSpace($Thumbprint)) {
         $msiArgs += "SME_THUMBPRINT=$Thumbprint"
     }
-    $msiArgs += @('/l*v', $log)
+    $msiArgs += @('/l*v', "`"$log`"")
     $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList $msiArgs -Wait -PassThru
     if ($proc.ExitCode -notin @(0, 3010, 1641)) {
         Write-OutputColor "  msiexec exited $($proc.ExitCode). See log: $log" -color "Error"
@@ -199,22 +200,28 @@ function Install-WAC {
     $msiPath = (Read-Host).Trim().Trim('"')
     $navResult = Test-NavigationCommand -UserInput $msiPath
     if ($navResult.ShouldReturn) { return }
-    $downloaded = $false
     if ([string]::IsNullOrWhiteSpace($msiPath)) {
         if (-not (Confirm-UserAction -Message "Download the WAC MSI from $($script:WACDownloadUrl)?")) {
             Write-OutputColor "  Cancelled — provide an MSI path to install offline." -color "Info"; return
         }
         $msiPath = Get-WACMsiDownload
         if (-not $msiPath) { return }
-        $downloaded = $true
     }
     elseif (-not (Test-WACSafeMsiPath $msiPath)) {
         Write-OutputColor "  MSI path is invalid (must be a rooted .msi file that exists)." -color "Error"; return
     }
+    else {
+        # Check and install a copy in the protected folder: nobody can swap that one in between.
+        $copy = New-ProtectedFilePath -SubDir 'download' -FileName 'WindowsAdminCenter.msi'
+        if (-not $copy) { return }
+        try { Copy-Item -LiteralPath $msiPath -Destination $copy -Force -ErrorAction Stop }
+        catch { Write-OutputColor "  Could not copy the MSI: $($_.Exception.Message)" -color "Error"; return }
+        $msiPath = $copy
+    }
 
     # --- Verify before doing anything else. ---
     if (-not (Test-WACMsiSignature -Path $msiPath)) {
-        if ($downloaded -and (Test-Path -LiteralPath $msiPath)) { Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $msiPath) { Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue }
         return
     }
     Write-OutputColor "  MSI verified (Microsoft-signed)." -color "Success"
@@ -224,19 +231,23 @@ function Install-WAC {
     $portIn = (Read-Host).Trim()
     $port = 443
     if ($portIn -match '^\d+$') { $port = [int]$portIn }
-    if ($port -lt 1 -or $port -gt 65535) { Write-OutputColor "  Invalid port number. Enter 1-65535." -color "Error"; return }
+    if ($port -lt 1 -or $port -gt 65535) {
+        Write-OutputColor "  Invalid port number. Enter 1-65535." -color "Error"
+        Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue
+        return
+    }
 
     $thumb = Select-WACCertificate
     $certOption = if ([string]::IsNullOrWhiteSpace($thumb)) { 'generate' } else { 'installed' }
 
     if (-not (Confirm-UserAction -Message "Install WAC on port $port (certificate: $certOption)?")) {
         Write-OutputColor "  Cancelled." -color "Info"
-        if ($downloaded -and (Test-Path -LiteralPath $msiPath)) { Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $msiPath) { Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue }
         return
     }
 
     if ($script:DryRunMode -and -not $script:ApplyingDryRunQueue) {
-        $capMsi = $msiPath; $capPort = $port; $capOpt = $certOption; $capThumb = $thumb; $capDl = $downloaded
+        $capMsi = $msiPath; $capPort = $port; $capOpt = $certOption; $capThumb = $thumb
         Push-DryRunStep -Label "Install Windows Admin Center (port $capPort)" -Category "Roles" -OneWay $false `
             -Params @{ Port = $capPort; CertOption = $capOpt } `
             -Preflight { if (Test-WACInstalled) { "WAC already installed" } else { $true } }.GetNewClosure() `
@@ -245,12 +256,12 @@ function Install-WAC {
                 # between queueing and apply (TOCTOU). Never install an unverified MSI.
                 if (-not (Test-WACMsiSignature -Path $capMsi)) {
                     Write-OutputColor "  MSI failed verification at apply time — aborting install." -color "Error"
-                    if ($capDl -and (Test-Path -LiteralPath $capMsi)) { Remove-Item -LiteralPath $capMsi -Force -ErrorAction SilentlyContinue }
+                    if (Test-Path -LiteralPath $capMsi) { Remove-Item -LiteralPath $capMsi -Force -ErrorAction SilentlyContinue }
                     return
                 }
                 $code = Invoke-WACInstaller -Msi $capMsi -Port $capPort -CertOption $capOpt -Thumbprint $capThumb
                 if ($code -in @(0, 3010, 1641)) { Enable-WACFirewallRule -Port $capPort }
-                if ($capDl -and (Test-Path -LiteralPath $capMsi)) { Remove-Item -LiteralPath $capMsi -Force -ErrorAction SilentlyContinue }
+                if (Test-Path -LiteralPath $capMsi) { Remove-Item -LiteralPath $capMsi -Force -ErrorAction SilentlyContinue }
             }.GetNewClosure() `
             -Undo {
                 # Reverse both the install AND the firewall rule we open on apply.
@@ -264,7 +275,7 @@ function Install-WAC {
     }
 
     $code = Invoke-WACInstaller -Msi $msiPath -Port $port -CertOption $certOption -Thumbprint $thumb
-    if ($downloaded -and (Test-Path -LiteralPath $msiPath)) { Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $msiPath) { Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue }
     if ($code -notin @(0, 3010, 1641)) {
         Write-OutputColor "  WAC installation failed (exit $code)." -color "Error"; return
     }

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Automated Test Runner for RackStack v1.123.1
+    Automated Test Runner for RackStack v1.123.2
 
 .DESCRIPTION
     Comprehensive non-interactive test suite covering:
@@ -7892,6 +7892,10 @@ try {
     Write-TestResult "24-DA: typed self-confirm only without a verified fallback admin" ($daContent4 -match 'if \(-not \$hasVerifiedLocal\)[\s\S]{0,200}LOGGED-IN-AS-BUILTIN')
     Write-TestResult "24-DA: offers inline local-admin creation when none exists" ($daContent4 -match 'Create a local admin account now\?[\s\S]{0,120}Add-LocalAdminAccount')
 
+    # The clean-up script runs as SYSTEM: protected folder or none at all, and then no restart either
+    Write-TestResult "47-Exit: the clean-up script lies in the protected folder, or nothing happens" `
+        ($exitContent4 -match "New-ProtectedFilePath -SubDir 'cleanup' -FileName 'cleanup\.ps1'\s+if \(-not \`$cleanupScript\) \{ throw [\s\S]{0,1500}Could not schedule cleanup[\s\S]{0,250}\breturn\b[\s\S]{0,900}Restart-Computer")
+
     # Exit/self-destruct reboot: simple confirm, not type-the-hostname
     Write-TestResult "47-Exit: reboot uses a plain confirm, not type-the-hostname" `
         ($exitContent4 -match 'Reboot now and remove tool files\?' -and $exitContent4 -notmatch "Type the computer name '\`$env:COMPUTERNAME' to confirm")
@@ -8356,7 +8360,6 @@ try {
     Write-TestResult "67-WSUS: requires absolute local content path" ($wsusContent -match "notmatch '\^\[A-Za-z\]")
     Write-TestResult "67-WSUS: wsusutil args built as array" ($wsusContent -match "ArgumentList @\(")
     Write-TestResult "67-WSUS: Test-Path uses -LiteralPath" ($wsusContent -match 'Test-Path -LiteralPath')
-    Write-TestResult "67-WSUS: New-Item uses -LiteralPath" ($wsusContent -match 'New-Item -LiteralPath')
     Write-TestResult "67-WSUS: checks Windows Server SKU before install" ($wsusContent -match 'Test-WindowsServer')
     Write-TestResult "67-WSUS: warns when no classification matches (no silent misconfig)" ($wsusContent -match 'selected\.Count -eq 0')
 
@@ -9917,10 +9920,10 @@ try {
     Write-TestResult "57-AgentInstaller: HashManifest lookup uses .ContainsKey (B)" ($aiRaw -match 'ContainsKey\(''HashManifest''\)')
     Write-TestResult "57-AgentInstaller: dead PSObject HashManifest idiom removed (B)" (-not ($aiRaw -match 'PSObject\.Properties\.Name -contains ''HashManifest'''))
 
-    # C — protected-staging helper exists (Admin+SYSTEM DACL) and is called before running the EXE.
-    Write-TestResult "35-Utilities: Move-ToProtectedStaging helper exists (C)" ($utRaw -match 'function Move-ToProtectedStaging')
-    Write-TestResult "35-Utilities: staging DACL is Administrators + SYSTEM only (C)" (($utRaw -match 'S-1-5-32-544') -and ($utRaw -match 'S-1-5-18'))
-    Write-TestResult "57-AgentInstaller: stages the EXE before executing it (C)" ($aiRaw -match 'Move-ToProtectedStaging[\s\S]{0,500}Running \$toolName Agent installer')
+    # C: the EXE is downloaded into a folder only Administrators and SYSTEM can open, and runs from there.
+    # Section 211 tries that folder out.
+    Write-TestResult "35-Utilities: the protected folder is for Administrators + SYSTEM only (C)" ($utRaw -match '\[string\[\]\]\$TrustedSid = @\(''S-1-5-32-544'', ''S-1-5-18''\)')
+    Write-TestResult "57-AgentInstaller: downloads the EXE into the protected folder before executing it (C)" ($aiRaw -match '\$tempPath = New-ProtectedFilePath[\s\S]{0,3000}Running \$toolName Agent installer')
 
     # D — reinstall guards on timeout & skip; a skipped-but-running installer isn't killed.
     Write-TestResult "57-AgentInstaller: >=3 reinstall (-not preInstalled) guards (D)" ((([regex]::Matches($aiRaw, '-not \$preInstalled')).Count) -ge 3)
@@ -10080,7 +10083,7 @@ try {
     Write-TestResult "73-NPS: dry-run undo warns when no backup was captured [3]" ($npsRaw -match 'Undo unavailable: no pre-import NPS backup')
     # [4]
     Write-TestResult "71-GPO: restore undo gated on a successful snapshot [4]" (($gpoRaw -match '\$preSnapshotOk = \(\$null -ne \$snap\)') -and ($gpoRaw -match 'if \(\$preSnapshotOk\)'))
-    Write-TestResult "71-GPO: dry-run restore undo verifies snapshot content [4]" ($gpoRaw -match '\$snapDirs = @\(Get-ChildItem -LiteralPath \$capPre -Directory')
+    Write-TestResult "71-GPO: dry-run restore undo verifies snapshot content [4]" ($gpoRaw -match '@\(Get-ChildItem -LiteralPath \$pre -Directory[\s\S]{0,120}if \(@\(\$snapDirs\)\.Count -gt 0\)')
     # [5]
     Write-TestResult "76-SIEM: config write fails closed if it can't back up the prior config [5]" ($siemRaw -match 'Copy-Item -LiteralPath \$TargetPath -Destination \$backup -Force -ErrorAction Stop[\s\S]{0,260}return @\{ Ok = \$false; Backup = \$null')
 }
@@ -12328,8 +12331,8 @@ try {
     Write-TestResult "Timeouts hashtable exists" $false $_.Exception.Message
 }
 
-# Verify expected keys exist
-$expectedTimeoutKeys = @("CIMQuery", "DomainJoin", "WindowsUpdate", "FeatureInstall", "CredentialExpiry")
+# Verify expected keys exist. Each of them has an effect; section 211 checks that none is there for show.
+$expectedTimeoutKeys = @("CIMQuery", "WindowsUpdate", "FeatureInstall", "LargeFileDownload")
 foreach ($key in $expectedTimeoutKeys) {
     try {
         $pass = $script:Timeouts.ContainsKey($key)
@@ -12364,17 +12367,10 @@ try {
 }
 
 try {
-    $pass = $script:Timeouts["CredentialExpiry"] -eq 1800
-    Write-TestResult "Timeouts.CredentialExpiry default is 1800" $pass "Got: $($script:Timeouts['CredentialExpiry'])"
+    $pass = $script:Timeouts["LargeFileDownload"] -eq 3600
+    Write-TestResult "Timeouts.LargeFileDownload default is 3600" $pass "Got: $($script:Timeouts['LargeFileDownload'])"
 } catch {
-    Write-TestResult "Timeouts.CredentialExpiry default" $false $_.Exception.Message
-}
-
-try {
-    $pass = $script:Timeouts["DomainJoin"] -eq 120
-    Write-TestResult "Timeouts.DomainJoin default is 120" $pass "Got: $($script:Timeouts['DomainJoin'])"
-} catch {
-    Write-TestResult "Timeouts.DomainJoin default" $false $_.Exception.Message
+    Write-TestResult "Timeouts.LargeFileDownload default" $false $_.Exception.Message
 }
 
 try {
@@ -12830,6 +12826,13 @@ try {
         Write-TestResult "Install-RackStack: checks for admin" ($bootstrapContent -match 'IsInRole.*Administrator')
         Write-TestResult "Install-RackStack: queries GitHub releases API" ($bootstrapContent -match 'api\.github\.com/repos.*releases/latest')
         Write-TestResult "Install-RackStack: downloads RackStack.exe" ($bootstrapContent -match 'Invoke-WebRequest.*RackStack\.exe|browser_download_url')
+        # It has to work alone, so it carries a copy of the function that makes the closed folder.
+        $copies = @($bootstrapPath, (Join-Path $modulesPath '35-Utilities.ps1') | ForEach-Object {
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($_, [ref]$null, [ref]$null)
+                "$($ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-ProtectedDirectory' }, $true))" -replace "`r" })
+        Write-TestResult "Install-RackStack: its Get-ProtectedDirectory is the one from 35-Utilities" ($copies[0].Length -gt 1000 -and $copies[0] -ceq $copies[1])
+        Write-TestResult "Install-RackStack: downloads into the protected folder unless told otherwise" ($bootstrapContent -match '\[string\]\$InstallPath,' -and $bootstrapContent -match "if \(-not \`$InstallPath\) \{\s+\`$InstallPath = Get-ProtectedDirectory -SubDir 'program'\s+if \(-not \`$InstallPath\) \{[^}]+Stop-Installer 1; return")
+        Write-TestResult "Install-RackStack: a file that's already there has to match the hash" ($bootstrapContent -match '\$needsDownload = \(Get-FileHash -LiteralPath \$exePath' -and @([regex]::Matches($bootstrapContent, '\$needsDownload = \$false')).Count -eq 0)
         Write-TestResult "Install-RackStack: has Action param" ($bootstrapContent -match '\[string\]\$Action')
         Write-TestResult "Install-RackStack: has Silent switch" ($bootstrapContent -match '\[switch\]\$Silent')
         Write-TestResult "Install-RackStack: enforces TLS 1.2" ($bootstrapContent -match 'Tls12')
@@ -14536,11 +14539,10 @@ try {
     Write-TestResult "50-EntryPoint: batch config validates null JSON" ($epContent2 -match 'null -eq \$batchConfig')
     Write-TestResult "50-EntryPoint: batch config validates empty properties" ($epContent2 -match 'configHash\.Count -eq 0')
     # v1.98.24 moved batch-undo state from $script:TempPath to %ProgramData%\<Tool>\state\ with
-    # admin-only DACLs (PRIVESC fix). Accept either the legacy TempPath-creation pattern or
-    # the new ProgramData state-dir creation as proof that state-dir setup happens before use.
-    Write-TestResult "50-EntryPoint: batch mode ensures TempPath exists" (
-        ($epContent2 -match 'Ensure TempPath exists' -and $epContent2 -match 'New-Item.*TempPath.*Directory') -or
-        ($epContent2 -match 'state' -and $epContent2 -match 'New-Item.*stateDir.*Directory')
+    # admin-only DACLs (PRIVESC fix). The folder has to be there, and safe, before anything is written.
+    Write-TestResult "50-EntryPoint: batch undo state goes to the protected state folder" (
+        $epContent2 -match 'function Get-RackStackSecureStateDir[\s\S]{0,1500}Get-ProtectedDirectory' -and
+        $epContent2 -match '(?m)^    \$stateDir = Get-RackStackSecureStateDir'
     )
 } catch {
     Write-TestResult "v1.89.0 Enhancement Tests" $false $_.Exception.Message
@@ -15281,6 +15283,337 @@ try {
 } catch {
     Write-TestResult "Section 160 batch-mode integration Tests" $false $_.Exception.Message
 }
+
+# ============================================================================
+Write-SectionHeader "SECTION 211: WHAT A SEARCH THROUGH THE TEXT CAN'T SEE (v1.123.2)"
+# ============================================================================
+#
+# The tests that search the source all passed while two dozen calls used an option New-Item
+# doesn't have, and while saving the settings dropped whole sections. So these run the code.
+
+$work211 = Join-Path $env:TEMP "rs211_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$null = New-Item -Path $work211 -ItemType Directory -Force
+
+# --- Commands that can't work, as Windows PowerShell 5.1 sees them
+try {
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $check211 = Join-Path $PSScriptRoot 'command-check.ps1'
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $check211)
+    Write-TestResult "Commands: every option in the scripts exists" ($LASTEXITCODE -eq 0 -and "$($out211[0])" -match '^\d{4} options') ($out211 -join "`n       ")
+
+    # It has to see every kind of mistake, or a pass says nothing.
+    $bad211 = Join-Path $work211 'bad'
+    $null = New-Item -Path $bad211 -ItemType Directory -Force
+    Set-Content -LiteralPath (Join-Path $bad211 'bad.ps1') -Encoding UTF8 -Value @'
+function Get-Thing { param([string]$Name) $Name }
+function Install-Thing { param($With) Install-Thing @With -ErrorAction Stop }
+New-Item -LiteralPath 'x' -ItemType Directory
+Get-Thing -Nmae 'x'
+if (Get-Thing -and $true) { "Remove $name?" }
+Get-Thing -Name 'fine'; New-Item -Path 'x' -ItemType Directory; "Remove ${name}?"
+function Get-Latest { param([switch]$Version) $version = 'v1.2'; $version }
+'@
+    $out211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $check211 -Path $bad211)
+    $text211 = $out211 -join "`n"
+    Write-TestResult "Commands: the check sees all six kinds of mistakes, and nothing else" ($LASTEXITCODE -eq 1 -and $out211.Count -eq 7 -and $text211 -match 'New-Item has no -LiteralPath' -and
+        $text211 -match 'Get-Thing has no -Nmae' -and $text211 -match 'Install-Thing has no -ErrorAction' -and $text211 -match 'operator is read' -and $text211 -match 'question mark' -and $text211 -match 'is a switch') $text211
+}
+catch { Write-TestResult "Commands that can't work" $false $_.Exception.Message }
+
+# --- The folder that only administrators can open
+function Get-Rights211 {
+    param([string]$Path)
+    $acl = Get-Acl -LiteralPath $Path
+    $who = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+    return "$($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) $($acl.AreAccessRulesProtected) $($who -join ',')"
+}
+function Set-Rights211 {
+    param([string]$Path, $Acl)
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $item.SetAccessControl($Acl) } else { [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $Acl) }
+}
+try {
+    # Without administrator rights nobody can give a folder to Administrators, so the person who
+    # runs the tests stands in for them.
+    $me211 = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sids211 = @($me211, 'S-1-5-18')
+    $root211 = Join-Path $work211 'data'
+    $null = New-Item -Path $root211 -ItemType Directory -Force
+    $outer211 = Join-Path $root211 $script:ToolName
+    $good211 = "$me211 True $(($sids211 | Sort-Object) -join ',')"
+
+    $dir211 = Get-ProtectedDirectory -SubDir 'state' -TrustedSid $sids211 -Root $root211
+    Write-TestResult "Protected folder: a new one is closed, and so is the one around it" ($dir211 -eq (Join-Path $outer211 'state') -and (Get-Rights211 $dir211) -eq $good211 -and (Get-Rights211 $outer211) -eq $good211) "$dir211"
+
+    Set-Content -LiteralPath (Join-Path $dir211 'kept.txt') -Value 'x'
+    $weak211 = Get-Acl -LiteralPath $outer211
+    $weak211.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    Set-Rights211 $outer211 $weak211
+    $was211 = Get-Rights211 $outer211
+    $null = Get-ProtectedDirectory -SubDir 'state' -TrustedSid $sids211 -Root $root211
+    Write-TestResult "Protected folder: rights that somebody added are gone at the next use, the files stay" ($was211 -match 'S-1-5-32-545' -and (Get-Rights211 $outer211) -eq $good211 -and (Test-Path -LiteralPath (Join-Path $dir211 'kept.txt'))) $was211
+
+    $target211 = Join-Path $work211 'elsewhere'
+    $null = New-Item -Path $target211 -ItemType Directory -Force
+    $sddl211 = (Get-Acl -LiteralPath $target211).Sddl
+    $null = New-Item -Path (Join-Path $outer211 'download') -ItemType Junction -Value $target211
+    $dir211 = Get-ProtectedDirectory -SubDir 'download' -TrustedSid $sids211 -Root $root211
+    $link211 = [bool]((Get-Item -LiteralPath (Join-Path $outer211 'download') -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    Write-TestResult "Protected folder: a link isn't followed, and what it points to isn't touched" ($dir211 -and -not $link211 -and (Get-Acl -LiteralPath $target211).Sddl -eq $sddl211)
+
+    # Only SYSTEM counts here, so a folder made by this test belongs to a stranger.
+    $planted211 = Join-Path $root211 "b\$($script:ToolName)\state"
+    $null = New-Item -Path $planted211 -ItemType Directory -Force
+    Set-Content -LiteralPath (Join-Path $planted211 'batch-undo.json') -Value 'planted'
+    $null = Get-ProtectedDirectory -SubDir 'state' -TrustedSid 'S-1-5-18' -Root (Join-Path $root211 'b')
+    $left211 = @(Get-ChildItem -LiteralPath (Join-Path $root211 'b') -Filter '*.not-ours-*' -Recurse -Force)
+    Write-TestResult "Protected folder: what a stranger put there first isn't used, and isn't deleted" (-not (Test-Path -LiteralPath (Join-Path $planted211 'batch-undo.json')) -and $left211.Count -eq 1)
+
+    $admin211 = (New-Object System.Security.Principal.WindowsPrincipal ([System.Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin211) {
+        $real211 = Join-Path $root211 'c'
+        $their211 = Join-Path $real211 $script:ToolName
+        $null = New-Item -Path (Join-Path $their211 'state') -ItemType Directory -Force
+        $own211 = Get-Acl -LiteralPath $their211
+        $own211.SetOwner((New-Object System.Security.Principal.SecurityIdentifier $me211))
+        Set-Rights211 $their211 $own211
+        $dir211 = Get-ProtectedDirectory -SubDir 'state' -Root $real211
+        $good211 = 'S-1-5-32-544 True S-1-5-18,S-1-5-32-544'
+        Write-TestResult "Protected folder: for real, it belongs to Administrators and only they and SYSTEM get in" ($dir211 -and (Get-Rights211 $dir211) -eq $good211 -and (Get-Rights211 $their211) -eq $good211 -and @(Get-ChildItem -LiteralPath $real211 -Force).Count -eq 2) "$dir211"
+    }
+    else {
+        Write-TestResult "Protected folder: for real, it belongs to Administrators and only they and SYSTEM get in" $true -Skipped "needs administrator rights, the build has them"
+        Write-TestResult "Protected folder: without administrator rights there is none" ($null -eq (Get-ProtectedDirectory -SubDir 'state' -Root (Join-Path $root211 'd')))
+    }
+
+    & {
+        function Get-ProtectedDirectory { param($SubDir) if ($SubDir -eq 'none') { $null } else { $target211 } }
+        function Write-OutputColor { }
+        $old = Join-Path $target211 'agent.msi'
+        Set-Content -LiteralPath $old -Value 'planted'
+        $path = New-ProtectedFilePath -SubDir 'download' -FileName 'agent.msi'
+        Write-TestResult "Protected file: one that's already there goes first" ($path -eq $old -and -not (Test-Path -LiteralPath $old))
+        Write-TestResult "Protected file: no folder or a name with a path in it gives no path" ($null -eq (New-ProtectedFilePath -SubDir 'none' -FileName 'a.msi') -and $null -eq (New-ProtectedFilePath -SubDir 'download' -FileName '..\a.msi'))
+    }
+
+    $file211 = Join-Path $work211 'state.json'
+    Set-Content -LiteralPath $file211 -Value '[]'
+    & {
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'), 'FullControl', 'Allow')))
+        function Get-Acl { param($LiteralPath) $acl }
+        $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+        $ours = Test-RackStackStateFileAcl -Path $file211
+        $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'))
+        Write-TestResult "State file: refused if it belongs to somebody else, whatever its rights say" ($ours -eq $true -and (Test-RackStackStateFileAcl -Path $file211) -eq $false)
+    }
+}
+catch { Write-TestResult "Protected folder" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Nothing is downloaded without such a folder, and what's started comes out of it
+try {
+    & {
+        $script:log211 = @(); $script:where211 = $null
+        function Write-OutputColor { }
+        function Clear-MenuCache { }
+        function Add-SessionChange { }
+        function Write-StructuredLog { }
+        function Confirm-UserAction { $true }
+        function New-ProtectedFilePath { param($SubDir, $FileName) $script:where211 }
+        function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction) $script:log211 += "download $OutFile"; Set-Content -LiteralPath $OutFile -Value 'x' }
+        function Get-FileServerFile { $script:log211 += 'download'; @{ Success = $false; Error = '' } }
+        function Get-AuthenticodeSignature { [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=x, O=Microsoft Corporation, C=US' } } }
+        function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, $ErrorAction) $script:log211 += "start $($ArgumentList -join ' ')"; [pscustomobject]@{ ExitCode = 0 } }
+        function Test-AzureArcAgentInstalled { $false }
+        function Test-AgentInstalled { @{ Installed = $false } }
+        $script:DryRunMode = $false
+
+        $null = Install-AzureArcAgent
+        $null = Get-WACMsiDownload
+        $null = Install-SelectedAgent -Agent @{ FileName = 'Agent.1001-Main.exe'; FilePath = 'Agents/Agent.1001-Main.exe'; SiteName = 'Main'; SiteNumbers = @('1001') }
+        Write-TestResult "Installers: no protected folder, no download (Azure Arc, Admin Center, agents)" ($script:log211.Count -eq 0) ($script:log211 -join '; ')
+
+        $script:where211 = Join-Path $work211 'my agent.msi'
+        $null = Install-AzureArcAgent
+        Write-TestResult "65-AzureArc: the file that's checked is the file that's started" ($script:log211.Count -eq 2 -and $script:log211[0] -eq "download $($script:where211)" -and $script:log211[1] -like "start /i `"$($script:where211)`" /qn*") ($script:log211 -join '; ')
+    }
+}
+catch { Write-TestResult "Installers" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- What holds secrets, or gets applied later, goes nowhere else when there's no such folder
+try {
+    & {
+        function Write-OutputColor { }
+        function Get-ProtectedDirectory { $null }
+        function Test-FailoverClusteringInstalled { $true }
+        function Get-ClusterNode { }
+        function Get-Cluster { }
+        function Test-Cluster { $script:ran211 = $true }
+        function Invoke-GPOBackupAll { param($Root) $script:ran211 = $true }
+        $script:ran211 = $false
+        $script:TempPath = Join-Path $work211 'open'
+        $null = New-Item -Path $script:TempPath -ItemType Directory -Force
+        $conf = Join-Path $work211 'outputs.conf'
+        Set-Content -LiteralPath $conf -Value 'old'
+        $report = @{ Percent = 50; Grade = 'F'; Tier = 'x'; Results = @(); Counts = @{}; PassedWeight = 0; EvaluableWeight = 0 }
+        $done = @((Write-SIEMConfigFile -TargetPath $conf -Content 'new').Ok, [bool](Export-CISComplianceHTML -Result $report), (Start-GPOBackup), (Start-ClusterValidationReport))
+        $left = @(Get-ChildItem -LiteralPath $script:TempPath -Recurse -Force)
+        Write-TestResult "No protected folder: SIEM, CIS, GPO and cluster exports stop, and nothing lands in TempPath" (-not ($done -contains $true) -and $done.Count -eq 4 -and -not $script:ran211 -and $left.Count -eq 0 -and "$(Get-Content -LiteralPath $conf)" -eq 'old') "$($done -join ', '), $($left.Count) files"
+    }
+    $fall211 = @('71-GPOManager', '73-NPS', '74-AlwaysOnVPN', '75-Compliance', '76-SIEMForwarder', '77-WindowsAdminCenter' | Where-Object { (Get-Content -LiteralPath (Join-Path $modulesPath "$_.ps1") -Raw) -match 'script:TempPath' })
+    Write-TestResult "No protected folder: NPS and VPN have no way back to TempPath either" ($fall211.Count -eq 0) ($fall211 -join ', ')
+}
+catch { Write-TestResult "No protected folder" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- The one-line installer, run for real without the internet and without touching this computer's own places
+try {
+    $boot211 = Join-Path $work211 'boot'
+    $null = New-Item -Path $boot211 -ItemType Directory -Force
+    $exe211 = Join-Path $boot211 'RackStack.exe'
+    Set-Content -LiteralPath $exe211 -Value 'planted'
+    Set-Content -LiteralPath "$boot211\path.txt" -Value 'C:\Windows;C:\Tools' -NoNewline
+    $key211 = "HKCU:\Software\$(Split-Path -Leaf $work211)"
+    $lnk211 = "$work211\pd\Microsoft\Windows\Start Menu\Programs\RackStack.lnk"
+    $null = New-Item -Path (Split-Path -Parent $lnk211) -ItemType Directory -Force
+
+    # The text as "irm" hands it over, mark and all. What would touch this computer is swapped for places of its own.
+    $text211 = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path (Split-Path $PSScriptRoot) 'Install-RackStack.ps1')))
+    $swap211 = @(
+        @('$isAdmin = ([Security.Principal.WindowsPrincipal]', '$isAdmin = $true -or ([Security.Principal.WindowsPrincipal]'), @('[string]$InstallPath,', "[string]`$InstallPath = '$boot211',")
+        @('$env:ProgramFiles', "'$work211\pf'"), @('$env:ProgramData ', "'$work211\pd' "), @("-Name 'RackStack' -ErrorAction SilentlyContinue)", "-Name 'rs211-none' -ErrorAction SilentlyContinue)")
+        @("'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RackStack'", "'$key211'"), @("[Environment]::GetEnvironmentVariable('Path', 'Machine')", '(Get-TestPath)')
+        @("[Environment]::SetEnvironmentVariable('Path', (`$kept -join ';'), 'Machine')", "Set-TestPath (`$kept -join ';')"), @("[Environment]::SetEnvironmentVariable('Path', `$newPath, 'Machine')", 'Set-TestPath $newPath'), @("'Global\TheAbider.RackStack.Installer'", "'Local\$(Split-Path -Leaf $work211)'")
+    )
+    $left211 = @($swap211 | Where-Object { -not $text211.Contains($_[0]) } | ForEach-Object { $_[0] })
+    Write-TestResult "Install-RackStack: every place the test has to swap is found" ($left211.Count -eq 0) "not found: $($left211 -join ' | ')"
+    foreach ($pair in $swap211) { $text211 = $text211.Replace($pair[0], $pair[1]) }
+    $copy211 = Join-Path $work211 'Install.ps1'
+    [IO.File]::WriteAllText($copy211, $text211, (New-Object Text.UTF8Encoding $false))
+
+    $fake211 = Join-Path $work211 'fake.ps1'
+    Set-Content -LiteralPath $fake211 -Encoding UTF8 -Value ("`$global:testFolder = '$boot211'`n" + @'
+$global:testBytes = [Text.Encoding]::ASCII.GetBytes('the real one')
+$global:testHash = ([Security.Cryptography.SHA256]::Create().ComputeHash($testBytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+function global:Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v9.9.9'; body = "$testHash  RackStack.exe"; assets = @([pscustomobject]@{ name = 'RackStack.exe'; size = 12; browser_download_url = 'x' }) } }
+function global:Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) [IO.File]::WriteAllBytes($OutFile, $testBytes); Write-Host 'DOWNLOADED' }
+function global:Get-TestPath { [IO.File]::ReadAllText("$testFolder\path.txt") }
+function global:Set-TestPath { param($Value) [IO.File]::WriteAllText("$testFolder\path.txt", $Value) }
+'@)
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $go211 = { param($How) (@(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command ". '$fake211'; & '$copy211' $How") -join "`n") + "`nexit code $LASTEXITCODE" }
+
+    $first211 = & $go211 '-NoRun'
+    $now211 = Get-Content -LiteralPath $exe211 -Raw
+    $again211 = & $go211 '-NoRun'
+    Write-TestResult "Install-RackStack: a planted RackStack.exe is replaced, the right one is kept" ($first211 -match 'DOWNLOADED' -and $now211 -eq 'the real one' -and $again211 -notmatch 'DOWNLOADED' -and $again211 -match 'Already up to date' -and $again211 -match 'exit code 0') "$first211 / $again211"
+
+    try {
+        $in211 = & $go211 '-Install'
+        $there211 = "$(Test-Path "$work211\pf\RackStack\RackStack.exe") $(Test-Path $lnk211) $((Get-ItemProperty -Path $key211 -ErrorAction SilentlyContinue).DisplayVersion) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+        $off211 = & $go211 '-Uninstall'
+        $gone211 = "$(Test-Path "$work211\pf\RackStack") $(Test-Path $lnk211) $(Test-Path $key211) $(Get-Content -LiteralPath "$boot211\path.txt" -Raw)"
+    }
+    finally { Remove-Item -Path $key211 -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-TestResult "Install-RackStack: -Install puts everything in its place, -Uninstall takes it all away" ($there211 -eq "True True 9.9.9 C:\Windows;C:\Tools;$work211\pf\RackStack" -and $gone211 -eq 'False False False C:\Windows;C:\Tools') "$there211 / $gone211 / $in211 / $off211"
+
+    # Pasted as in the help: iex ((irm ...) -replace '^\uFEFF'). The fake RackStack.exe can't start, so every run ends with an error.
+    $paste211 = ". '$fake211'; iex ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$copy211')) -replace '^\uFEFF'); 'still here, ' + `$ErrorActionPreference"
+    $window211 = @($paste211 | & $ps51 -NoLogo -NoProfile -ExecutionPolicy Bypass) -join "`n"
+    Write-TestResult "Install-RackStack: pasted into a window it runs, and the window stays open as it was" ($window211 -match 'Failed to launch RackStack' -and $window211 -match '(?m)^still here, Continue') "$window211"
+    $line211 = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -Command $paste211) -join "`n"
+    Write-TestResult "Install-RackStack: on a command line it ends with an exit code" ($LASTEXITCODE -eq 1 -and $line211 -match 'Failed to launch RackStack' -and $line211 -notmatch 'still here') "exit code $LASTEXITCODE / $line211"
+    # Every line we give to people has to take the mark off. "irm" passes it on, and "iex" can't read it.
+    $lines211 = @(Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' -File) + @(Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -Filter '*.md' -File) |
+        Select-String -Pattern '\(irm https\S+/Install-RackStack\.ps1|irm https\S+/Install-RackStack\.ps1 \|'
+    Write-TestResult "Install-RackStack: every line to paste takes the mark off" ($lines211.Count -ge 4 -and @($lines211 | Where-Object { $_.Line -notmatch [regex]::Escape("-replace '^\uFEFF')") }).Count -eq 0) "$($lines211.Count) lines"
+}
+catch { Write-TestResult "Install-RackStack" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Clearing a disk: refused whenever something speaks against it or can't be answered
+try {
+    & {
+        $script:pools211 = @(); $script:csv211 = @(); $script:fail211 = ''
+        function Get-PhysicalDisk { param($ErrorAction) if ($script:fail211 -eq 'disk') { throw 'no answer' }; [pscustomobject]@{ DeviceId = '7'; CanPool = $false } }
+        function Get-StoragePool { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$PhysicalDisk) process { if ($script:fail211 -eq 'pool') { throw 'no answer' }; $script:pools211 } }
+        function Get-ClusterSharedVolume { [CmdletBinding()] param() if ($script:fail211 -eq 'cluster') { throw 'no answer' }; $script:csv211 }
+        $base = [pscustomobject]@{ FriendlyName = 'Primordial'; IsPrimordial = $true }
+        $script:pools211 = @($base)
+        $plain = Get-DiskClearBlocker -DiskNumber 7
+        $script:csv211 = @([pscustomobject]@{ Name = 'CSV1'; SharedVolumeInfo = [pscustomobject]@{ Partition = [pscustomobject]@{ DiskNumber = 7 } } })
+        $shared = Get-DiskClearBlocker -DiskNumber 7
+        $script:csv211 = @()
+        $script:pools211 = @($base, [pscustomobject]@{ FriendlyName = 'Pool1'; IsPrimordial = $false })
+        $pooled = Get-DiskClearBlocker -DiskNumber 7
+        $script:pools211 = @($base)
+        $unsure = @(foreach ($what in 'disk', 'pool', 'cluster') { $script:fail211 = $what; Get-DiskClearBlocker -DiskNumber 7 })
+        Write-TestResult "Clear disk: a disk that nothing else uses may be cleared" ($null -eq $plain) "$plain"
+        Write-TestResult "Clear disk: refused for a pool member and for a shared volume" ($pooled -match "Storage Pool 'Pool1'" -and $shared -match "Cluster Shared Volume 'CSV1'") "$pooled / $shared"
+        Write-TestResult "Clear disk: refused when one of the three questions gets no answer" (@($unsure | Where-Object { $_ -match 'refusing as fail-safe' }).Count -eq 3) ($unsure -join '; ')
+    }
+}
+catch { Write-TestResult "Clear disk" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Settings: what's in the file counts, and saving keeps all of it
+function Get-Values211 {
+    param($Value, [string]$Name = '')
+    if ($Value -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $Value.PSObject.Properties) { Get-Values211 $p.Value "$Name/$($p.Name)" } }
+    elseif ($Value -is [array]) { "$Name has $($Value.Count)"; for ($i = 0; $i -lt $Value.Count; $i++) { Get-Values211 $Value[$i] "$Name/$i" } }
+    else { "$Name = $Value" }
+}
+try {
+    & {
+        function Get-CompanyDefaultsFiles { @() }
+        function Write-OutputColor { }
+        $script:CompanyDefaultsPath = $null
+        $script:AppConfigDir = $work211
+        $script:DefaultsPath = Join-Path $work211 'settings.json'
+        $example = Join-Path (Split-Path $PSScriptRoot) 'rackstack.config.example.json'
+        $text = (Get-Content -LiteralPath $example -Raw) -replace '"DryRun": false', '"DryRun": true' -replace '"WindowsUpdate": 300', '"WindowsUpdate": 777' -replace '"google.com"', '"dns.corp.example"'
+        Set-Content -LiteralPath $script:DefaultsPath -Value $text -Encoding UTF8
+        Import-Defaults
+        Write-TestResult "Settings: DryRun, Timeouts and the network test's targets are taken from the file" ($script:BatchDryRun -eq $true -and $script:UpdateTimeoutSeconds -eq 777 -and $script:NetworkTestDnsTarget -eq 'dns.corp.example') "$($script:BatchDryRun) $($script:UpdateTimeoutSeconds) $($script:NetworkTestDnsTarget)"
+
+        $strange = @(@($script:DNSPresets.Keys) + @($script:CustomKMSKeys.Keys) + @($script:CustomAVMAKeys.Keys) | Where-Object { $_ -like '_*' })
+        Write-TestResult "Settings: a note isn't taken for a DNS preset or a license key" ($strange.Count -eq 0 -and $script:CustomKMSKeys.Count -gt 0) ($strange -join ', ')
+
+        $saved = Export-Defaults
+        $before = @(Get-Values211 (ConvertFrom-Json -InputObject $text))
+        $after = @(Get-Values211 (Get-Content -LiteralPath $script:DefaultsPath -Raw | ConvertFrom-Json))
+        $lost = @($before | Where-Object { $_ -notin $after -and $_ -notlike '/_description = *' })
+        Write-TestResult "Settings: saving loses nothing of the example file ($($before.Count) values)" ($saved -eq $true -and $before.Count -gt 200 -and $lost.Count -eq 0) ("$($lost.Count) lost: " + (($lost | Select-Object -First 12) -join '; '))
+
+        Set-Content -LiteralPath $script:DefaultsPath -Value '{ "Domain": "corp.example", ' -Encoding UTF8
+        $was = Get-Content -LiteralPath $script:DefaultsPath -Raw
+        Write-TestResult "Settings: a file with a typing mistake in it isn't overwritten" ((Export-Defaults) -eq $false -and (Get-Content -LiteralPath $script:DefaultsPath -Raw) -eq $was)
+
+        $all = (Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1' | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+        $idle = @($script:Timeouts.Keys | Where-Object { $all -notmatch "script:Timeouts(\.$_\b|\[['""]$_['""]\])" })
+        Write-TestResult "Settings: every timeout in the table is used somewhere" ($idle.Count -eq 0) ($idle -join ', ')
+
+        $script:AgentInstaller['SuffixesToStrip'] = @('blue')
+        $blue = ConvertFrom-AgentFilename -FileName 'Agent.1001-Main.blue.exe'
+        $script:AgentInstaller.Remove('SuffixesToStrip')
+        $usual = ConvertFrom-AgentFilename -FileName 'Agent.1001-Main.staging.exe'
+        Write-TestResult "Settings: AgentInstaller.SuffixesToStrip decides which endings are dropped" ($blue.SiteName -eq 'Main' -and $usual.SiteName -eq 'Main') "$($blue.SiteName) / $($usual.SiteName)"
+    }
+}
+catch { Write-TestResult "Settings" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+# --- Comparing two baselines: what it returns is what the actions print
+try {
+    $one211 = Join-Path $work211 'one.json'; $two211 = Join-Path $work211 'two.json'
+    Set-Content -LiteralPath $one211 -Encoding UTF8 -Value '{ "Hostname": "OLD-NAME", "RDP": "Enabled" }'
+    Set-Content -LiteralPath $two211 -Encoding UTF8 -Value '{ "Hostname": "NEW-NAME", "RDP": "Enabled" }'
+    $diff211 = Compare-DriftHistory -Baseline1Path $one211 -Baseline2Path $two211
+    $fields211 = @($diff211.Changes[0].Keys)
+    $printed211 = @([regex]::Matches((Get-Content (Join-Path $modulesPath '50-EntryPoint.ps1') -Raw), '\$\(\$change\.(\w+)\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    Write-TestResult "Baselines: Validate and BaselineDiff print fields that the comparison has" ($diff211.HasChanges -and @($diff211.Changes).Count -eq 1 -and $diff211.Changes[0].After -eq 'NEW-NAME' -and $printed211.Count -ge 3 -and -not @($printed211 | Where-Object { $_ -notin $fields211 })) "$($printed211 -join ', ') of $($fields211 -join ', ')"
+    $save211 = (Get-Command Save-DriftBaseline).ScriptBlock.ToString()
+    Write-TestResult "Baselines: one is saved where the caller wants it" ($save211 -match 'if \(-not \$BaselinePath\)')
+}
+catch { Write-TestResult "Baselines" $false "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+
+Remove-Item -LiteralPath $work211 -Recurse -Force -ErrorAction SilentlyContinue
 
 $elapsed = (Get-Date) - $script:StartTime
 

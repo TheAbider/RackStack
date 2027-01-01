@@ -355,24 +355,12 @@ function Invoke-CISComplianceScan {
     }
 }
 
-# Resolve the hardened directory for compliance report output.
-function Get-CISReportDir {
-    $secure = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secure)) {
-        Write-OutputColor "  Warning: could not use the protected state directory; the report will go to" -color "Warning"
-        Write-OutputColor "  a non-hardened path. A compliance report enumerates this host's security gaps —" -color "Warning"
-        Write-OutputColor "  restrict its ACL before sharing it." -color "Warning"
-        $secure = $script:TempPath
-    }
-    $dir = Join-Path $secure "compliance"
-    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -LiteralPath $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
-    return $dir
-}
-
 # Write the scored result to an HTML report (atomic: build -> .tmp -> Move).
 function Export-CISComplianceHTML {
     param([Parameter(Mandatory = $true)]$Result)
-    $dir = Get-CISReportDir
+    # The report lists this server's weak spots, so only administrators may read it.
+    $dir = Get-RackStackSecureStateDir -Sub 'compliance'
+    if (-not $dir) { return $null }
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $file = Join-Path $dir "CIS_Compliance_$($env:COMPUTERNAME)_$stamp.html"
 

@@ -29,6 +29,12 @@
     "TempPath": "C:\\Temp",
     "_TempPath_help": "Folder where RackStack saves transcripts, HTML reports, and exported configs. Created automatically if it doesn't exist. Default: 'C:\\Temp'.",
 
+    "NetworkTestDnsTarget": "google.com",
+    "_NetworkTestDnsTarget_help": "Name that the network test looks up. Use an internal name if the network has no internet access.",
+
+    "NetworkTestHttpsTarget": "https://www.microsoft.com",
+    "_NetworkTestHttpsTarget_help": "Address that the network test opens over HTTPS.",
+
     "TimeZoneRegion": "",
     "_TimeZoneRegion_help": "Skip the timezone continent picker and jump straight to a region. Options: 'North America', 'South America', 'Europe', 'Africa', 'Asia', 'Oceania/Pacific', 'UTC/Manual'. Leave empty to show picker.",
 
@@ -443,7 +449,7 @@
 
     "_section_batch": "========== BATCH MODE ==========",
 
-    "_DryRun_help": "Set to true for batch mode simulation (no changes applied)",
+    "_DryRun_help": "true = batch mode only shows what it would change. It's also on if the batch file itself says so. Menus and CLI actions aren't affected.",
     "DryRun": false,
 
     "_section_dashboard": "========== DASHBOARD & DISPLAY ==========",
@@ -454,23 +460,12 @@
 
     "_section_timeouts": "========== TIMEOUT OVERRIDES ==========",
 
-    "_Timeouts_help": "Timeout overrides (seconds). Only include values you want to change from defaults.",
+    "_Timeouts_help": "How long to wait, in seconds. CIMQuery: queries of the health checks. WindowsUpdate: searching for and installing updates. FeatureInstall: installing a Windows feature. LargeFileDownload: ISO and VHD downloads.",
     "Timeouts": {
         "CIMQuery": 10,
-        "CIMQuerySlow": 15,
-        "WMIQuery": 15,
-        "iSCSIConnection": 25,
-        "SubnetSweep": 30,
-        "DomainJoin": 120,
         "WindowsUpdate": 300,
         "FeatureInstall": 1800,
-        "LargeFileDownload": 3600,
-        "VMCreation": 60,
-        "ClusterOperation": 300,
-        "DCPromotion": 600,
-        "CredentialExpiry": 1800,
-        "MenuCache": 60,
-        "HealthCheckCache": 30
+        "LargeFileDownload": 3600
     },
 
     "_section_cli": "========== CLI ACTION DEFAULTS ==========",

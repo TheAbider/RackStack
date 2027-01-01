@@ -266,7 +266,7 @@ Run one with `RackStack.exe -Action <name>`. `-ListActions` prints this list, an
 | `CrashAudit` | BSOD/crash dump history |
 | `ProcessAudit` | Top CPU/memory + unsigned processes |
 | `ADRecycleBin` | Show AD Recycle Bin status (JSON) or enable it interactively (irreversible) |
-| `GPOBackup` | Back up all GPOs (+reports +manifest) to -Config <folder> (default: <TempPath>\GPOBackups) |
+| `GPOBackup` | Back up all GPOs, with reports, to `-Config <folder>` or `%ProgramData%\RackStack\state\GPOBackups` |
 | `GPODrift` | Compare live GPOs against a baseline backup folder given in -Config <folder> |
 
 ## Fleet
@@ -283,14 +283,14 @@ Run one with `RackStack.exe -Action <name>`. `-ListActions` prints this list, an
 
 | Action | What it does |
 |---|---|
-| `AzureArcEnroll` | Onboard this server to Azure Arc (service-principal auth; config from rackstack.config.json AzureArc) |
-| `DefenderEndpointOnboard` | Onboard this server to Microsoft Defender for Endpoint (runs the onboarding .cmd from rackstack.config.json DefenderEndpoint) |
+| `AzureArcEnroll` | Onboard this server to Azure Arc with a service principal (settings: `AzureArc`) |
+| `DefenderEndpointOnboard` | Onboard this server to Microsoft Defender for Endpoint (settings: `DefenderEndpoint`) |
 
 ## Roles
 
 | Action | What it does |
 |---|---|
-| `WSUSSetup` | Install + post-install + default-configure the WSUS update server (config from rackstack.config.json WSUS) |
+| `WSUSSetup` | Install and configure a WSUS update server (settings: `WSUS`) |
 | `ADCSSetup` | Install the AD CS role (the CA itself has to be set up in the menu) |
 | `StorageMigrationSetup` | Install the Storage Migration Service orchestrator role (+proxy if StorageMigration.InstallProxy is set) |
 | `NPSSetup` | Install the Network Policy Server (NPAS / RADIUS) role |

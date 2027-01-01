@@ -48,37 +48,36 @@ In addition to the base config, RackStack loads per-company overrides. Name them
 
 ## Configuration Reference
 
-| Field | What it does |
-|---|---|
-| `AutoUpdate` | Auto-download and install updates on startup without prompting (default: `false`) |
-| `Domain` | Default Active Directory domain for domain join |
-| `LocalAdminName` | Local administrator account name |
-| `LocalAdminFullName` | Display name of that account |
-| `SwitchName` / `ManagementName` / `BackupName` | Names of the Hyper-V switch, the management vNIC, and the backup vNIC |
-| `TempPath` | Directory for transcripts, reports, and exports (default: `C:\Temp`) |
-| `DNSPresets` | Custom DNS server presets, merged with built-in (Google, Cloudflare, Quad9, OpenDNS) |
-| `iSCSISubnet` | First 3 octets of your iSCSI network |
-| `SANTargetMappings` | SAN target IP suffix-to-label mappings for iSCSI auto-detect |
-| `SANTargetPairings` | Advanced: Custom A/B pair definitions and host-to-pair assignments with retry order |
-| `DefenderExclusionPaths` | Windows Defender exclusion paths for Hyper-V hosts |
-| `DefenderCommonVMPaths` | Common VM storage paths added to Defender exclusions (auto-generated if not set) |
-| `StoragePaths` | Default Hyper-V storage paths (VM storage, ISOs, VHD cache, cluster paths) |
-| `AgentInstaller` | MSP agent installer config: tool name, service name, file pattern, install args, paths, exit codes, hash-verification policy |
-| `CustomKMSKeys` / `CustomAVMAKeys` | Org-specific license keys, merged with built-in Microsoft GVLK/AVMA tables |
-| `VMNaming` | VM naming pattern, site ID source, and detection regex |
-| `CustomVMTemplates` | Override built-in VM template specs or add new templates (partial overrides supported) |
-| `CustomVMDefaults` | Default vCPU, RAM, disk size/type for non-template (custom) VMs |
-| `StorageBackendType` | Storage backend selection: iSCSI, FC, S2D, SMB3, NVMeoF, or Local (see [Storage Backends](Storage-Backends.md)) |
-| `CustomRoleTemplates` | Custom server role templates, merged with 10 built-in templates (see [Server Role Templates](Server-Role-Templates.md)) |
-| `FileServer` | File server credentials for ISO/VHD downloads (see [File Server Setup](FileServer-Setup.md)) |
-| `CustomVNICs` | Virtual NICs to create on the switch in batch mode (see [Custom vNICs](#custom-vnics-v120)) |
-| `AdditionalAgents` | More agents to install, with the same fields as `AgentInstaller` |
-| `TimeZoneRegion` | Skip the continent picker and go to a region, for example `"North America"` (empty shows the picker) |
-| `MonitoredServices` | Services shown in the Service Manager (`Name` and `DisplayName`) |
-| `DryRun` | `true` shows what batch mode and CLI actions would change, without changing it |
-| `DashboardWarningPercent` / `DashboardCriticalPercent` | CPU, memory, and disk thresholds for the colors on the main menu (default: 70 and 90) |
-| `Timeouts` | Timeouts in seconds, for example for CIM queries, domain join, or VM creation |
-| `CLIDefaults` | Defaults for CLI actions, for example the output format or the tier for `Cleanup` |
+- `AutoUpdate`: Auto-download and install updates on startup without prompting (default: `false`)
+- `Domain`: Default Active Directory domain for domain join
+- `LocalAdminName`: Local administrator account name
+- `LocalAdminFullName`: Display name of that account
+- `SwitchName` / `ManagementName` / `BackupName`: Names of the Hyper-V switch, the management vNIC, and the backup vNIC
+- `TempPath`: Folder for transcripts, reports, and exports (default: `C:\Temp`). Everybody who can sign in to the server can read what's in `C:\Temp`
+- `DNSPresets`: Custom DNS server presets, merged with built-in (Google, Cloudflare, Quad9, OpenDNS)
+- `iSCSISubnet`: First 3 octets of your iSCSI network
+- `SANTargetMappings`: SAN target IP suffix-to-label mappings for iSCSI auto-detect
+- `SANTargetPairings`: A/B pairs of your own, and which host uses which pair first
+- `DefenderExclusionPaths`: Windows Defender exclusion paths for Hyper-V hosts
+- `DefenderCommonVMPaths`: Common VM storage paths added to Defender exclusions (auto-generated if not set)
+- `StoragePaths`: Default Hyper-V storage paths (VM storage, ISOs, VHD cache, cluster paths)
+- `AgentInstaller`: MSP agent installer config: tool name, service name, file pattern, install args, paths, exit codes, hash-verification policy
+- `CustomKMSKeys` / `CustomAVMAKeys`: Org-specific license keys, merged with built-in Microsoft GVLK/AVMA tables
+- `VMNaming`: VM naming pattern, site ID source, and detection regex
+- `CustomVMTemplates`: Override built-in VM template specs or add new templates (partial overrides supported)
+- `CustomVMDefaults`: Default vCPU, RAM, disk size/type for non-template (custom) VMs
+- `StorageBackendType`: Storage backend selection: iSCSI, FC, S2D, SMB3, NVMeoF, or Local (see [Storage Backends](Storage-Backends.md))
+- `CustomRoleTemplates`: Custom server role templates, merged with 10 built-in templates (see [Server Role Templates](Server-Role-Templates.md))
+- `FileServer`: File server credentials for ISO/VHD downloads (see [File Server Setup](FileServer-Setup.md))
+- `CustomVNICs`: Virtual NICs to create on the switch in batch mode (see [Custom vNICs](#custom-vnics-v120))
+- `AdditionalAgents`: More agents to install, with the same fields as `AgentInstaller`
+- `TimeZoneRegion`: Skip the continent picker and go to a region, for example `"North America"` (empty shows the picker)
+- `MonitoredServices`: Services shown in the Service Manager (`Name` and `DisplayName`)
+- `DryRun`: `true` makes batch mode only show what it would change. Menus and CLI actions aren't affected
+- `NetworkTestDnsTarget` / `NetworkTestHttpsTarget`: What the network test looks up and opens (default: `google.com` and `https://www.microsoft.com`)
+- `DashboardWarningPercent` / `DashboardCriticalPercent`: CPU, memory, and disk thresholds for the colors on the main menu (default: 70 and 90)
+- `Timeouts`: How long to wait, in seconds: `CIMQuery`, `WindowsUpdate`, `FeatureInstall`, `LargeFileDownload`
+- `CLIDefaults`: Defaults for CLI actions, for example the output format or the tier for `Cleanup`
 
 These have pages of their own: [Storage Backends](Storage-Backends.md), [Server Role Templates](Server-Role-Templates.md), [AD DS Promotion](AD-DS-Promotion.md), [Hyper-V Replica](Hyper-V-Replica.md), [File Server Setup](FileServer-Setup.md).
 
@@ -158,15 +157,13 @@ Advanced SAN target pair configuration. Overrides the default cycling pattern fo
 
 Each pair is one port on each controller. The example is for a SAN with its A side on the even addresses and its B side on the odd ones. The default pairs aren't like that: they follow `SANTargetMappings`, where `.10`, `.13`, `.14`, and `.17` are the A side. Put in the addresses your SAN really has.
 
-| Field | Description |
-|-------|-------------|
-| `Pairs[].Name` | Label for the pair, referenced by HostAssignments |
-| `Pairs[].A` / `Pairs[].B` | Last octet of the A-side and the B-side target |
-| `Pairs[].ALabel` / `Pairs[].BLabel` | Optional display labels (auto-generated if omitted) |
-| `HostAssignments[].HostMod` | Host number mod CycleSize + 1 (host 1 = HostMod 1, host 5 = HostMod 1) |
-| `HostAssignments[].PrimaryPair` | Which pair to try first for this host group |
-| `HostAssignments[].RetryOrder` | Fallback pairs in order when primary is unreachable |
-| `CycleSize` | Pattern repeats every N hosts (usually matches number of pairs) |
+- `Pairs[].Name`: Label for the pair, referenced by HostAssignments
+- `Pairs[].A` / `Pairs[].B`: Last octet of the A-side and the B-side target
+- `Pairs[].ALabel` / `Pairs[].BLabel`: Optional display labels (auto-generated if omitted)
+- `HostAssignments[].HostMod`: Host number mod CycleSize + 1 (host 1 = HostMod 1, host 5 = HostMod 1)
+- `HostAssignments[].PrimaryPair`: Which pair to try first for this host group
+- `HostAssignments[].RetryOrder`: Fallback pairs in order when primary is unreachable
+- `CycleSize`: Pattern repeats every N hosts (usually matches number of pairs)
 
 **How host assignment works:** `HostMod = ((HostNumber - 1) % CycleSize) + 1`. With CycleSize 4: host 1 maps to HostMod 1, host 2 to 2, ..., host 5 back to 1.
 
@@ -201,7 +198,10 @@ Default storage paths for Hyper-V hosts. Drive letters are updated by Host Stora
     ],
     "SuccessExitCodes": [0, 1641, 3010],
     "TimeoutSeconds": 300,
-    "RequireHash": true
+    "RequireHash": true,
+    "HashManifest": {
+        "Agent_org.1001-example.exe": "<SHA-256 hash of this file>"
+    }
 }
 ```
 
@@ -214,7 +214,9 @@ Configures the MSP agent installer. Customize for your RMM tool:
 - `InstallPaths`: Directories to check for existing installation
 - `SuccessExitCodes`: Exit codes that indicate successful installation
 - `TimeoutSeconds`: Max wait time for installation to complete
-- `RequireHash`: Require a SHA256 hash match before running an installer as SYSTEM. `true` (default) fails closed when the file server publishes no matching `.sha256` sidecar next to the installer. Set `false` if your RMM console mints a unique installer per site and you can't pre-publish hashes; RackStack then falls back to size-only verification. When `true` and no sidecar is found, RackStack prompts once for explicit approval before continuing size-only; a hash **mismatch** always fails closed regardless of this setting.
+- `SuffixesToStrip`: Endings before `.exe` that don't belong to the site number, without the dot (default: `staging` and `workstations`)
+- `RequireHash`: Only run an installer whose SHA-256 hash is known (default: `true`). If there's no hash, RackStack asks you whether the right size is enough, and with `-Silent` it refuses. `false` skips that question, for RMM tools that make a new installer for each site. An installer with a wrong hash never runs.
+- `HashManifest`: File names and their hashes. Without an entry, RackStack looks for a file with the same name plus `.sha256` next to the installer on the file server
 
 ### VM Naming
 
@@ -412,14 +414,12 @@ RackStack can also auto-detect the backend from system state. See [Storage Backe
 
 Define custom server role templates that appear alongside the 10 built-in templates in the role template selector. Each template specifies a set of Windows features to install.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `FullName` | string | Display name in the template selector |
-| `Description` | string | Brief description of the template |
-| `Features` | array | Windows feature names (as used by `Install-WindowsFeature`) |
-| `PostInstall` | string/null | Function to call after install, or `null` |
-| `RequiresReboot` | bool | Whether features require a reboot |
-| `ServerOnly` | bool | Block installation on client OS if `true` |
+- `FullName` (string): Display name in the template selector
+- `Description` (string): Brief description of the template
+- `Features` (array): Windows feature names (as used by `Install-WindowsFeature`)
+- `PostInstall` (string/null): Function to call after install, or `null`
+- `RequiresReboot` (bool): Whether features require a reboot
+- `ServerOnly` (bool): Block installation on client OS if `true`
 
 See [Server Role Templates](Server-Role-Templates.md) for the full list of built-in templates and usage details.
 
@@ -475,30 +475,28 @@ In interactive mode, use **Host Network > Add Virtual NIC to Switch** which offe
 
 When using batch mode with `ConfigType: "HOST"`, additional keys control Hyper-V host infrastructure setup. These keys are ignored in VM mode.
 
-| Key | Type | Description |
-|-----|------|-------------|
-| `CreateVirtualSwitch` | bool | Create a Hyper-V virtual switch (see [Virtual Switch Management](#virtual-switch-management-v150)) |
-| `VirtualSwitchType` | string | `"SET"` (default), `"External"`, `"Internal"`, or `"Private"` |
-| `VirtualSwitchName` | string | Name for the virtual switch (default: `"LAN-SET"`) |
-| `VirtualSwitchAdapter` | string/null | Physical adapter name, or `null` for auto-detect |
-| `SETManagementName` | string | Name for the management vNIC (default: `"Management"`) |
-| `SETAdapterMode` | string | `"auto"` or `"manual"` adapter selection (SET only) |
-| `CreateSETSwitch` | bool | Deprecated: alias for `CreateVirtualSwitch` + `VirtualSwitchType: "SET"` |
-| `CustomVNICs` | array | Virtual NICs to create on External/SET switch (see [Custom vNICs](#custom-vnics-v120)) |
-| `SANTargetPairings` | object/null | Custom SAN pair definitions (see [SANTargetPairings](#santargetpairings-v150)) |
-| `ServerRoleTemplate` | string/null | Role template to install: DC, FS, WEB, DHCP, DNS, PRINT, WSUS, NPS, HV, RDS, or custom key |
-| `PromoteToDC` | bool | Promote server to Domain Controller (see [AD DS Promotion](AD-DS-Promotion.md)) |
-| `DCPromoType` | string | DC promotion type: `"NewForest"`, `"AdditionalDC"`, or `"RODC"` |
-| `ForestName` | string/null | Domain FQDN for New Forest promotion |
-| `ForestMode` / `DomainMode` | string | Functional level: `"Win2012R2"`, `"WinThreshold"` (default), `"Win2019"`, `"Win2022"`, `"Win2025"` |
-| `StorageBackendType` | string | Storage backend: `"iSCSI"` (default), `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, `"Local"` |
-| `ConfigureSharedStorage` | bool | Configure the shared storage backend based on `StorageBackendType` |
-| `ConfigureiSCSI` | bool | Configure iSCSI NICs with auto-calculated IPs (deprecated: use `ConfigureSharedStorage`) |
-| `iSCSIHostNumber` | int/null | Host number (1-24) for IP calculation, or `null` for auto-detect |
-| `ConfigureMPIO` | bool | Configure MPIO multipath for iSCSI or FC backends |
-| `SMB3SharePath` | string/null | UNC path to SMB3 share (only when `StorageBackendType` is `"SMB3"`) |
-| `InitializeHostStorage` | bool | Create VM storage directories and set Hyper-V paths |
-| `HostStorageDrive` | string/null | Drive letter (e.g., `"D"`) or `null` for auto-select |
-| `ConfigureDefenderExclusions` | bool | Add Defender exclusions for Hyper-V and VM paths |
+- `CreateVirtualSwitch` (bool): Create a Hyper-V virtual switch (see [Virtual Switch Management](#virtual-switch-management-v150))
+- `VirtualSwitchType` (string): `"SET"` (default), `"External"`, `"Internal"`, or `"Private"`
+- `VirtualSwitchName` (string): Name for the virtual switch (default: `"LAN-SET"`)
+- `VirtualSwitchAdapter` (string/null): Physical adapter name, or `null` for auto-detect
+- `SETManagementName` (string): Name for the management vNIC (default: `"Management"`)
+- `SETAdapterMode` (string): `"auto"` or `"manual"` adapter selection (SET only)
+- `CreateSETSwitch` (bool): Deprecated, the same as `CreateVirtualSwitch` with `VirtualSwitchType: "SET"`
+- `CustomVNICs` (array): Virtual NICs to create on External/SET switch (see [Custom vNICs](#custom-vnics-v120))
+- `SANTargetPairings` (object/null): Custom SAN pair definitions (see [SANTargetPairings](#santargetpairings-v150))
+- `ServerRoleTemplate` (string/null): Role template to install: DC, FS, WEB, DHCP, DNS, PRINT, WSUS, NPS, HV, RDS, or custom key
+- `PromoteToDC` (bool): Promote server to Domain Controller (see [AD DS Promotion](AD-DS-Promotion.md))
+- `DCPromoType` (string): DC promotion type: `"NewForest"`, `"AdditionalDC"`, or `"RODC"`
+- `ForestName` (string/null): Domain FQDN for New Forest promotion
+- `ForestMode` / `DomainMode` (string): Functional level: `"Win2012R2"`, `"WinThreshold"` (default), `"Win2019"`, `"Win2022"`, `"Win2025"`
+- `StorageBackendType` (string): Storage backend: `"iSCSI"` (default), `"FC"`, `"S2D"`, `"SMB3"`, `"NVMeoF"`, `"Local"`
+- `ConfigureSharedStorage` (bool): Configure the shared storage backend based on `StorageBackendType`
+- `ConfigureiSCSI` (bool): Configure iSCSI NICs with auto-calculated IPs (deprecated: use `ConfigureSharedStorage`)
+- `iSCSIHostNumber` (int/null): Host number (1-24) for IP calculation, or `null` for auto-detect
+- `ConfigureMPIO` (bool): Configure MPIO multipath for iSCSI or FC backends
+- `SMB3SharePath` (string/null): UNC path to SMB3 share (only when `StorageBackendType` is `"SMB3"`)
+- `InitializeHostStorage` (bool): Create VM storage directories and set Hyper-V paths
+- `HostStorageDrive` (string/null): Drive letter (e.g., `"D"`) or `null` for auto-select
+- `ConfigureDefenderExclusions` (bool): Add Defender exclusions for Hyper-V and VM paths
 
 For full details, default values, and examples, see the [Batch Mode Guide](Batch-Mode.md).

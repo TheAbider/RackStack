@@ -62,31 +62,6 @@ function Get-RemoteAccessStatus {
     }
 }
 
-# Resolve an admin-only directory for generated Always-On VPN ProfileXML.
-# Profiles describe the corporate VPN topology (server FQDNs, internal routes,
-# DNS suffixes, cert-template references) and are consumed by privileged
-# deployment tooling, so they belong under the shared hardened state dir
-# (Get-RackStackSecureStateDir applies SetAccessRuleProtection + Admins/SYSTEM-
-# only ACEs the child inherits) rather than a world-readable temp path where a
-# non-admin could read or tamper with a profile before it is deployed.
-function Get-AOVPNProfileDir {
-    $secure = Get-RackStackSecureStateDir
-    if ([string]::IsNullOrWhiteSpace($secure)) {
-        # Fallback only — the hardened dir creation essentially never fails. A
-        # ProfileXML describes the corporate VPN topology (server FQDNs, internal
-        # routes, DNS suffixes, cert-template names); on a non-hardened path a
-        # non-admin could read it for reconnaissance or tamper with it before it
-        # is deployed. Warn explicitly and treat the output as sensitive.
-        Write-OutputColor "  Warning: could not use the protected state directory; VPN profiles will go" -color "Warning"
-        Write-OutputColor "  to a non-hardened path. The profile exposes VPN topology — restrict its ACL" -color "Warning"
-        Write-OutputColor "  and verify its contents before deploying it fleet-wide." -color "Warning"
-        $secure = $script:TempPath
-    }
-    $dir = Join-Path $secure "AOVPNProfiles"
-    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -LiteralPath $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
-    return $dir
-}
-
 # Interactive: install the RemoteAccess role.
 function Install-RemoteAccessRole {
     Clear-Host
@@ -369,7 +344,10 @@ function New-AlwaysOnVpnProfile {
     $xml = New-AOVPNProfileXml -ServerFqdn $fqdn -Protocol $protocol -DeviceTunnel $deviceTunnel `
         -ForceTunnel $forceTunnel -DnsSuffix $dnsSuffix -Routes $routes
 
-    $dir = Get-AOVPNProfileDir
+    # A profile describes the company's VPN (servers, internal routes, certificate templates) and gets
+    # deployed with administrator rights, so nobody else may read or change it.
+    $dir = Get-RackStackSecureStateDir -Sub 'AOVPNProfiles'
+    if (-not $dir) { return }
     $kind = if ($deviceTunnel) { "device" } else { "user" }
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $file = Join-Path $dir "aovpn-$kind-tunnel-$stamp.xml"
@@ -380,7 +358,7 @@ function New-AlwaysOnVpnProfile {
         Write-OutputColor "    $file" -color "Info"
         Write-OutputColor "" -color "Info"
         Write-OutputColor "  Deploy it with the VPNv2 CSP (Intune) or, per device, with PowerShell:" -color "Info"
-        Write-OutputColor "    \$x = Get-Content '$file' -Raw" -color "Debug"
+        Write-OutputColor "    `$x = Get-Content '$file' -Raw" -color "Debug"
         Write-OutputColor "    Add-VpnConnection ... then apply the ProfileXML via the MDM bridge." -color "Debug"
         Add-SessionChange -Category "Network" -Description "Generated AOVPN $kind-tunnel profile for $fqdn"
     }

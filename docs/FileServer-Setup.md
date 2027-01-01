@@ -47,7 +47,7 @@ C:\FileServer\server-tools\
 |---|---|
 | Web server | nginx, or any other one with an `index.json` in each folder |
 | Directory listing format | The normal HTML listing of nginx (`autoindex on`, without `autoindex_format json`), or `index.json` with `"StorageType": "static"` |
-| Protocol | HTTP for LAN-only; HTTPS for internet-facing |
+| Protocol | HTTP inside your own network. HTTPS from the internet, and always if you set a `ClientSecret`: over HTTP, others on the way can read it |
 | Authentication (optional) | Cloudflare Access service tokens, or none for LAN/VPN setups |
 | Storage | Enough disk for your ISOs and VHDs (~5-20 GB typical) |
 
