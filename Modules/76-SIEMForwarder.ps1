@@ -305,15 +305,19 @@ function Remove-WEFCollector {
 
 # The file keeps the rights of the folder it was staged in: administrators and SYSTEM only. An agent
 # with an account of its own couldn't read it, and that's how Splunk's forwarder gets installed since 9.1.
+# The rights have to be the file's own. Inherited ones are gone as soon as somebody changes the folder the
+# file is in by then, and that folder's take their place: every user could read the token.
 function Add-SIEMReadRight {
     param([Parameter(Mandatory = $true)][string]$Path, [string]$Service)
-    if (-not $Service) { return }
-    $account = "$((Get-CimInstance Win32_Service -Filter "Name='$Service'" -ErrorAction Stop).StartName)"
-    if (-not $account -or $account -eq 'LocalSystem') { return }
-    if ($account.StartsWith('.\')) { $account = "$env:COMPUTERNAME$($account.Substring(1))" }
+    $rights = @('/inheritance:d')
+    $account = if ($Service) { "$((Get-CimInstance Win32_Service -Filter "Name='$Service'" -ErrorAction Stop).StartName)" }
+    if ($account -and $account -ne 'LocalSystem') {
+        if ($account.StartsWith('.\')) { $account = "$env:COMPUTERNAME$($account.Substring(1))" }
+        $rights += '/grant', "${account}:(R)"
+    }
     $ErrorActionPreference = 'Continue'      # with Stop, 5.1 would end here at the first line on stderr
-    $told = & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path /grant "${account}:(R)" 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "$Service runs as $account, which couldn't get the right to read it: $told" }
+    $told = & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path @rights 2>&1
+    if ($LASTEXITCODE -ne 0) { throw $(if ($rights.Count -gt 1) { "$Service runs as $account, which couldn't get the right to read it: $told" } else { "The file couldn't get rights of its own: $told" }) }
 }
 
 # Atomically write a config file: stage in the hardened dir, back up the prior

@@ -15260,7 +15260,8 @@ Write-SectionHeader "SECTION 211: WHAT A SEARCH THROUGH THE TEXT CAN'T SEE (v1.1
 # The tests that search the source all passed while two dozen calls used an option New-Item
 # doesn't have, and while saving the settings dropped whole sections. So these run the code.
 
-$work211 = Join-Path $env:TEMP "rs211_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+# With its full name: GitHub's TEMP has a short one in it (RUNNER~1), and Windows gives some paths back in full
+$work211 = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) "rs211_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 $null = New-Item -Path $work211 -ItemType Directory -Force
 
 # --- Commands that can't work, as Windows PowerShell 5.1 sees them
@@ -15915,14 +15916,20 @@ try {
         function Get-RackStackSecureStateDir { $script:locked211 }
         function Get-CimInstance { [pscustomobject]@{ StartName = $script:account211 } }
         $service = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-19'      # Local Service, in any language
-        $script:locked211 = (New-Item -Path (Join-Path $work211 'locked') -ItemType Directory -Force).FullName
-        $null = & icacls.exe $script:locked211 /inheritance:r /grant "*$([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(OI)(CI)F"
+        $script:locked211 = Get-ProtectedDirectory -SubDir 'locked' -TrustedSid ([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -Root $work211
         $conf = Join-Path $work211 'forwarder.conf'
         Set-Content -LiteralPath $conf -Value 'old'
         $script:account211 = $service.Translate([System.Security.Principal.NTAccount]).Value; $script:said211 = ''
         $done = Write-SIEMConfigFile -TargetPath $conf -Content "[httpout]`r`n" -Service 'SplunkForwarder'
-        $rules = @((Get-Acl -LiteralPath $conf).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights)" })
-        Write-TestResult "SIEM: the forwarder's own account can read its file, and nobody else got added" ($done.Ok -and $rules.Count -eq 2 -and @($rules | Where-Object { $_ -match '^S-1-5-19=Read, Synchronize$' }).Count -eq 1) "$($rules -join ' | ') $script:said211"
+        function Get-FileRights211 { @((Get-Acl -LiteralPath $conf).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights)" }) }
+        $rules = Get-FileRights211
+        Write-TestResult "SIEM: the forwarder's own account can read its file, and nobody else got added" ($done.Ok -and $rules.Count -eq 2 -and @($rules | Where-Object { $_ -match '^S-1-5-19=Read, Synchronize$' }).Count -eq 1) "$($rules -join ' | ') $script:said211 The folder: $(Get-Rights211 $script:locked211)"
+        # Somebody lets all users read the folder the file is in
+        $null = & icacls.exe $work211 /grant '*S-1-5-32-545:(OI)(CI)(R)'
+        $later = Get-FileRights211
+        $script:account211 = 'LocalSystem'
+        $none = Write-SIEMConfigFile -TargetPath "$conf.2" -Content 'x' -Service 'winlogbeat'
+        Write-TestResult "SIEM: the file keeps its rights when the folder's change" (($later -join ' ') -eq ($rules -join ' ') -and $none.Ok -and (Get-Acl -LiteralPath "$conf.2").AreAccessRulesProtected) "$($later -join ' | ') $script:said211"
         Write-TestResult "SIEM: the file starts with its first line, not with a byte order mark" (([System.IO.File]::ReadAllBytes($conf)[0..1] -join ' ') -eq '91 104') ([System.IO.File]::ReadAllBytes($conf)[0..3] -join ' ')
         $script:account211 = 'NT SERVICE\None211'; $script:said211 = ''
         $done = Write-SIEMConfigFile -TargetPath $conf -Content 'new' -Service 'SplunkForwarder'

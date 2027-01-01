@@ -44,6 +44,9 @@ param(
 # Started from PowerShell 7, this would look for its modules in the wrong place.
 $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
 
+# A short name in it (RUNNER~1) wouldn't match the full one that Windows gives back
+$Folder = [System.IO.Path]::GetFullPath($Folder)
+
 # Saved sessions, favorites, and reports of whoever runs this stay out of it
 $env:USERPROFILE = $Folder
 
