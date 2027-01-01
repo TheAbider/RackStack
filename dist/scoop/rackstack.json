@@ -8,8 +8,9 @@
   "hash": "0000000000000000000000000000000000000000000000000000000000000000",
   "pre_install": [
     "# The settings are next to the EXE, and each version has its own folder",
-    "$last = Get-Item \"$dir\\..\\*\\rackstack.config.json\" | Sort-Object LastWriteTime | Select-Object -Last 1",
-    "if ($last) { Copy-Item \"$($last.DirectoryName)\\*rackstack.config.json\" $dir }"
+    "$names = '*rackstack.config.json', '*defaults.json'",
+    "$last = Get-Item \"$dir\\..\\*\\*\" -Include $names | Sort-Object LastWriteTime, { $_.Directory.CreationTime } | Select-Object -Last 1",
+    "if ($last) { Copy-Item \"$($last.DirectoryName)\\*\" $dir -Include $names }"
   ],
   "bin": "RackStack.exe",
   "notes": [

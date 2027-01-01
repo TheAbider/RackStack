@@ -3,12 +3,11 @@
     Installs RackStack with Chocolatey, Scoop, winget, or Install-RackStack.ps1, and removes it again.
 
 .DESCRIPTION
-    It uses the files in dist/ and fills in what a release fills in, so a mistake in them shows up here
-    and not at the next release. The EXE is the real one. Its script is a small one that only says where it
-    is, and the versions come from a web server on this computer.
-
-    Up to 1.123.2, a package had one EXE with the script inside. Everybody who has one of those gets
-    RackStack.zip with the next update, so the first version here is made with the files of 1.123.2.
+    First it installs 1.123.2 the way everybody has it: with the package files from then and the EXE from the
+    release page, which has the script inside. Then it updates to two versions that don't exist yet, made from
+    what's here: RackStack.zip with the real RackStack in it, and the package files in dist/, filled in as a
+    release does it. So a mistake in them shows up here and not at the next release. Two updates, because a
+    package manager can treat files differently once it has seen them. The settings have to get through both.
 
     Install-RackStack.ps1 is different: it always takes the latest release from GitHub, and everybody gets
     that script from the master branch. So this shows that a change in it works with the release that's out.
@@ -79,47 +78,48 @@ if ($With -eq 'Installer') {
     exit 0
 }
 
-# What the release page would have: 1.0.0 is from before RackStack.zip
-git -C $root fetch --quiet --depth 1 origin refs/tags/v1.123.2:refs/tags/v1.123.2
-foreach ($version in '1.0.0', '2.0.0', '3.0.0') {
-    $folder = "$work\files\v$version"
-    $null = New-Item -Path "$work\pack $version", $folder -ItemType Directory -Force
-    # RackStack finds its folder the same way, and its settings are in there
-    Set-Content -LiteralPath "$work\pack $version\RackStack.ps1" -Encoding utf8 -Value @"
-param([string]`$Action, [switch]`$Version)
-if (`$Action) { exit 7 }
-'RackStack v$version in ' + [IO.Path]::GetDirectoryName([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
-"@
-    if ($version -eq '1.0.0') {
-        & "$root\dist\launcher\Build-Launcher.ps1" -Out "$folder\RackStack.exe" -Version '1.0.0.0' -Script "$work\pack $version\RackStack.ps1" | Out-Null
-        continue
-    }
-    & "$root\dist\launcher\Build-Launcher.ps1" -Out "$work\pack $version\RackStack.exe" -Version '2027.1.1.0' | Out-Null
-    Copy-Item "$root\rackstack.config.example.json", "$root\LICENSE" "$work\pack $version"
-    Compress-Archive -Path "$work\pack $version\*" -DestinationPath "$folder\RackStack.zip" -Force
+# The release people have now, and its hash
+$now = '1.123.2'
+$next = '1000.0.0', '1001.0.0'
+git -C $root fetch --quiet --depth 1 origin "refs/tags/v${now}:refs/tags/v$now"
+$hash = @{ $now = [regex]::Match((Get-Content "$root\dist\winget\$now\TheAbider.RackStack.installer.yaml" -Raw), 'InstallerSha256: (\w{64})').Groups[1].Value.ToLower() }
+
+# What the release page would have for the next two. RackStack is the real one, and only its number is made up.
+& "$root\sync-to-monolithic.ps1" | Out-Null
+$script = Get-Content -Path "$root\builds\RackStack v*.ps1" -Raw
+foreach ($version in $next) {
+    $pack = "$work\pack $version"
+    $null = New-Item -Path $pack, "$work\files\v$version" -ItemType Directory -Force
+    & "$root\dist\launcher\Build-Launcher.ps1" -Out "$pack\RackStack.exe" -Version '2027.1.1.0' | Out-Null
+    $script -replace '(\$script:ScriptVersion = ")[\d.]+', "`${1}$version" | Set-Content "$pack\RackStack.ps1" -Encoding utf8BOM
+    Copy-Item "$root\rackstack.config.example.json", "$root\LICENSE" $pack
+    Compress-Archive -Path "$pack\*" -DestinationPath "$work\files\v$version\RackStack.zip"
+    $hash[$version] = (Get-FileHash "$work\files\v$version\RackStack.zip" -Algorithm SHA256).Hash.ToLower()
 }
 $server = Start-Process python -ArgumentList "-m http.server 8123 --bind 127.0.0.1 --directory `"$work\files`"" -PassThru -WindowStyle Hidden
-function Get-PackageHash { param($Version) (Get-ChildItem "$work\files\v$Version" | Get-FileHash -Algorithm SHA256).Hash.ToLower() }
 
+# For each of them: how to install a version or update to it, how to remove it, and where RackStack is
 switch ($With) {
     'Chocolatey' {
-        # Installs and updates, with the same replacements as in ci.yml
         $install = {
             param($Version)
             $package = "$work\package $Version"
             Copy-Item -LiteralPath "$root\dist\chocolatey" -Destination $package -Recurse
-            if ($Version -eq '1.0.0') {
-                foreach ($file in 'rackstack.nuspec', 'tools/chocolateyinstall.ps1', 'tools/chocolateyuninstall.ps1') { git -C $root show "v1.123.2:dist/chocolatey/$file" | Set-Content "$package\$file" }
+            if ($Version -eq $now) {
+                foreach ($file in 'rackstack.nuspec', 'tools/chocolateyinstall.ps1', 'tools/chocolateyuninstall.ps1') { git -C $root show "v${now}:dist/chocolatey/$file" | Set-Content "$package\$file" }
             }
+            # The same replacements as in ci.yml
             (Get-Content "$package\rackstack.nuspec" -Raw) -replace '<version>0\.0\.0</version>', "<version>$Version</version>" | Set-Content "$package\rackstack.nuspec"
-            (Get-Content "$package\tools\chocolateyinstall.ps1" -Raw) -replace '__VERSION__', $Version -replace '__CHECKSUM_SHA256__', (Get-PackageHash $Version) -replace [regex]::Escape($from), $here |
-                Set-Content "$package\tools\chocolateyinstall.ps1"
+            $text = (Get-Content "$package\tools\chocolateyinstall.ps1" -Raw) -replace '__VERSION__', $Version -replace '__CHECKSUM_SHA256__', $hash[$Version]
+            if ($Version -ne $now) { $text = $text.Replace($from, $here) }
+            $text | Set-Content "$package\tools\chocolateyinstall.ps1"
             Push-Location $package
             choco pack rackstack.nuspec --limit-output
             choco upgrade rackstack --source $package --yes --no-progress
             Pop-Location
         }
         $remove = { choco uninstall rackstack --yes }
+        $folder = { "$env:ChocolateyInstall\lib\rackstack\tools" }
     }
     'Scoop' {
         Invoke-RestMethod https://get.scoop.sh -OutFile "$work\scoop.ps1"
@@ -127,13 +127,13 @@ switch ($With) {
         $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
         $install = {
             param($Version)
-            $json = if ($Version -eq '1.0.0') { git -C $root show v1.123.2:dist/scoop/rackstack.json | Out-String } else { Get-Content "$root\dist\scoop\rackstack.json" -Raw }
+            $json = if ($Version -eq $now) { git -C $root show "v${now}:dist/scoop/rackstack.json" | Out-String } else { (Get-Content "$root\dist\scoop\rackstack.json" -Raw).Replace($from, $here) }
             # The same file each time, because Scoop looks there for the new version
-            $json -replace '"version": "0\.0\.0"', "`"version`": `"$Version`"" -replace '/v0\.0\.0/', "/v$Version/" -replace '"0{64}"', "`"$(Get-PackageHash $Version)`"" -replace [regex]::Escape($from), $here |
-                Set-Content "$work\rackstack.json"
-            if ($Version -eq '1.0.0') { scoop install "$work\rackstack.json" } else { scoop update rackstack }
+            $json -replace '"version": "0\.0\.0"', "`"version`": `"$Version`"" -replace '/v0\.0\.0/', "/v$Version/" -replace '"0{64}"', "`"$($hash[$Version])`"" | Set-Content "$work\rackstack.json"
+            if ($Version -eq $now) { scoop install "$work\rackstack.json" } else { scoop update rackstack }
         }
         $remove = { scoop uninstall rackstack }
+        $folder = { scoop prefix rackstack }
     }
     'winget' {
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
@@ -145,50 +145,52 @@ switch ($With) {
         winget settings --enable LocalManifestFiles
         $install = {
             param($Version)
-            $manifest = "$work\manifest $Version"
-            $null = New-Item -Path $manifest -ItemType Directory
-            foreach ($file in Get-ChildItem "$root\dist\winget\$(if ($Version -eq '1.0.0') { '1.123.2' } else { 'template' })" -Filter *.yaml) {
-                (Get-Content $file.FullName -Raw) -replace '(?m)^PackageVersion: .*$', "PackageVersion: $Version" -replace "(?m)^(\s*InstallerUrl: ).*$", "`${1}$here/v$Version/$((Get-ChildItem "$work\files\v$Version").Name)" -replace '(?m)^(\s*InstallerSha256: ).*$', "`${1}$((Get-PackageHash $Version).ToUpper())" |
-                    Set-Content "$manifest\$($file.Name)"
+            $manifest = "$root\dist\winget\$now"
+            if ($Version -ne $now) {
+                $manifest = "$work\manifest $Version"
+                $null = New-Item -Path $manifest -ItemType Directory
+                foreach ($file in Get-ChildItem "$root\dist\winget\template" -Filter *.yaml) {
+                    (Get-Content $file.FullName -Raw).Replace($from, $here) -replace '(?m)^PackageVersion: 0\.0\.0', "PackageVersion: $Version" -replace '/v0\.0\.0/', "/v$Version/" -replace '\b0{64}\b', $hash[$Version].ToUpper() |
+                        Set-Content "$manifest\$($file.Name)"
+                }
             }
             winget validate --manifest $manifest
-            $verb = if ($Version -eq '1.0.0') { 'install' } else { 'upgrade' }
+            $verb = if ($Version -eq $now) { 'install' } else { 'upgrade' }
             winget $verb --manifest $manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
         }
         $remove = { winget uninstall --id TheAbider.RackStack --disable-interactivity }
+        # Either a link to the EXE, and RackStack looks next to that one, or its own folder
+        $folder = { Split-Path (Get-RackStackCommand).Source }
     }
 }
 
+# The name comes from the settings, so this also shows whether RackStack has found them
 function Get-Answer {
     $command = Get-RackStackCommand
-    if (-not $command) { return [pscustomobject]@{ Text = 'RackStack is not on the PATH'; Version = ''; Folder = '' } }
-    $text = (& $command.Source -Version 2>&1 | Out-String).Trim()
-    $null = $text -match '^RackStack v(\S+) in (.+)$'
-    [pscustomobject]@{ Text = "$($command.Source) says: $text"; Version = "$($matches[1])"; Folder = "$($matches[2])" }
+    if (-not $command) { return 'RackStack is not on the PATH' }
+    (& $command.Source -Version 2>&1 | Out-String).Trim()
 }
 
 try {
-    Write-Host "== Install 1.0.0"
-    & $install '1.0.0' | Out-Host
-    $first = Get-Answer
-    Write-Check 'RackStack starts after installing' ($first.Version -eq '1.0.0') $first.Text
-    $null = & (Get-RackStackCommand).Source -Action Something
-    Write-Check 'its exit code comes back' ($LASTEXITCODE -eq 7) "exit code $LASTEXITCODE"
-    if ($first.Folder) {
-        Write-Host "It's in $($first.Folder):"
-        Get-ChildItem -LiteralPath $first.Folder | ForEach-Object { Write-Host "  $($_.Name)" }
-        Set-Content -LiteralPath "$($first.Folder)\rackstack.config.json" -Value '{ "Domain": "mine" }'
-    }
+    Write-Host "== Install $now"
+    & $install $now | Out-Host
+    $said = Get-Answer
+    Write-Check 'RackStack starts after installing' ($said -eq "RackStack v$now") $said
+    $null = & (Get-RackStackCommand).Source -Action NoSuchAction -Silent 2>&1
+    Write-Check 'its exit code comes back' ($LASTEXITCODE -eq 1) "exit code $LASTEXITCODE"
+    Set-Content -LiteralPath "$(& $folder)\rackstack.config.json" -Value '{ "ToolFullName": "Mine" }'
+    Set-Content -LiteralPath "$(& $folder)\acme.rackstack.config.json" -Value '{ "SupportContact": "Ours" }'
+    $said = Get-Answer
+    Write-Check "it uses the settings in $(& $folder)" ($said -eq "Mine v$now") $said
 
-    foreach ($version in '2.0.0', '3.0.0') {
-        $what = if ($version -eq '2.0.0') { 'the update to RackStack.zip' } else { 'the update after that' }
+    foreach ($version in $next) {
+        $what = if ($version -eq $next[0]) { 'the update to RackStack.zip' } else { 'the update after that' }
         Write-Host "== Update to $version"
         & $install $version | Out-Host
-        $next = Get-Answer
-        Write-Check "RackStack starts after $what" ($next.Version -eq $version) $next.Text
-        $settings = if ($next.Folder) { Get-Content -LiteralPath "$($next.Folder)\rackstack.config.json" -Raw -ErrorAction SilentlyContinue }
-        Write-Check "$what keeps the settings" ("$settings" -match 'mine') "in $($next.Folder): $settings"
-        if ($next.Folder) { Write-Host "In $($next.Folder): $((Get-ChildItem -LiteralPath $next.Folder).Name -join ', ')" }
+        $said = Get-Answer
+        Write-Check "RackStack starts after $what" ($said -match "v$version$") $said
+        $files = (Get-ChildItem -LiteralPath (& $folder) -ErrorAction SilentlyContinue).Name -join ', '
+        Write-Check "$what keeps the settings" ($said -like 'Mine *' -and $files -match 'acme\.rackstack\.config\.json') "$said, and in $(& $folder): $files"
     }
 
     Write-Host "== Remove"

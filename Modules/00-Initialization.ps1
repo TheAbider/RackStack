@@ -349,6 +349,28 @@ function Get-RackStackConfigPath {
     if (Test-Path -LiteralPath $legacyPath) { return $legacyPath }
     return $preferredPath
 }
+
+# With winget, the RackStack.exe with everything in one file starts through a link in WinGet\Links, so that's where its
+# settings are. The one from RackStack.zip starts in its own folder, WinGet\Packages\TheAbider.RackStack_<source>. This
+# takes the settings along after the update from one to the other.
+function Move-WinGetSettings {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$Root,
+        # The folder for packages can be somewhere else, and the one for links can't
+        [string[]]$LinkFolder = @((Join-Path $Root '..\..\Links'), "$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:ProgramFiles\WinGet\Links")
+    )
+    if ((Split-Path $Root -Leaf) -notlike 'TheAbider.RackStack_*') { return }
+    foreach ($folder in $LinkFolder) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Filter '*rackstack.config.json' -File -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $Root $file.Name))) {
+                Move-Item -LiteralPath $file.FullName -Destination $Root -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+if ($script:ProgramForm -eq 'TwoFiles') { Move-WinGetSettings -Root $script:ModuleRoot }
+
 $script:DefaultsPath = Get-RackStackConfigPath -Root $script:ModuleRoot
 $script:CompanyDefaultsName = $null             # e.g., "acme" (loaded from acme.rackstack.config.json, or legacy acme.defaults.json)
 $script:CompanyDefaultsPath = $null             # e.g., "C:\...\acme.rackstack.config.json"

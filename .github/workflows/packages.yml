@@ -8,6 +8,7 @@ on:
     paths:
       - 'dist/**'
       - 'Install-RackStack.ps1'
+      - 'Modules/00-Initialization.ps1'   # where RackStack looks for its settings
       - 'Tests/package-check.ps1'
       - '.github/workflows/packages.yml'
   workflow_dispatch:

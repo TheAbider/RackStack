@@ -10253,6 +10253,27 @@ try {
         Remove-Item -LiteralPath $coDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
+    # Behavioral: winget's folder for RackStack gets the settings that are still next to the old link. Always with
+    # -LinkFolder: without it, this would look at the real folders of whoever runs the tests.
+    $wgDir = Join-Path $env:TEMP "rackstack-test-cfgwg-$(Get-Random)"
+    $wgOwn = Join-Path $wgDir 'Packages\TheAbider.RackStack_Source'
+    $wgOther = Join-Path $wgDir 'Packages\Other.Tool_Source'
+    $wgLinks = Join-Path $wgDir 'Links'
+    New-Item -ItemType Directory -Path $wgOwn, $wgOther, $wgLinks -Force | Out-Null
+    try {
+        foreach ($name in 'rackstack.config.json', 'alpha.rackstack.config.json', 'beta.rackstack.config.json', 'settings.json') { Set-Content -LiteralPath (Join-Path $wgLinks $name) -Value 'old' -Encoding UTF8 }
+        Set-Content -LiteralPath (Join-Path $wgOwn 'beta.rackstack.config.json') -Value 'mine' -Encoding UTF8
+        Move-WinGetSettings -Root $wgOther -LinkFolder $wgLinks
+        Write-TestResult "Config: a RackStack that isn't from winget leaves the settings there alone" (@(Get-ChildItem -LiteralPath $wgOther).Count -eq 0 -and @(Get-ChildItem -LiteralPath $wgLinks).Count -eq 4)
+        Move-WinGetSettings -Root $wgOwn -LinkFolder (Join-Path $wgDir 'None'), $wgLinks
+        $moved = (Get-ChildItem -LiteralPath $wgOwn | Sort-Object Name | ForEach-Object { "$($_.Name)=$(Get-Content -LiteralPath $_.FullName)" }) -join ', '
+        Write-TestResult "Config: the one from winget takes them along, and its own stay" ($moved -eq 'alpha.rackstack.config.json=old, beta.rackstack.config.json=mine, rackstack.config.json=old') $moved
+        $left = (Get-ChildItem -LiteralPath $wgLinks | Sort-Object Name).Name -join ', '
+        Write-TestResult "Config: no second copy stays behind, and nothing of other programs is touched" ($left -eq 'beta.rackstack.config.json, settings.json') $left
+    } finally {
+        Remove-Item -LiteralPath $wgDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
     # Structural: labels use the resolved filename, not a hard-coded one
     Write-TestResult "Config: save picker label uses resolved leaf" ($opsContent203 -match '\$targetLabel\s*=\s*Split-Path\s+-Leaf\s+\$script:DefaultsPath')
     Write-TestResult "Config: company save label uses resolved leaf" ($opsContent203 -match '\$targetLabel\s*=\s*Split-Path\s+-Leaf\s+\$script:CompanyDefaultsPath')
