@@ -168,7 +168,8 @@ switch ($With) {
 function Get-Answer {
     $command = Get-RackStackCommand
     if (-not $command) { return 'RackStack is not on the PATH' }
-    (& $command.Source -Version 2>&1 | Out-String).Trim()
+    # 1.123.2 says more than that
+    (& $command.Source -Version 2>&1 | Out-String).Trim() -split '\r?\n' | Select-Object -Last 1
 }
 
 try {
