@@ -160,6 +160,13 @@ function Get-RestartCommand {
 function Assert-Elevation {
     # These two only tell something about RackStack, so anybody may ask
     $onlyTells = $script:CLIVersion -or $script:CLIListActions
+
+    # A plain start with batch_config.json next to the tool sets up the server from that, without the
+    # menus. Not any earlier: batch mode needs functions from modules that load after this one.
+    $batchFile = if ($script:ModuleRoot) { Join-Path $script:ModuleRoot "batch_config.json" }
+    if ($script:NonInteractive -or -not $batchFile -or -not (Test-Path -LiteralPath $batchFile)) { $batchFile = $null }
+    if ($batchFile) { $script:NonInteractive = $true }
+
     if (-not $onlyTells -and -not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")) {
         if ($script:NonInteractive -and $script:CLIOutputFormat -eq 'JSON' -and -not $script:CLIOutputFile) {
             [Console]::Error.WriteLine("ERROR: -OutputFormat JSON needs a console that runs as administrator. The result of a second one can't come back to this one.")
@@ -169,12 +176,6 @@ function Assert-Elevation {
         try {
             # With UAC turned off, Windows doesn't ask and starts it without these rights again, and that one would do the same
             if ($env:RACKSTACK_ASKED) { throw "Windows started RackStack without administrator rights, although it asked for them" }
-            # No way in for a second command through -Config: Get-RestartCommand refuses quotes, and these
-            # characters have no business in there either.
-            if ($script:CLIConfig -and ($script:CLIConfig -match '["`;&|]')) {
-                Write-OutputColor "  Refusing to elevate: -Config value contains disallowed characters." -color "Error"
-                throw "Invalid -Config value (contains quote/semicolon/backtick/ampersand/pipe)"
-            }
             $cliArgs = @()
             if ($script:CLIAction)  { $cliArgs += @('-Action', $script:CLIAction) }
             if ('Tier' -in $script:CLIGiven) { $cliArgs += @('-Tier', $script:CLIProfile) }
@@ -183,8 +184,9 @@ function Assert-Elevation {
             if ($script:CLIQuiet)   { $cliArgs += '-Quiet' }
             if ($script:CLIStream)  { $cliArgs += '-Stream' }
             if ('OutputFormat' -in $script:CLIGiven) { $cliArgs += @('-OutputFormat', $script:CLIOutputFormat) }
-            # The new one starts in another folder
-            if ($script:CLIOutputFile) { $cliArgs += @('-OutputFile', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($script:CLIOutputFile)) }
+            if ($script:CLIOutputFile) { $cliArgs += @('-OutputFile', $script:CLIOutputFile) }
+            # Windows starts the new one in another folder, and the paths in these two can be relative to this one
+            if ($script:CLIConfig -or $script:CLIOutputFile) { $cliArgs += @('-StartIn', (Get-Location -PSProvider FileSystem).ProviderPath) }
 
             # The EXE doesn't ask by itself. Antivirus programs don't trust one that does and then runs a script.
             Write-OutputColor "  RackStack needs administrator rights. Windows asks you for them now." -color "Info"
@@ -199,6 +201,8 @@ function Assert-Elevation {
             Write-OutputColor "  Right-click RackStack and choose 'Run as administrator', or sign in as an administrator." -color "Warning"
             if (-not $script:NonInteractive) { Read-Host "  Press Enter to exit" }
         }
+        # The new one has its own copy. In a window that stays open, the next start has to ask again.
+        finally { $env:RACKSTACK_ASKED = $null }
         exit $exitCode
     }
     else {
@@ -206,12 +210,6 @@ function Assert-Elevation {
             # Size and maximize console window before any output
             Initialize-ConsoleWindow
         }
-
-        # A plain start with batch_config.json next to the tool sets up the server from that, without the
-        # menus. Not any earlier: batch mode needs functions from modules that load after this one.
-        $batchFile = if ($script:ModuleRoot) { Join-Path $script:ModuleRoot "batch_config.json" }
-        if ($script:NonInteractive -or -not $batchFile -or -not (Test-Path -LiteralPath $batchFile)) { $batchFile = $null }
-        if ($batchFile) { $script:NonInteractive = $true }
 
         if (-not $script:NonInteractive) {
             # The menus are for people
@@ -225,7 +223,9 @@ function Assert-Elevation {
         if ($script:CLIOutputFormat -eq 'JSON' -or $script:CLIOutputFile) {
             # Nobody's screen to clear
             function Clear-Host { }
-            & { $said; Start-Tool -BatchFile $batchFile } 3>&1 6>&1 | Write-CLIOutput
+            try { & { $said; Start-Tool -BatchFile $batchFile } 3>&1 6>&1 | Write-CLIOutput }
+            # An action that ends with "exit" never gets to the end of Write-CLIOutput
+            finally { if ($script:CLIFile) { $script:CLIFile.Dispose() } }
         }
         else {
             $said | Write-CLIOutput
@@ -240,13 +240,14 @@ function Assert-Elevation {
 function Write-CLIOutput {
     begin {
         $json = $script:CLIOutputFormat -eq 'JSON'
-        $file = $null
+        # Assert-Elevation closes it
+        $script:CLIFile = $null
         if ($script:CLIOutputFile) {
             try {
                 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($script:CLIOutputFile)
                 # Text gets a BOM, because Windows PowerShell and Notepad guess wrong without one. JSON must not have one.
-                $file = New-Object System.IO.StreamWriter($path, $false, (New-Object System.Text.UTF8Encoding(-not $json)))
-                $file.AutoFlush = $true
+                $script:CLIFile = New-Object System.IO.StreamWriter($path, $false, (New-Object System.Text.UTF8Encoding(-not $json)))
+                $script:CLIFile.AutoFlush = $true
             }
             catch {
                 # Before anything is done, because whoever asked for a file wouldn't get the result
@@ -279,7 +280,7 @@ function Write-CLIOutput {
                 # Nothing but ASCII, so it doesn't matter which code page the reader expects
                 $line = [regex]::Replace($_, '[^\x00-\x7F]', { '\u{0:x4}' -f [int][char]$args[0].Value })
                 $line
-                if ($file) { $file.WriteLine($line) }
+                if ($script:CLIFile) { $script:CLIFile.WriteLine($line) }
             }
             return
         }
@@ -295,10 +296,7 @@ function Write-CLIOutput {
             [Console]::ResetColor()
             if ($newLine) { [Console]::WriteLine() }
         }
-        if ($file) { if ($newLine) { $file.WriteLine($text) } else { $file.Write($text) } }
-    }
-    end {
-        if ($file) { $file.Dispose() }
+        if ($script:CLIFile) { if ($newLine) { $script:CLIFile.WriteLine($text) } else { $script:CLIFile.Write($text) } }
     }
 }
 
@@ -554,50 +552,51 @@ function Start-Tool {
     }
     # Start transcript logging
     $transcriptStarted = Start-ScriptTranscript
-    if ($transcriptStarted -and $script:TranscriptPath) {
-        Write-OutputColor "Transcript logging to: $($script:TranscriptPath)" -color "Debug"
-    }
+    try {
+        if ($transcriptStarted -and $script:TranscriptPath) {
+            Write-OutputColor "Transcript logging to: $($script:TranscriptPath)" -color "Debug"
+        }
 
-    # Clean up old transcripts (older than 30 days)
-    Remove-OldTranscripts -DaysToKeep 30
+        # Clean up old transcripts (older than 30 days)
+        Remove-OldTranscripts -DaysToKeep 30
 
-    Write-OutputColor "  Script is running with elevated privileges." -color "Success"
-    if ($script:ProgramForm -in 'OneFile', 'TwoFiles') { Repair-ProgramPermission -Path $script:ScriptPath }
+        Write-OutputColor "  Script is running with elevated privileges." -color "Success"
+        if ($script:ProgramForm -in 'OneFile', 'TwoFiles') { Repair-ProgramPermission -Path $script:ScriptPath }
 
-    # Only for the menus: an action has its settings already, somebody else's saved session is none of its
-    # business, and an update would start RackStack again without it.
-    if (-not $script:NonInteractive) {
-        # Check for session to restore (v2.8.0)
-        $null = Restore-SessionState
+        # Only for the menus: an action has its settings already, somebody else's saved session is none of its
+        # business, and an update would start RackStack again without it.
+        if (-not $script:NonInteractive) {
+            # Check for session to restore (v2.8.0)
+            $null = Restore-SessionState
 
-        # Load environment defaults and custom licenses from rackstack.config.json
-        Import-Defaults
+            # Load environment defaults and custom licenses from rackstack.config.json
+            Import-Defaults
 
-        # Silent update check (non-blocking, 5s timeout)
-        Test-StartupUpdateCheck
+            # Silent update check (non-blocking, 5s timeout)
+            Test-StartupUpdateCheck
 
-        # Auto-update: if enabled and update available, install without prompting
-        if ($script:AutoUpdate -and $script:UpdateAvailable -and $script:LatestRelease) {
-            Write-OutputColor "  Auto-update enabled. Installing v$($script:LatestVersion)..." -color "Info"
-            try {
-                Install-ScriptUpdate -Release $script:LatestRelease -Auto
-            }
-            catch {
-                Write-OutputColor "  Auto-update failed: $($_.Exception.Message)" -color "Warning"
+            # Auto-update: if enabled and update available, install without prompting
+            if ($script:AutoUpdate -and $script:UpdateAvailable -and $script:LatestRelease) {
+                Write-OutputColor "  Auto-update enabled. Installing v$($script:LatestVersion)..." -color "Info"
+                try {
+                    Install-ScriptUpdate -Release $script:LatestRelease -Auto
+                }
+                catch {
+                    Write-OutputColor "  Auto-update failed: $($_.Exception.Message)" -color "Warning"
+                }
             }
         }
-    }
 
-    # CLI headless mode: dispatch action instead of interactive menu
-    if ($script:HeadlessMode) {
-        Invoke-CLIAction
+        # CLI headless mode: dispatch action instead of interactive menu
+        if ($script:HeadlessMode) {
+            Invoke-CLIAction
+        }
+        else {
+            Start-Show-Mainmenu
+        }
     }
-    else {
-        Start-Show-Mainmenu
-    }
-
-    # Stop transcript when done
-    Stop-ScriptTranscript
+    # Every "exit" comes by here too. In a window that stays open, everything after it would be written down as well.
+    finally { Stop-ScriptTranscript }
 }
 
 # Append an entry to the rolling CLI action history log. Keeps the last 50 entries.
@@ -1190,7 +1189,7 @@ function Invoke-CLIAction {
             }
             $installLoc = Split-Path $installedExe
             try {
-                if (-not (Restore-ProgramFile -Folder $installLoc)) {
+                if (-not (Invoke-WithUpdateLock { Restore-ProgramFile -Folder $installLoc })) {
                     Write-OutputColor "  There's no older version in $installLoc. An update leaves one there." -color "Error"
                     exit 1
                 }

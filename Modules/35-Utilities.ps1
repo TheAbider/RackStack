@@ -396,29 +396,61 @@ function Remove-ProgramFile {
     catch { Rename-Item -LiteralPath $Path -NewName "$(Split-Path $Path -Leaf).$([guid]::NewGuid().ToString('N').Substring(0, 8)).pending-delete" -Force -ErrorAction Stop }
 }
 
+# Runs something that changes RackStack's own files, alone. Two updates at once would rename each other's files, and then
+# nobody knows any more which one is the old version. Install-RackStack.ps1 has the same lock.
+function Invoke-WithUpdateLock {
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$ScriptBlock,
+        # Only the tests pass this one
+        [string]$LockName = 'Global\TheAbider.RackStack.Installer'
+    )
+
+    $lock = $null
+    $mine = $false
+    try {
+        try {
+            $lock = New-Object System.Threading.Mutex($false, $LockName)
+            $mine = $lock.WaitOne(2000)
+        }
+        # Whoever had it has ended without giving it back
+        catch [System.Threading.AbandonedMutexException] { $mine = $true }
+        # Not even an administrator gets the one that a task has as SYSTEM
+        catch { $mine = $false }
+        if (-not $mine) { throw 'another update or the installer is at work right now' }
+        & $ScriptBlock
+    }
+    finally {
+        if ($mine) { $lock.ReleaseMutex() }
+        if ($lock) { $lock.Dispose() }
+    }
+}
+
 # Puts new files in the place of old ones: @{ 'C:\Tools\RackStack.exe' = <the new file> }. Windows lets a program that's
 # running be renamed, but not replaced. So the old file becomes RackStack.exe.old, and that's also the way back. If
 # anything goes wrong, the old files are back in their place, and the error goes on to the caller.
 function Update-ProgramFile {
     param([Parameter(Mandatory = $true)][hashtable]$Files)
 
-    # Only the ones that differ: the RackStack.exe of RackStack.zip is the same in every release
-    $hashes = @{}
-    foreach ($file in $Files.Keys) {
+    # Only the ones that differ: the RackStack.exe of RackStack.zip is the same in every release. It comes last: if the
+    # power goes off in between, the old EXE is still there, and one that has the script inside needs no other file.
+    $hashes = [ordered]@{}
+    foreach ($file in $Files.Keys | Sort-Object { $_ -like '*.exe' }) {
         $hash = (Get-FileHash -LiteralPath $Files[$file] -Algorithm SHA256 -ErrorAction Stop).Hash
         if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { $hashes[$file] = $hash }
     }
     if ($hashes.Count -eq 0) { return }
-    # The way back is one step long, so nothing may be left of the update before this one
-    foreach ($file in $Files.Keys) { Remove-ProgramFile -Path "$file.old" }
 
     $changed = @()
     try {
+        # The slow part comes first, under another name, so there's never half a file where a whole one belongs. Not
+        # moved: a file takes its permissions along, and in the folder it comes from, only administrators have any.
+        foreach ($file in $hashes.Keys) { Copy-Item -LiteralPath $Files[$file] -Destination "$file.new" -Force -ErrorAction Stop }
+        # The way back is one step long, so nothing may be left of the update before this one
+        foreach ($file in $Files.Keys) { Remove-ProgramFile -Path "$file.old" }
         foreach ($file in $hashes.Keys) {
             if (Test-Path -LiteralPath $file) { Rename-Item -LiteralPath $file -NewName "$(Split-Path $file -Leaf).old" -Force -ErrorAction Stop }
             $changed += $file
-            # Not moved: a file takes its permissions along, and in the folder it comes from, only administrators have any
-            Copy-Item -LiteralPath $Files[$file] -Destination $file -Force -ErrorAction Stop
+            Rename-Item -LiteralPath "$file.new" -NewName (Split-Path $file -Leaf) -Force -ErrorAction Stop
             if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hashes[$file]) { throw "$file isn't the new file" }
         }
     }
@@ -431,6 +463,7 @@ function Update-ProgramFile {
             }
             catch { Write-OutputColor "  The old version is still there as $file.old. Take the .old away to use it again." -color "Warning" }
         }
+        foreach ($file in $hashes.Keys) { Remove-Item -LiteralPath "$file.new" -Force -ErrorAction SilentlyContinue }
         throw $why
     }
 }
@@ -495,11 +528,13 @@ function Set-InstalledVersion {
 function Update-InstalledProgram {
     param([Parameter(Mandatory = $true)][object]$Release)
 
-    $files = Get-ReleasePackage -Release $Release -Exe (Get-InstalledExePath)
-    if (-not $files) { return $false }
-    Update-ProgramFile -Files $files
-    Set-InstalledVersion
-    return $true
+    Invoke-WithUpdateLock {
+        $files = Get-ReleasePackage -Release $Release -Exe (Get-InstalledExePath)
+        if (-not $files) { return $false }
+        Update-ProgramFile -Files $files
+        Set-InstalledVersion
+        return $true
+    }
 }
 
 # The menus' update: downloads the new version, puts it in the place of this one, and starts it
@@ -515,20 +550,22 @@ function Install-ScriptUpdate {
     $version = $Release.tag_name -replace '^v'
     try {
         $installed = Get-InstalledExePath
-        if ($installed -and $script:ScriptPath -eq $installed) {
-            if (-not (Update-InstalledProgram -Release $Release)) { return }
-        }
+        $done = if ($installed -and $script:ScriptPath -eq $installed) { Update-InstalledProgram -Release $Release }
         else {
-            $name = switch ($script:ProgramForm) { 'OneFile' { 'RackStack.exe' } 'Script' { "RackStack v$version.ps1" } }
-            if ($script:ProgramForm -eq 'TwoFiles') { $files = Get-ReleasePackage -Release $Release -Exe $script:ScriptPath }
-            elseif ($name) {
-                $new = Get-ReleaseFile -Release $Release -Name $name
-                $files = if ($new) { @{ $script:ScriptPath = $new } }
+            Invoke-WithUpdateLock {
+                $name = switch ($script:ProgramForm) { 'OneFile' { 'RackStack.exe' } 'Script' { "RackStack v$version.ps1" } }
+                if ($script:ProgramForm -eq 'TwoFiles') { $files = Get-ReleasePackage -Release $Release -Exe $script:ScriptPath }
+                elseif ($name) {
+                    $new = Get-ReleaseFile -Release $Release -Name $name
+                    $files = if ($new) { @{ $script:ScriptPath = $new } }
+                }
+                else { throw 'this copy runs from its separate modules. Get the new ones with "git pull", or download a release' }
+                if (-not $files) { return $false }
+                Update-ProgramFile -Files $files
+                return $true
             }
-            else { throw 'this copy runs from its separate modules. Get the new ones with "git pull", or download a release' }
-            if (-not $files) { return }
-            Update-ProgramFile -Files $files
         }
+        if (-not $done) { return }
     }
     catch {
         Write-OutputColor "  Not updated: $($_.Exception.Message)" -color "Error"

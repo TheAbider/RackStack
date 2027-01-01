@@ -80,11 +80,11 @@ if ($With -eq 'Installer') {
 
 # The release people have now, and its hash
 $now = '1.123.2'
-$next = '1000.0.0', '1001.0.0'
+$next = '1000.0.0', '1001.0.0', '1002.0.0'
 git -C $root fetch --quiet --depth 1 origin "refs/tags/v${now}:refs/tags/v$now"
 $hash = @{ $now = [regex]::Match((Get-Content "$root\dist\winget\$now\TheAbider.RackStack.installer.yaml" -Raw), 'InstallerSha256: (\w{64})').Groups[1].Value.ToLower() }
 
-# What the release page would have for the next two. RackStack is the real one, and only its number is made up.
+# What the release page would have for the next three. RackStack is the real one, and only its number is made up.
 & "$root\sync-to-monolithic.ps1" | Out-Null
 $script = Get-Content -Path "$root\builds\RackStack v*.ps1" -Raw
 foreach ($version in $next) {
@@ -144,11 +144,11 @@ switch ($With) {
         winget --version
         winget settings --enable LocalManifestFiles
         $install = {
-            param($Version)
+            param($Version, [string[]]$More)
             $manifest = "$root\dist\winget\$now"
             if ($Version -ne $now) {
                 $manifest = "$work\manifest $Version"
-                $null = New-Item -Path $manifest -ItemType Directory
+                $null = New-Item -Path $manifest -ItemType Directory -Force
                 foreach ($file in Get-ChildItem "$root\dist\winget\template" -Filter *.yaml) {
                     (Get-Content $file.FullName -Raw).Replace($from, $here) -replace '(?m)^PackageVersion: 0\.0\.0', "PackageVersion: $Version" -replace '/v0\.0\.0/', "/v$Version/" -replace '\b0{64}\b', $hash[$Version].ToUpper() |
                         Set-Content "$manifest\$($file.Name)"
@@ -156,7 +156,7 @@ switch ($With) {
             }
             winget validate --manifest $manifest
             $verb = if ($Version -eq $now) { 'install' } else { 'upgrade' }
-            winget $verb --manifest $manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
+            winget $verb --manifest $manifest --accept-package-agreements --accept-source-agreements --disable-interactivity @More
         }
         $remove = { winget uninstall --id TheAbider.RackStack --disable-interactivity }
         # Either a link to the EXE, and RackStack looks next to that one, or its own folder
@@ -184,7 +184,7 @@ try {
     $said = Get-Answer
     Write-Check "it uses the settings in $(& $folder)" ($said -eq "Mine v$now") $said
 
-    foreach ($version in $next) {
+    foreach ($version in $next[0..1]) {
         $what = if ($version -eq $next[0]) { 'the update to RackStack.zip' } else { 'the update after that' }
         Write-Host "== Update to $version"
         & $install $version | Out-Host
@@ -193,6 +193,22 @@ try {
         $files = (Get-ChildItem -LiteralPath (& $folder) -ErrorAction SilentlyContinue).Name -join ', '
         Write-Check "$what keeps the settings" ($said -like 'Mine *' -and $files -match 'acme\.rackstack\.config\.json') "$said, and in $(& $folder): $files"
     }
+
+    Write-Host "== RackStack updates itself, and then comes $($next[2])"
+    $mine = & $folder
+    Rename-Item -LiteralPath "$mine\RackStack.ps1" -NewName 'RackStack.ps1.old'
+    (Get-Content -LiteralPath "$mine\RackStack.ps1.old" -Raw).Replace($next[1], '1001.5.0') | Set-Content -LiteralPath "$mine\RackStack.ps1" -Encoding utf8BOM
+    $said = Get-Answer
+    Write-Check 'RackStack starts after it has updated itself' ($said -eq 'Mine v1001.5.0') $said
+    & $install $next[2] | Out-Host
+    if ($With -eq 'winget') {
+        $said = Get-Answer
+        Write-Check 'winget leaves files alone that it did not install' ($said -eq 'Mine v1001.5.0') $said
+        & $install $next[2] '--force' | Out-Host
+    }
+    $said = Get-Answer
+    $files = (Get-ChildItem -LiteralPath (& $folder) -ErrorAction SilentlyContinue).Name -join ', '
+    Write-Check 'the next update works all the same, and keeps the settings' ($said -eq "Mine v$($next[2])" -and $files -match 'acme\.rackstack\.config\.json') "$said, and in $(& $folder): $files"
 
     Write-Host "== Remove"
     & $remove | Out-Host

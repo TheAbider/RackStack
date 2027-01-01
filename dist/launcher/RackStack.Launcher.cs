@@ -20,6 +20,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using Microsoft.PowerShell;
 
@@ -57,9 +59,10 @@ namespace RackStack
                 Console.Error.WriteLine("This program needs the file " + ScriptName + " in the same folder. Both are in RackStack.zip.");
                 Console.Error.WriteLine("If you opened it right from the zip file, unpack that first.");
                 Console.Error.WriteLine("https://github.com/TheAbider/RackStack/releases/latest");
-                if (args.Length == 0)
+                if (args.Length == 0 && Environment.UserInteractive && !Console.IsInputRedirected)
                 {
-                    // Probably a double-click, and the window would be gone before anybody can read it
+                    // Probably a double-click, and the window would be gone before anybody can read it. In a task,
+                    // nobody would press Enter.
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Press Enter to close this window.");
                     Console.ReadLine();
@@ -77,10 +80,10 @@ namespace RackStack
                 "-ExecutionPolicy", "Bypass",
                 "-Command", "& {" + Environment.NewLine + script + Environment.NewLine + "}"
             };
-            foreach (string a in args) psArgs.Add(QuoteForCommand(a));
 
             try
             {
+                foreach (string a in args) psArgs.Add(QuoteForCommand(a));
                 return Start(psArgs.ToArray());
             }
             catch (FileNotFoundException ex)
@@ -91,8 +94,8 @@ namespace RackStack
             }
         }
 
-        // On its own, because Windows looks for PowerShell when this method starts.
-        // In Main, that would be too early to catch the error.
+        // This one and QuoteForCommand stand on their own, because Windows looks for
+        // PowerShell when they start. In Main, that would be too early to catch the error.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int Start(string[] psArgs)
         {
@@ -108,15 +111,16 @@ namespace RackStack
             }
         }
 
-        // Parameter names (-Action, -Silent) have to stay bare so PowerShell
-        // recognizes them. Everything else goes into single quotes, so spaces and
-        // special characters survive.
+        // The name of a parameter (-Silent, or the front part of -Config:x) has to stay bare, or PowerShell takes
+        // it for a value. Everything else goes into single quotes, and the ones inside are doubled. PowerShell
+        // does that itself, because it knows all five: the curly ones, U+2018 to U+201B, end a text just like '.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static string QuoteForCommand(string a)
         {
-            bool looksLikeParameter = a.Length > 1 && a[0] == '-'
-                && a.IndexOfAny(new[] { ' ', '\t', '\'', '"', '`', '$', ';', '&', '|', '(', ')', '{', '}' }) < 0;
-            if (looksLikeParameter) return a;
-            return "'" + a.Replace("'", "''") + "'";
+            string name = Regex.Match(a, @"^-(\?\z|[A-Za-z]+(:|\z))").Value;
+            string value = a.Substring(name.Length);
+            if (name != "" && value == "") return name;
+            return name + "'" + CodeGeneration.EscapeSingleQuotedStringContent(value) + "'";
         }
     }
 }

@@ -245,23 +245,26 @@ function Remove-ProgramFile {
 function Update-ProgramFile {
     param([Parameter(Mandatory = $true)][hashtable]$Files)
 
-    # Only the ones that differ: the RackStack.exe of RackStack.zip is the same in every release
-    $hashes = @{}
-    foreach ($file in $Files.Keys) {
+    # Only the ones that differ: the RackStack.exe of RackStack.zip is the same in every release. It comes last: if the
+    # power goes off in between, the old EXE is still there, and one that has the script inside needs no other file.
+    $hashes = [ordered]@{}
+    foreach ($file in $Files.Keys | Sort-Object { $_ -like '*.exe' }) {
         $hash = (Get-FileHash -LiteralPath $Files[$file] -Algorithm SHA256 -ErrorAction Stop).Hash
         if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { $hashes[$file] = $hash }
     }
     if ($hashes.Count -eq 0) { return }
-    # The way back is one step long, so nothing may be left of the update before this one
-    foreach ($file in $Files.Keys) { Remove-ProgramFile -Path "$file.old" }
 
     $changed = @()
     try {
+        # The slow part comes first, under another name, so there's never half a file where a whole one belongs. Not
+        # moved: a file takes its permissions along, and in the folder it comes from, only administrators have any.
+        foreach ($file in $hashes.Keys) { Copy-Item -LiteralPath $Files[$file] -Destination "$file.new" -Force -ErrorAction Stop }
+        # The way back is one step long, so nothing may be left of the update before this one
+        foreach ($file in $Files.Keys) { Remove-ProgramFile -Path "$file.old" }
         foreach ($file in $hashes.Keys) {
             if (Test-Path -LiteralPath $file) { Rename-Item -LiteralPath $file -NewName "$(Split-Path $file -Leaf).old" -Force -ErrorAction Stop }
             $changed += $file
-            # Not moved: a file takes its permissions along, and in the folder it comes from, only administrators have any
-            Copy-Item -LiteralPath $Files[$file] -Destination $file -Force -ErrorAction Stop
+            Rename-Item -LiteralPath "$file.new" -NewName (Split-Path $file -Leaf) -Force -ErrorAction Stop
             if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hashes[$file]) { throw "$file isn't the new file" }
         }
     }
@@ -274,6 +277,7 @@ function Update-ProgramFile {
             }
             catch { Write-OutputColor "  The old version is still there as $file.old. Take the .old away to use it again." -color "Warning" }
         }
+        foreach ($file in $hashes.Keys) { Remove-Item -LiteralPath "$file.new" -Force -ErrorAction SilentlyContinue }
         throw $why
     }
 }
@@ -669,6 +673,9 @@ if ($NoRun) {
     Write-Host ""
     Stop-Installer 0; return
 }
+
+# The files are in place, and RackStack can run for hours. Nobody has to wait for that.
+if ($installerMutexAcquired) { $installerMutex.ReleaseMutex() }
 
 # Run with CLI parameters
 Write-Host ""

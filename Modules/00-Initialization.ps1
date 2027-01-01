@@ -271,6 +271,11 @@ $script:CLIQuiet    = if ($Quiet -or $OutputFormat -eq 'JSON') { $true } else { 
 $script:CLIStream   = if ($Stream) { [bool]$Stream } else { $false }
 # Which parameters are on the command line: Tier and OutputFormat always have a value
 $script:CLIGiven = @($PSBoundParameters.Keys)
+# Paths in -Config and -OutputFile can be relative to this folder. What comes from .NET goes by the second one.
+if ($StartIn) {
+    Set-Location -LiteralPath $StartIn
+    [Environment]::CurrentDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+}
 # No menus after an action or one of the flags, so maybe nobody's there to answer a question
 if ($Action -or $Version -or $ListActions) { $script:NonInteractive = $true }
 
@@ -357,12 +362,16 @@ function Move-WinGetSettings {
     param(
         [Parameter(Mandatory=$true)]
         [string]$Root,
-        # The folder for packages can be somewhere else, and the one for links can't
-        [string[]]$LinkFolder = @((Join-Path $Root '..\..\Links'), "$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:ProgramFiles\WinGet\Links")
+        # A package for everybody is in this list of Windows. It must not take settings from a folder where the programs
+        # of a single user can put some: RackStack runs as administrator.
+        [string[]]$LinkFolder = @(
+            if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(Split-Path $Root -Leaf)") { "$env:ProgramFiles\WinGet\Links" }
+            else { (Join-Path $Root '..\..\Links'), "$env:LOCALAPPDATA\Microsoft\WinGet\Links" }
+        )
     )
     if ((Split-Path $Root -Leaf) -notlike 'TheAbider.RackStack_*') { return }
     foreach ($folder in $LinkFolder) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Filter '*rackstack.config.json' -File -ErrorAction SilentlyContinue)) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(.+\.)?(rackstack\.config|defaults)\.json$' })) {
             if (-not (Test-Path -LiteralPath (Join-Path $Root $file.Name))) {
                 Move-Item -LiteralPath $file.FullName -Destination $Root -ErrorAction SilentlyContinue
             }

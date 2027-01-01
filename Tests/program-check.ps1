@@ -62,6 +62,15 @@ foreach ($form in 'one file', 'zip') {
     Write-Check "$form`: an action that doesn't exist ends with exit code 1" ($said.Code -eq 1) $said.Told
 }
 
+# The script in a window that stays open, or in somebody's own script: nothing of it goes on afterwards
+$twice = @"
+foreach (`$i in 1, 2) { `$null = & '$work\zip\RackStack.ps1' -Action Uptime -Silent -OutputFile '$work\out.txt'; "exit code `$LASTEXITCODE" }
+try { `$null = Stop-Transcript; 'the transcript goes on' } catch { 'no transcript' }
+try { [System.IO.File]::Open('$work\out.txt', 'Open', 'ReadWrite', 'None').Dispose(); 'the file is closed' } catch { 'the file is open' }
+"@
+$said = @(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($twice)))) -join ', '
+Write-Check 'RackStack.ps1: twice in the same window, and nothing of it stays behind' ($said -eq 'exit code 0, exit code 0, no transcript, the file is closed') $said
+
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 exit 0

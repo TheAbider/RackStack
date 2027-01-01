@@ -10261,15 +10261,25 @@ try {
     $wgLinks = Join-Path $wgDir 'Links'
     New-Item -ItemType Directory -Path $wgOwn, $wgOther, $wgLinks -Force | Out-Null
     try {
-        foreach ($name in 'rackstack.config.json', 'alpha.rackstack.config.json', 'beta.rackstack.config.json', 'settings.json') { Set-Content -LiteralPath (Join-Path $wgLinks $name) -Value 'old' -Encoding UTF8 }
+        foreach ($name in 'rackstack.config.json', 'alpha.rackstack.config.json', 'beta.rackstack.config.json', 'defaults.json', 'gamma.defaults.json', 'settings.json', 'mydefaults.json') { Set-Content -LiteralPath (Join-Path $wgLinks $name) -Value 'old' -Encoding UTF8 }
         Set-Content -LiteralPath (Join-Path $wgOwn 'beta.rackstack.config.json') -Value 'mine' -Encoding UTF8
         Move-WinGetSettings -Root $wgOther -LinkFolder $wgLinks
-        Write-TestResult "Config: a RackStack that isn't from winget leaves the settings there alone" (@(Get-ChildItem -LiteralPath $wgOther).Count -eq 0 -and @(Get-ChildItem -LiteralPath $wgLinks).Count -eq 4)
+        Write-TestResult "Config: a RackStack that isn't from winget leaves the settings there alone" (@(Get-ChildItem -LiteralPath $wgOther).Count -eq 0 -and @(Get-ChildItem -LiteralPath $wgLinks).Count -eq 7)
         Move-WinGetSettings -Root $wgOwn -LinkFolder (Join-Path $wgDir 'None'), $wgLinks
         $moved = (Get-ChildItem -LiteralPath $wgOwn | Sort-Object Name | ForEach-Object { "$($_.Name)=$(Get-Content -LiteralPath $_.FullName)" }) -join ', '
-        Write-TestResult "Config: the one from winget takes them along, and its own stay" ($moved -eq 'alpha.rackstack.config.json=old, beta.rackstack.config.json=mine, rackstack.config.json=old') $moved
+        Write-TestResult "Config: the one from winget takes them along, and its own stay" ($moved -eq 'alpha.rackstack.config.json=old, beta.rackstack.config.json=mine, defaults.json=old, gamma.defaults.json=old, rackstack.config.json=old') $moved
         $left = (Get-ChildItem -LiteralPath $wgLinks | Sort-Object Name).Name -join ', '
-        Write-TestResult "Config: no second copy stays behind, and nothing of other programs is touched" ($left -eq 'beta.rackstack.config.json, settings.json') $left
+        Write-TestResult "Config: no second copy stays behind, and nothing of other programs is touched" ($left -eq 'beta.rackstack.config.json, mydefaults.json, settings.json') $left
+        # Where it looks when nobody says where
+        $wgDefault = ((Get-Command Move-WinGetSettings).ScriptBlock.Ast.Body.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'LinkFolder' }).DefaultValue.Extent.Text
+        $wgFolders = foreach ($wgForAll in $true, $false) {
+            & {
+                function Test-Path { $wgForAll -and "$args" -match 'HKLM:\\.+\\Uninstall\\TheAbider\.RackStack_Source$' }
+                $Root = 'C:\Packages\TheAbider.RackStack_Source'
+                (& ([scriptblock]::Create($wgDefault))) -join '; '
+            }
+        }
+        Write-TestResult "Config: a package for everybody takes no settings from a folder that a single user can write to" ($wgFolders[0] -eq "$env:ProgramFiles\WinGet\Links" -and $wgFolders[1] -eq "$('C:\Packages\TheAbider.RackStack_Source')\..\..\Links; $env:LOCALAPPDATA\Microsoft\WinGet\Links") ($wgFolders -join ' / ')
     } finally {
         Remove-Item -LiteralPath $wgDir -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -10364,17 +10374,60 @@ try {
 
     Set-Files204 @{ 'new\RackStack.exe' = 'EXE 4'; 'new\RackStack.ps1' = 'script 4' }
     & {
-        # Virus scanners do this: the copy works, and then the file is gone
-        function Copy-Item { param($LiteralPath, $Destination, [switch]$Force) if ($Destination -notlike "*$($script:bad204)") { Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force } }
-        foreach ($script:bad204 in 'RackStack.exe', 'RackStack.ps1') {
-            $failed = try { Update-ProgramFile -Files $files204; 'no error' } catch { 'error' }
-            Write-TestResult "Update: if $($script:bad204) doesn't arrive, everything is as before" ($failed -eq 'error' -and (Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 2') "$failed, $(Get-Files204 app)"
+        # Virus scanners do this: the copy works, or the new name, and then the file is gone
+        function Copy-Item { param($LiteralPath, $Destination) Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force; if ($script:when204 -eq 'copied' -and $Destination -like "*\$($script:bad204).new") { Remove-Item -LiteralPath $Destination } }
+        function Rename-Item { param($LiteralPath, $NewName) Microsoft.PowerShell.Management\Rename-Item -LiteralPath $LiteralPath -NewName $NewName -Force -ErrorAction Stop; if ($script:when204 -eq 'in place' -and $LiteralPath -like "*\$($script:bad204).new") { Remove-Item -LiteralPath "$work204\app\$NewName" } }
+        foreach ($script:when204 in 'copied', 'in place') {
+            foreach ($script:bad204 in 'RackStack.exe', 'RackStack.ps1') {
+                $failed = try { Update-ProgramFile -Files $files204; 'no error' } catch { 'error' }
+                Write-TestResult "Update: if $($script:bad204) is gone once it's $($script:when204), everything is as before" ($failed -eq 'error' -and (Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 2') "$failed, $(Get-Files204 app)"
+            }
         }
     }
     Remove-Item -LiteralPath "$work204\new\RackStack.ps1"
     Set-Files204 @{ 'app\RackStack.ps1.old' = 'script 1' }
     $failed204 = try { Update-ProgramFile -Files $files204; 'no error' } catch { 'error' }
     Write-TestResult "Update: if the download is missing a file, nothing is touched, not even the way back" ($failed204 -eq 'error' -and (Get-Files204 app) -eq 'rackstack.config.json=mine; RackStack.exe=EXE 2; RackStack.ps1=script 2; RackStack.ps1.old=script 1') "$failed204, $(Get-Files204 app)"
+
+    # The power can go off at any time, so this is how the folder looks before each change
+    Clear-Files204 app
+    Set-Files204 @{ 'new\RackStack.exe' = 'EXE 2'; 'new\RackStack.ps1' = 'script 2'; 'app\RackStack.exe' = 'EXE 1 and script 1'; 'app\RackStack.exe.old' = 'EXE 0' }
+    & {
+        $script:seen204 = @()
+        foreach ($name in 'Copy-Item', 'Rename-Item', 'Remove-Item') { Set-Item -Path "function:$name" -Value { $script:seen204 += Get-Files204 app; & "Microsoft.PowerShell.Management\$($MyInvocation.MyCommand.Name)" @args } }
+        Update-ProgramFile -Files $files204
+    }
+    $stuck204 = @($script:seen204 | Where-Object { $_ -notmatch '(^|; )RackStack\.exe=EXE 1 and script 1(;|$)' -and $_ -notmatch '(^|; )RackStack\.exe=EXE 2; .*RackStack\.ps1=script 2(;|$)' })
+    Write-TestResult "Update: RackStack still starts if the power goes off in between, or at least both versions are there" ($script:seen204.Count -ge 6 -and $stuck204.Count -le 1 -and "$stuck204" -match '^(RackStack\.exe\.new=EXE 2; RackStack\.exe\.old=EXE 1 and script 1; RackStack\.ps1=script 2)?$' -and
+        (Get-Files204 app) -eq 'RackStack.exe=EXE 2; RackStack.exe.old=EXE 1 and script 1; RackStack.ps1=script 2') "$($script:seen204 -join ' / ') / $(Get-Files204 app)"
+
+    # --- One update at a time. This handle stays open, or the lock would be gone whenever nobody has it.
+    $name204 = "Local\rs204-$PID"
+    $keep204 = New-Object System.Threading.Mutex($false, $name204)
+    $there204 = New-Object System.Threading.ManualResetEvent $false
+    $leave204 = New-Object System.Threading.ManualResetEvent $false
+    # Somebody else takes it, and leaves without giving it back
+    $other204 = [powershell]::Create().AddScript({ param($lock, $there, $leave) $null = $lock.WaitOne(0); $null = $there.Set(); $null = $leave.WaitOne(60000) }).AddArgument($keep204).AddArgument($there204).AddArgument($leave204)
+    $run204 = $other204.BeginInvoke()
+    $null = $there204.WaitOne(20000)
+    $busy204 = try { Invoke-WithUpdateLock -LockName $name204 { 'ran' } } catch { $_.Exception.Message }
+    $null = $leave204.Set(); $null = $other204.EndInvoke($run204); $other204.Dispose()
+    $after204 = Invoke-WithUpdateLock -LockName $name204 { 'ran' }
+    $error204 = try { Invoke-WithUpdateLock -LockName $name204 { throw 'broken' } } catch { $_.Exception.Message }
+    $free204 = [powershell]::Create().AddScript({ param($lock) $lock.WaitOne(0) }).AddArgument($keep204).Invoke()
+    $keep204.Dispose()
+    Write-TestResult "Update: not while another one is at work" ($busy204 -match 'another update') "$busy204"
+    Write-TestResult "Update: the next one doesn't wait for one that has ended, in whatever way" ($after204 -eq 'ran' -and $error204 -eq 'broken' -and "$free204" -eq 'True') "$after204, $error204, $free204"
+
+    $alone204 = foreach ($file in Get-ChildItem -LiteralPath $modulesPath -Filter '*.ps1') {
+        $calls = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null).FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -in 'Update-ProgramFile', 'Restore-ProgramFile' }, $true)
+        foreach ($call in $calls) {
+            $above = $call.Parent
+            while ($above -and -not ($above -is [System.Management.Automation.Language.CommandAst] -and $above.GetCommandName() -eq 'Invoke-WithUpdateLock')) { $above = $above.Parent }
+            "$($file.BaseName):$($call.Extent.StartLineNumber) $(if ($above) { 'locked' } else { 'NOT LOCKED' })"
+        }
+    }
+    Write-TestResult "Update: every place that changes RackStack's own files has the lock" (@($alone204).Count -ge 3 -and -not ($alone204 -match 'NOT LOCKED')) ($alone204 -join ', ')
 
     # A program that's running, twice in a row
     Clear-Files204 app
@@ -10872,6 +10925,7 @@ try {
             $script209 = Join-Path $work209 'test.ps1'
             [System.IO.File]::WriteAllText($script209, @'
 param([string]$Action, [string]$Config, [switch]$Silent)
+if ($Action -eq 'Say') { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($Config)); return }
 "$Action|$Config|$Silent|$PSCommandPath|$('Ä–é'.Length)|$([Environment]::OSVersion.Version.Major)"
 if ($Action -eq 'Fail') { exit 7 }
 '@, (New-Object System.Text.UTF8Encoding $true))
@@ -10891,6 +10945,25 @@ if ($Action -eq 'Fail') { exit 7 }
                 Write-TestResult "RackStack.exe ($form): starts the script and passes on its options and exit code" `
                     ($said209 -eq "it's `$home; x|C:\some where\x|True||3|$windows209" -and $run209.ExitCode -eq 0 -and $LASTEXITCODE -eq 7) "$said209, exit codes $($run209.ExitCode) and $LASTEXITCODE"
             }
+            # To PowerShell, the curly quotes are quotes too, and a new line starts a new command
+            $bytes209 = { [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($args[0])) }
+            $odd209 = foreach ($value in "x$([char]0x2019); 'ran'; $([char]0x2018)", "a$([char]0x201A); 'ran'; $([char]0x201B)", "-x`n'ran'", 'D:\R&D;a|b`c\$x.json', '-5', '') {
+                foreach ($option in '-Config ', '-Config:') {
+                    $start209 = New-Object System.Diagnostics.ProcessStartInfo "$work209\two files\RackStack.exe", "-Action Say $option`"$value`""
+                    $start209.UseShellExecute = $false; $start209.RedirectStandardOutput = $true; $start209.RedirectStandardError = $true
+                    $run209 = [System.Diagnostics.Process]::Start($start209)
+                    $said209 = $run209.StandardOutput.ReadToEnd().Trim(); $run209.WaitForExit()
+                    if ($said209 -ne (& $bytes209 $value)) { "$option$(& $bytes209 $value) became $said209 $($run209.StandardError.ReadToEnd())" }
+                }
+            }
+            Write-TestResult "RackStack.exe: whatever is in an option stays one value, and nothing of it runs" (@($odd209).Count -eq 0) ($odd209 -join ' / ')
+
+            $start209 = New-Object System.Diagnostics.ProcessStartInfo "$work209\zip\RackStack.exe"
+            $start209.UseShellExecute = $false; $start209.RedirectStandardError = $true; $start209.RedirectStandardInput = $true
+            $run209 = [System.Diagnostics.Process]::Start($start209)
+            $ended209 = $run209.WaitForExit(30000)
+            if (-not $ended209) { $run209.Kill() }
+            Write-TestResult "RackStack.exe: without RackStack.ps1 it waits for nobody if another program started it" ($ended209 -and $run209.ExitCode -eq 2) "exit code $($run209.ExitCode)"
             $start209 = New-Object System.Diagnostics.ProcessStartInfo "$work209\zip\RackStack.exe", '-Action x'
             $start209.UseShellExecute = $false; $start209.RedirectStandardError = $true
             $run209 = [System.Diagnostics.Process]::Start($start209)
@@ -14981,7 +15054,7 @@ try {
     Write-TestResult "04-Navigation: Undo-LastChange pops from UndoStack" ($nav2 -match 'function Undo-LastChange[\s\S]{0,500}UndoStack')
 
     # Assert-Elevation checks admin
-    Write-TestResult "50-EntryPoint: Assert-Elevation checks IsInRole Administrator" ($ep8 -match 'Assert-Elevation[\s\S]{0,500}Administrator')
+    Write-TestResult "50-EntryPoint: Assert-Elevation checks IsInRole Administrator" ($ep8 -match 'function Assert-Elevation \{(?:(?!\nfunction )[\s\S])*?IsInRole\([^\r\n]*Administrator')
 
     # Action list count
     $listBlock4 = [regex]::Match($ep8, '\$actionList = @\([\s\S]*?\)[\s\S]{0,50}CLIOutputFormat').Value
@@ -15558,7 +15631,7 @@ try {
     foreach ($number in 1, 2) {
         $null = New-Item -Path "$work211\release $number" -ItemType Directory -Force
         $null = & (Join-Path (Split-Path $PSScriptRoot) 'dist\launcher\Build-Launcher.ps1') -Out "$work211\release $number\RackStack.exe" -Version "2027.1.$number.0"
-        Set-Content -LiteralPath "$work211\release $number\RackStack.ps1" -Encoding UTF8 -Value "<#`r`n.VERSION`r`n    9.9.$number`r`n#>`r`nparam([string]`$Action, [string]`$Tier, [string]`$OutputFormat, [switch]`$Silent, [switch]`$Quiet, [switch]`$ListActions)`r`nif (`$ListActions) { '[{`"Action`":`"Uptime`"},{`"Action`":`"QuickScan`"}]' } else { `"this is 9.9.$number with `$Action`"; exit 5 }"
+        Set-Content -LiteralPath "$work211\release $number\RackStack.ps1" -Encoding UTF8 -Value "<#`r`n.VERSION`r`n    9.9.$number`r`n#>`r`nparam([string]`$Action, [string]`$Tier, [string]`$OutputFormat, [switch]`$Silent, [switch]`$Quiet, [switch]`$ListActions)`r`nif (`$ListActions) { '[{`"Action`":`"Uptime`"},{`"Action`":`"QuickScan`"}]' } else { `"this is 9.9.$number with `$Action, the lock is free: `$((New-Object System.Threading.Mutex(`$false, 'Local\$(Split-Path -Leaf $work211)')).WaitOne(0))`"; exit 5 }"
         Compress-Archive -Path "$work211\release $number\*" -DestinationPath "$work211\release $number\RackStack.zip"
     }
     # $test says what's different: old = a release without the zip, as up to 1.123.2; changed = somebody changed it on the way
@@ -15585,6 +15658,7 @@ function global:Set-TestPath { param($Value) [IO.File]::WriteAllText("$testFolde
     $right211 = & $same211 $boot211
     Add-Content -LiteralPath "$boot211\RackStack.ps1" -Value 'something else'
     $again211 = & $go211 '-NoRun'
+    Write-TestResult "Install-RackStack: the next one can start while RackStack is still running" ($first211 -match 'the lock is free: True') $first211
     Write-TestResult "Install-RackStack: a planted RackStack.exe is replaced, and the right one is started with the options" ($first211 -match 'DOWNLOADED RackStack.zip' -and $right211 -and $first211 -match 'this is 9\.9\.1 with Uptime' -and $first211 -match 'exit code 5') $first211
     Write-TestResult "Install-RackStack: the next time it downloads nothing, but what was changed since then is put right" ($again211 -cnotmatch 'DOWNLOADED' -and $again211 -match 'Already downloaded' -and $again211 -match 'exit code 0' -and (& $same211 $boot211)) $again211
     $old211 = & $go211 '-NoRun' 2 'old'
@@ -16240,9 +16314,24 @@ function Get-ProgramVersion { '1.0.0' }
         'as user, code' = @{ With = '-AsUser -Action QuickScan -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = 'function Start-Process { Add-Call Start-Process $args; [pscustomobject]@{ ExitCode = 3 } }' } }
         'as user, no'   = @{ With = '-AsUser -Action QuickScan -Silent -Broken Start-Process'; Files = @{ 'RackStack.exe' = 'x' } }
         'as user, again' = @{ With = '-AsUser -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = '$env:RACKSTACK_ASKED = 1' } }
+        'as user, batch' = @{ With = '-AsUser -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'batch_config.json' = $batch211; 'server.ps1' = 'function Start-Process { Add-Call Start-Process $args; [pscustomobject]@{ ExitCode = 3 } }' } }
+        'as user, no batch' = @{ With = '-AsUser -Silent -Broken Start-Process'; Files = @{ 'RackStack.exe' = 'x'; 'batch_config.json' = $batch211 } }
+        'as user, odd name' = @{ With = '-AsUser -Action Batch -Config "D:\R&D;a|b`c\$x.json" -Silent'; Files = @{ 'RackStack.exe' = 'x' } }
+        'as user, folder' = @{ With = '-AsUser -Action Batch -Config b.json -Silent'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = 'Microsoft.PowerShell.Management\Set-Location -LiteralPath $script:testFolder' } }
+        'as user, version' = @{ With = '-AsUser -Version'; Files = @{ 'RackStack.exe' = 'x' } }
+        'as user, list' = @{ With = '-AsUser -ListActions -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'x' } }
+        'start in'      = @{ With = '-Action Uptime -Silent -OutputFile out.txt -StartIn "{F}"' }
         'update'        = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = $github211 } }
         'update, latest' = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'x'; 'server.ps1' = $github211.Replace("'1.0.0'", "'9.9.9'") } }
         'update, changed' = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = "$github211`r`nfunction Invoke-WebRequest { param(`$Uri, `$OutFile) [IO.File]::WriteAllText(`$OutFile, 'something else') }" } }
+        # Somebody else has the lock
+        'update, busy'  = @{ With = '-Action UpdateSelf -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'all in one 1'; 'server.ps1' = $github211 + @'
+
+$script:lock = Microsoft.PowerShell.Utility\New-Object System.Threading.Mutex($false, "Local\rackstack-test-$PID")
+$script:other = [powershell]::Create().AddScript({ param($lock) $null = $lock.WaitOne(0); Start-Sleep -Seconds 120 }).AddArgument($script:lock)
+$null = $script:other.BeginInvoke()
+while ($script:lock.WaitOne(0)) { $script:lock.ReleaseMutex(); Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 50 }
+'@ } }
         'update, none'  = @{ With = '-Action UpdateSelf -Silent'; Files = @{ 'server.ps1' = $github211 } }
         'rollback'      = @{ With = '-Action Rollback -Silent -OutputFormat JSON'; Files = @{ 'RackStack.exe' = 'starter'; 'RackStack.ps1' = 'script 2'; 'RackStack.ps1.old' = 'script 1' } }
         'rollback, none' = @{ With = '-Action Rollback -Silent'; Files = @{ 'RackStack.exe' = 'starter'; 'RackStack.ps1' = 'script 2' } }
@@ -16420,7 +16509,19 @@ function Get-ProgramVersion { '1.0.0' }
     Write-TestResult "Start: if Windows doesn't give these rights, it says so and the exit code is 1" ($case.Exit -eq 1 -and $case.Out -match 'RS-1001' -and $case.Out -match 'Run as administrator') $case.Told
     $case = $cases211['as user, again']
     Write-TestResult "Start: with UAC turned off it doesn't start itself over and over" ($case.Exit -eq 1 -and -not ($case.Calls -match '^Start-Process') -and $case.Out -match 'without administrator rights, although it asked') $case.Told
-    Write-TestResult "Start: -Version and -ListActions need no administrator rights" ((Get-Command Assert-Elevation).Definition -match '\$onlyTells = \$script:CLIVersion -or \$script:CLIListActions\s+if \(-not \$onlyTells -and -not \(\[Security')
+    Write-TestResult "Start: -Version and -ListActions need no administrator rights" ($cases211['as user, version'].Exit -eq 0 -and $cases211['as user, version'].Changes.Count -eq 0 -and $cases211['as user, version'].Out -match " v$([regex]::Escape($version211))\s*$" -and
+        $cases211['as user, list'].Exit -eq 0 -and $cases211['as user, list'].Changes.Count -eq 0 -and @($cases211['as user, list'].Json).Count -gt 200) "$($cases211['as user, version'].Told) / $($cases211['as user, list'].Told)"
+    $case = $cases211['as user, batch']
+    Write-TestResult "Start: with batch_config.json it waits too, and ends with the exit code of the batch" ($case.Exit -eq 3 -and $case.Changes.Count -eq 1 -and $case.Changes[0] -match '^Start-Process .*-Wait:? True') $case.Told
+    $case = $cases211['as user, no batch']
+    Write-TestResult "Start: then it doesn't wait for somebody to press Enter either" ($case.Exit -eq 1 -and $case.Out -match 'RS-1001' -and -not ($case.Calls -match '^Read-Host')) $case.Told
+    $case = $cases211['as user, odd name']
+    Write-TestResult "Start: any file name goes through as it is" ($case.Changes.Count -eq 1 -and "$($case.Changes)".Contains('-Config D:\R&D;a|b`c\$x.json -Silent')) $case.Told
+    $case = $cases211['as user, folder']; $file211 = Join-Path $cases211['start in'].Folder 'out.txt'
+    Write-TestResult "Start: the new one gets the folder of this one, because a path can be relative to it" ("$($case.Changes)" -match '-Config b\.json -Silent -StartIn "?[^"]+\\as-user--folder"? ' -and "$($cases211['as user, menus'].Changes)" -notmatch 'StartIn' -and
+        $cases211['start in'].Exit -eq 0 -and (Test-Path -LiteralPath $file211) -and "$(Get-Content -LiteralPath $file211)" -match 'completed successfully') "$($case.Told) / $($cases211['start in'].Told)"
+    $behind211 = @($cases211.Keys | ForEach-Object { $name = $_; $cases211[$name].Calls -match '^Left-Behind' | ForEach-Object { "$name`: $_" } })
+    Write-TestResult "Start: nothing stays behind in the window it was called from" ($behind211.Count -eq 0) ($behind211 -join ' / ')
     $case = $cases211['as user, JSON']
     Write-TestResult "Start: with JSON it can't ask for those rights, so it stops" ($case.Exit -eq 1 -and $case.Changes.Count -eq 0 -and $case.Out -eq '' -and $case.Err -match 'administrator') $case.Told
 
@@ -16432,6 +16533,8 @@ function Get-ProgramVersion { '1.0.0' }
     Write-TestResult "UpdateSelf: nothing to do if it's the latest version" ($case.Exit -eq 0 -and (& $files211 $case) -eq 'RackStack.exe=x' -and $case.Json.Reason -eq 'already-latest' -and -not ($case.Calls -match '^Invoke-WebRequest')) $case.Told
     $case = $cases211['update, changed']
     Write-TestResult "UpdateSelf: a download that somebody changed isn't installed" ($case.Exit -eq 1 -and (& $files211 $case) -eq 'RackStack.exe=all in one 1' -and $case.Err -match 'SHA-256') "$(& $files211 $case); $($case.Told)"
+    $case = $cases211['update, busy']
+    Write-TestResult "UpdateSelf: not while another update is at work" ($case.Exit -eq 1 -and (& $files211 $case) -eq 'RackStack.exe=all in one 1' -and $case.Json.Error -match 'another update' -and -not ($case.Calls -match '^Invoke-WebRequest')) $case.Told
     $case = $cases211['update, none']
     Write-TestResult "UpdateSelf: without an installed RackStack it says how to install it" ($case.Exit -eq 1 -and $case.Out -match 'RackStack#install' -and -not ($case.Calls -match '^Invoke-WebRequest')) $case.Told
     $case = $cases211['rollback']
